@@ -236,6 +236,45 @@ it("keeps removal hidden after a conflict until a reload shows a newer picture",
   expect(screen.queryByText(pictureChangedMessage)).toBeNull();
 });
 
+it("does not move focus to removal again when access is rechecked after a reload", async () => {
+  let image = originalImage;
+  const pollPictureAccess = vi.fn(async () => true);
+  const user = open({
+    poll: async () => ({ ...question, image }),
+    pollPictureAccess,
+    changePollPicture: async () => {
+      throw new ApiError(409, pictureChangedMessage, "image_changed");
+    },
+  });
+  await expand(user);
+  await confirmRemoval(user);
+  await user.keyboard("{Enter}");
+  await screen.findByText(pictureChangedMessage);
+  image = replacementImage;
+  await user.click(action("Reload picture"));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(action("Remove posted picture")),
+  );
+
+  // The person moves on to the page; a sign-in elsewhere then hides the
+  // editor while access is checked, and brings it back (#745).
+  action("Remove posted picture").blur();
+  let confirmAccess!: () => void;
+  pollPictureAccess.mockImplementationOnce(
+    () =>
+      new Promise<boolean>((resolve) => (confirmAccess = () => resolve(true))),
+  );
+  await act(async () =>
+    window.dispatchEvent(new StorageEvent("storage", { key: SIGNED_IN_KEY })),
+  );
+  const manage = screen.getByText("Manage picture").closest("details");
+  expect(manage?.hidden).toBe(true);
+  await act(async () => confirmAccess());
+  await waitFor(() => expect(manage?.hidden).toBe(false));
+  expect(action("Remove posted picture")).toBeTruthy();
+  expect(document.activeElement).toBe(document.body);
+});
+
 it("keeps the uploaded draft through expiry and rechecks permission before it can be saved", async () => {
   mockPreviewUrl();
   let me: typeof poster | null = poster;

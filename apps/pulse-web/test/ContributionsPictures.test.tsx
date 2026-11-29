@@ -209,6 +209,7 @@ it.each([
   "picture already removed",
   "conflict refresh fails",
   "conflict refresh fails, newer picture read in the background",
+  "conflict refresh fails, newer picture read with focus on the page",
   "removed elsewhere, refresh fails",
   "update reply before conflict refresh",
 ])("manages the displayed picture safely (%s)", async (order) => {
@@ -220,7 +221,11 @@ it.each([
   };
   const late = order === "update reply before conflict refresh";
   const gone = order === "removed elsewhere, refresh fails";
+  const onPage =
+    order ===
+    "conflict refresh fails, newer picture read with focus on the page";
   const background =
+    onPage ||
     order === "conflict refresh fails, newer picture read in the background";
   const conflict =
     late ||
@@ -383,10 +388,17 @@ it.each([
       if (background) {
         // A read made after `failReads` flips shows the newer picture while
         // "Reload picture" has focus: the button goes, and focus moves on.
-        reload().focus();
+        // Signing out took focus from "Reload picture" to the page; if it
+        // was not put back there, the read leaves focus where it is.
+        if (onPage) expect(document.activeElement).toBe(document.body);
+        else reload().focus();
         await act(async () => release());
         held = undefined;
         await screen.findByRole("img", { name: newer.alt });
+        if (onPage) {
+          expect(document.activeElement).toBe(document.body);
+          remove().focus();
+        }
         expect(document.activeElement).toBe(remove());
       } else {
         await user.click(reload());
