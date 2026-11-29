@@ -37,6 +37,7 @@ export function PictureManagement({
     showReloaded,
     reloadedStatus,
     showReload,
+    reloadButton,
     reloadFailed,
     signInAgain,
     signInStatus,
@@ -100,7 +101,12 @@ export function PictureManagement({
                 Could not load the picture. Try again.
               </p>
             ) : null}
-            <Button type="button" variant="secondary" onClick={reloadPicture}>
+            <Button
+              type="button"
+              variant="secondary"
+              ref={reloadButton}
+              onClick={reloadPicture}
+            >
               Reload picture
             </Button>
           </>

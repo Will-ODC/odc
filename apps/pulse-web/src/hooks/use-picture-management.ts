@@ -245,6 +245,28 @@ export function usePictureManagement({
       removalBox.current?.querySelector("button") ?? reloadedStatus.current
     )?.focus();
   }, [reloaded]);
+  // Another read (signing in again, say) can show a newer picture while
+  // "Reload picture" has focus, and the button goes with focus on it (#745).
+  // Whether it had focus is read as React detaches it, before the button
+  // leaves the page, and only that same commit acts on it: focus that was
+  // already on the page itself is not moved.
+  const reloadHadFocus = useRef(false);
+  const reloadButton = useCallback((node: HTMLButtonElement | null) => {
+    if (!node) return;
+    return () => {
+      reloadHadFocus.current = document.activeElement === node;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const hadFocus = reloadHadFocus.current;
+    reloadHadFocus.current = false;
+    if (!hadFocus || !canWrite || stale || !focusLost()) return;
+    (
+      removalBox.current?.querySelector("button") ??
+      reloadedStatus.current ??
+      choosePicture.current?.querySelector("button")
+    )?.focus();
+  }, [showReload, canWrite, stale]);
 
   function clearStatus() {
     setReload(undefined);
@@ -295,6 +317,7 @@ export function usePictureManagement({
     showReloaded: reloaded && !showRemove,
     reloadedStatus,
     showReload,
+    reloadButton,
     reloadFailed: reload === "failed",
     signInAgain,
     signInStatus: retrySignInOnReturn ? signInStatus : undefined,
