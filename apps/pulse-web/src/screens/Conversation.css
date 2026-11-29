@@ -49,7 +49,8 @@
   margin: var(--step) 0 var(--gutter);
   overflow-wrap: anywhere;
 }
-/* Who posted it, tucked under the question it belongs to. */
+/* Who posted it, tucked under the question when no picture or context
+   stands between them. */
 .conversation__hero > h1 + .conversation__byline {
   margin-top: calc(var(--step) * -2);
 }

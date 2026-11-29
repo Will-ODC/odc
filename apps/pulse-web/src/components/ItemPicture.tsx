@@ -2,12 +2,13 @@ import { useState } from "react";
 import type { PublicImage, PostingCommunity } from "../api/types.js";
 import "./ItemPicture.css";
 
-const tileColors = [
-  "var(--green-wash)",
-  "var(--chip)",
-  "var(--hover)",
-] as const;
+const tileColors = ["var(--tile-1)", "var(--tile-2)", "var(--tile-3)"] as const;
 
+/**
+ * The letter tile: a list-row placeholder only (ADR-0050). It is decorative
+ * and hidden from screen readers: it only repeats the community name's first
+ * letter.
+ */
 export function CommunityTile({ id, label }: PostingCommunity) {
   const colorIndex = Array.from(id).reduce(
     (hash, character) =>
@@ -17,8 +18,7 @@ export function CommunityTile({ id, label }: PostingCommunity) {
   return (
     <span
       className="item-picture item-picture--tile"
-      role="img"
-      aria-label={label}
+      aria-hidden="true"
       style={{ backgroundColor: tileColors[colorIndex] }}
     >
       {Array.from(label)[0]?.toUpperCase()}
@@ -46,12 +46,7 @@ function DisplayImage({
   );
 }
 
-export function ItemPicture({
-  image,
-}: {
-  image: PublicImage | undefined;
-  community: PostingCommunity | undefined;
-}) {
+export function ItemPicture({ image }: { image: PublicImage | undefined }) {
   if (!image || image.kind === "tile") return null;
   return <DisplayImage key={image.displayUrl} image={image} />;
 }

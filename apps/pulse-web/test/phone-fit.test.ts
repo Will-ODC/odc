@@ -41,13 +41,18 @@ describe("fitting a phone", () => {
     );
   });
 
-  it("gives the picture removal confirmation thumb-sized buttons on a phone (#582)", () => {
+  it("gives the picture removal confirmation thumb-sized buttons at every width (#582, #732)", () => {
     const css = readFileSync(
       new URL("../src/components/PictureManagement.css", import.meta.url),
       "utf8",
     );
-    expect(css.slice(css.indexOf("@media (max-width: 699px)"))).toMatch(
+    expect(css.slice(0, css.indexOf("@media"))).toMatch(
       /\.picture-management__removal \.two-press__action \{\s*min-height: var\(--touch\);/,
+    );
+    // The taller buttons already clear the question; a page's paragraph
+    // margin (the contribution page's) must not add to the gap.
+    expect(css).toMatch(
+      /\.picture-management__removal :is\(\.two-press__question, \.two-press__error\) \{[^}]*margin-block-end: 0;/,
     );
   });
 

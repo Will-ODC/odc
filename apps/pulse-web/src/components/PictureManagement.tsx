@@ -116,7 +116,7 @@ export function PictureManagement({
             <SignInAgain
               href={signInHref}
               announce={false}
-              {...(signInStatus ? { statusRef: signInStatus } : {})}
+              statusRef={signInStatus}
               chooseAgain={chooseAgain}
             />
             {showCheckSignIn ? (

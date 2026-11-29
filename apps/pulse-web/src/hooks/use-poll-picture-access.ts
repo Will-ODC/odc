@@ -12,7 +12,7 @@ export function usePollPictureAccess(
     api: PulseApi;
     pollId: string;
     sessionAccountId: string;
-    ownerId: string;
+    managerAccountId: string;
   } | null>(null);
   const [checkingAccount, setCheckingAccount] = useState(false);
   useEffect(() => {
@@ -28,26 +28,28 @@ export function usePollPictureAccess(
       retryOnFocus = false;
       if (readCurrentAccount) setCheckingAccount(true);
       try {
-        const ownerId = readCurrentAccount
+        const managerAccountId = readCurrentAccount
           ? (await api.me())?.id
           : sessionAccountId;
         if (request !== latestRequest) return;
-        if (!ownerId) {
+        if (!managerAccountId) {
           retryOnFocus = true;
           return;
         }
         setPermission((current) =>
-          current?.ownerId === ownerId ? current : null,
+          current?.managerAccountId === managerAccountId ? current : null,
         );
         const canManage = await api.pollPictureAccess(pollId);
         if (request !== latestRequest) return;
         setCheckingAccount(false);
         setPermission(
           canManage === true
-            ? { api, pollId, sessionAccountId, ownerId }
+            ? { api, pollId, sessionAccountId, managerAccountId }
             : null,
         );
       } catch {
+        // On purpose, a failed check leaves Manage picture hidden until the
+        // window is focused again, which asks once more.
         if (request === latestRequest) retryOnFocus = true;
       }
     };
@@ -68,21 +70,21 @@ export function usePollPictureAccess(
     };
   }, [api, pollId, sessionAccountId]);
 
-  const ownerId =
+  const managerAccountId =
     permission?.api === api &&
     permission.pollId === pollId &&
     permission.sessionAccountId === sessionAccountId
-      ? permission.ownerId
+      ? permission.managerAccountId
       : null;
   const revoke = useCallback(() => {
     setPermission((current) =>
       current?.api === api &&
       current.pollId === pollId &&
       current.sessionAccountId === sessionAccountId &&
-      current.ownerId === ownerId
+      current.managerAccountId === managerAccountId
         ? null
         : current,
     );
-  }, [api, pollId, sessionAccountId, ownerId]);
-  return { ownerId, checkingAccount, revoke };
+  }, [api, pollId, sessionAccountId, managerAccountId]);
+  return { managerAccountId, checkingAccount, revoke };
 }
