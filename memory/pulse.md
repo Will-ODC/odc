@@ -41,7 +41,7 @@ the same CI runs.
 ## Where it stands (2026-11-29)
 
 Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
-**Open Pulse-related PRs (2026-11-29):** only drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live in production per ADR-0048; merge #739 then #740). #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Railway:** the operator is setting up the deploy through the browser only (2026-11-29); the orchestrator will run CLI-type checks from the cloud session with a Railway project token entered through the secure credential form. #748 and #749 merged (see below). Next Pulse order: #750 (`public-vote-card.test.tsx` "moves focus from the session Try again to what replaces it when signed out" timing flake, seen twice locally 2026-11-29; starting now), then #427 (list thumbnails, where the tile now lives). Next migration: **021** (020 merged in #728). Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
+**Open Pulse-related PRs (2026-11-29):** only drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live in production per ADR-0048; merge #739 then #740). #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Railway:** the operator is setting up the deploy through the browser only (2026-11-29); the orchestrator will run CLI-type checks from the cloud session with a Railway project token entered through the secure credential form. #748 and #749 merged (see below). Next Pulse order: #750 (`public-vote-card.test.tsx` "moves focus from the session Try again to what replaces it when signed out" timing flake, seen twice locally 2026-11-29 (once while building #749, once in its code review), not yet in CI; starting now), then #427 (list thumbnails, where the tile now lives). Next migration: **021** (020 merged in #728). Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
 
 - **Sign-in (pillar 1) is built.** Magic-link sign-in and redeem; open sign-up
   with community as an optional label (ADR-0030); a community picker when an
@@ -132,8 +132,9 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
   #748 (`7732e08`, closes #745): the picture-conflict focus flake was a real
   screen bug. When a background read (not the Reload press) cleared a "picture
   changed" conflict, focus fell to `<body>`. `use-picture-management.ts` now
-  moves focus to Remove posted picture only if the Reload picture button itself
-  had focus as it left the page; a held-read regression test covers it. Code
+  moves focus to Remove posted picture (else "Picture reloaded.", else the
+  first picture control) only if the Reload picture button itself had focus
+  as it left the page; a held-read regression test covers it. Code
   and UI review (Opus, browser) approved at 49a7f9c.
   #749 (`698758c`, the cleanup PR): closed web nits from #714 (fifth: the
   account-changed region stays `role="status"`), #727 (tile `aria-hidden`,
@@ -351,6 +352,10 @@ public hostname, before inviting anyone.
   main-page thumbnail still needs one chosen picture); it needs server-side
   cleaning of stored rich text, per-image reporting and removal (#583 assumes
   one picture per item), and its own upload limits. No ticket until decided.
+- **Destructive style for the picture remove-confirmation (#732 nit):** make
+  the confirm button red? `tokens.css` reserves red for errors and the
+  approved light look (2026-11-07) has no red button. Skipped in #749; needs
+  an operator or design decision.
 - **Cross-device vote history:** let a signed-in account see its own votes
   from every device (server computes the ADR-0040 code per poll)? Reverses
   ADR-0040's "accepted limit" wording; owner-only versus public was asked and
