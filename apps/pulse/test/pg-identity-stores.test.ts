@@ -12,6 +12,7 @@ import {
 import type { Pool, PoolClient } from "pg";
 import {
   CredentialTakenError,
+  LastCredentialError,
   type Credential,
   type NewVoter,
 } from "../src/identity/store.js";
@@ -347,6 +348,188 @@ test(
       ada.map((m) => m.community),
       ["ubc-students"],
     );
+  },
+);
+
+// ADR-0051 build step 2: what only the database store can get wrong about
+// several credentials, attach and detach.
+
+const GOOGLE: Credential = {
+  kind: "google",
+  value: "109876543210987654321",
+  verifiedAt: AT,
+  params: {},
+};
+
+test(
+  "a_second_credential_the_database_refuses_leaves_nothing_behind",
+  { skip: databaseSkip },
+  async (t) => {
+    // All or none across several credentials, forced by something other
+    // than a taken key: the first insert succeeds, the second cannot hold a
+    // NUL in jsonb, so only one transaction for the whole create is clean.
+    const pool = await migratedSchema(t);
+    const store = new PostgresVoterStore(pool);
+    await assert.rejects(() =>
+      store.create(newVoter("voter-1"), [
+        GOOGLE,
+        { ...ADA, params: { via: "\u0000" } },
+      ]),
+    );
+    assert.equal(await store.byId("voter-1"), undefined);
+    const { rows } = await pool.query("select 1 from voter_credential");
+    assert.equal(rows.length, 0);
+  },
+);
+
+test(
+  "a_credential_kind_this_build_does_not_know_is_refused_on_read",
+  { skip: databaseSkip },
+  async (t) => {
+    // Written by a newer build, say. Reading it, or recomputing a level from
+    // it, must refuse rather than rank it as something it is not.
+    const pool = await migratedSchema(t);
+    const store = new PostgresVoterStore(pool);
+    await store.create(newVoter("voter-1"), ADA);
+    await pool.query(
+      "insert into voter_credential (kind, value, voter_id, verified_at)" +
+        " values ('telepathy', 'x', 'voter-1', $1)",
+      [AT],
+    );
+    await assert.rejects(
+      () => store.credentials("voter-1"),
+      /unknown credential kind/,
+    );
+    await assert.rejects(
+      () => store.attach("voter-1", GOOGLE),
+      /unknown credential kind/,
+    );
+    // The refused attach rolled back with its recompute.
+    assert.equal(await store.byCredential("google", GOOGLE.value), undefined);
+    await assert.rejects(
+      () => store.detach("voter-1", "email", ADA.value),
+      /unknown credential kind/,
+    );
+    assert.equal((await store.byCredential("email", ADA.value))?.id, "voter-1");
+    assert.equal((await store.byId("voter-1"))?.assurance, "email");
+  },
+);
+
+test(
+  "two_attaches_of_one_credential_at_once_give_it_to_one_voter",
+  { skip: databaseSkip },
+  async (t) => {
+    // Two voters connecting the same Google account at once. Hold the
+    // credential's key in an open transaction so both attaches provably wait
+    // on it, then roll it back: the two now race each other for the key, and
+    // only a store whose check is the key itself ends with one holder and one
+    // CredentialTakenError — not a crash on an aborted transaction.
+    const pool = await migratedSchema(t);
+    const store = new PostgresVoterStore(pool);
+    await store.create(newVoter("voter-a"), ADA);
+    await store.create(newVoter("voter-b"), {
+      ...ADA,
+      value: "sam@student.ubc.ca",
+    });
+
+    const hold = await pool.connect();
+    try {
+      await hold.query("begin");
+      await hold.query(
+        "insert into voter" +
+          " (id, community, assurance, claimed_at, proof_emails_opt_in," +
+          " session_generation) values ('holder', null, 'provider', $1, false, 0)",
+        [AT],
+      );
+      await hold.query(
+        "insert into voter_credential (kind, value, voter_id, verified_at)" +
+          " values ('google', $1, 'holder', $2)",
+        [GOOGLE.value, AT],
+      );
+      const holdPid = await backendPid(hold);
+      const attaches = Promise.allSettled([
+        store.attach("voter-a", GOOGLE),
+        store.attach("voter-b", GOOGLE),
+      ]);
+      await until(async () => (await blockedBy(pool, holdPid)) >= 2);
+      await hold.query("rollback");
+
+      const results = await attaches;
+      const won = results.flatMap((r) =>
+        r.status === "fulfilled" ? [r.value] : [],
+      );
+      const lost = results.flatMap((r) =>
+        r.status === "rejected" ? [r.reason as unknown] : [],
+      );
+      assert.equal(won.length, 1);
+      assert.equal(lost.length, 1);
+      assert.ok(
+        lost[0] instanceof CredentialTakenError,
+        `the loser failed with ${String(lost[0])}`,
+      );
+      const winner = won[0];
+      assert.ok(winner);
+      assert.equal(winner.assurance, "provider");
+      assert.equal(
+        (await store.byCredential("google", GOOGLE.value))?.id,
+        winner.id,
+      );
+      const loser = winner.id === "voter-a" ? "voter-b" : "voter-a";
+      assert.equal((await store.byId(loser))?.assurance, "email");
+      assert.equal((await store.credentials(loser)).length, 1);
+    } finally {
+      await hold.query("rollback").catch(() => null);
+      hold.release();
+    }
+  },
+);
+
+test(
+  "two_detaches_of_a_voters_last_two_credentials_at_once_leave_one",
+  { skip: databaseSkip },
+  async (t) => {
+    // Each detach alone sees two credentials and may remove one; run side by
+    // side on stale reads, both would, leaving an account nothing can sign
+    // in as. Hold the voter's row so both provably queue on it, then let go.
+    const pool = await migratedSchema(t);
+    const store = new PostgresVoterStore(pool);
+    await store.create(newVoter("voter-1"), [ADA, GOOGLE]);
+
+    const hold = await pool.connect();
+    try {
+      await hold.query("begin");
+      await hold.query("select 1 from voter where id = 'voter-1' for update");
+      const holdPid = await backendPid(hold);
+      const detaches = Promise.allSettled([
+        store.detach("voter-1", "email", ADA.value),
+        store.detach("voter-1", "google", GOOGLE.value),
+      ]);
+      await until(async () => (await blockedBy(pool, holdPid)) >= 2);
+      await hold.query("commit");
+
+      const results = await detaches;
+      const won = results.flatMap((r) =>
+        r.status === "fulfilled" ? [r.value] : [],
+      );
+      const lost = results.flatMap((r) =>
+        r.status === "rejected" ? [r.reason as unknown] : [],
+      );
+      assert.equal(won.length, 1);
+      assert.equal(lost.length, 1);
+      assert.ok(
+        lost[0] instanceof LastCredentialError,
+        `the loser failed with ${String(lost[0])}`,
+      );
+      const left = await store.credentials("voter-1");
+      assert.equal(left.length, 1);
+      // The stored level is the one the surviving credential confers.
+      const expected = left[0]?.kind === "google" ? "provider" : "email";
+      assert.equal((await store.byId("voter-1"))?.assurance, expected);
+      assert.equal(won[0]?.assurance, expected);
+    } finally {
+      await hold.query("rollback").catch(() => null);
+      hold.release();
+    }
   },
 );
 
