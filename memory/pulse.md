@@ -38,10 +38,10 @@ Repo discipline still applies: tests ship with the change, there is one small
 branch per change, named for its ticket (`pulse/<issue>-<short>`, #310), and
 the same CI runs.
 
-## Where it stands (2026-11-27)
+## Where it stands (2026-11-29)
 
 Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
-**Open Pulse-related PRs (2026-11-27):** #742 (#582 server half, review fixes in progress), #730 (test-audit item 3, needs a master sync), and drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live per ADR-0048; merge #739 then #740). #734 and #743 merged 2026-11-27 (see below). The split is back to about 50/50 Claude/Codex since 2026-11-27 (operator). PR #718 (orchestration skill) merged as `76517a6`. Next Pulse order: #742, #582 web half, #730, a cleanup PR (fifth #714 nit plus the #727, #732, #734 and #743 nits), then #427 (list thumbnails, where the tile now lives). Next migration: **021** (020 merged in #728). Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
+**Open Pulse-related PRs (2026-11-29):** only drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live in production per ADR-0048; merge #739 then #740). #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Railway:** the operator is setting up the deploy through the browser only (2026-11-29); the orchestrator will run CLI-type checks from the cloud session with a Railway project token entered through the secure credential form. Next Pulse order: #745 (focus flake, starting now), the cleanup PR (fifth #714 nit plus the #727, #732, #734, #743 and #746 nits), then #427 (list thumbnails, where the tile now lives). Next migration: **021** (020 merged in #728). Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
 
 - **Sign-in (pillar 1) is built.** Magic-link sign-in and redeem; open sign-up
   with community as an optional label (ADR-0030); a community picker when an
@@ -119,6 +119,19 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
   `Contributions.test.tsx`; the PUT/DELETE 401 fieldError hide has no test;
   typing in Picture description clears `uploadRefused`, so "Choose your
   picture again" can vanish while the picture is gone.
+  #582 (poster replaces or removes a poll's picture) is fully delivered; close
+  the issue. Server half (#742, `ce941ce`): poster-only replace/remove on
+  the poll picture, with concurrency tests, stored-link cleanup and a read
+  limit (see `apps/pulse/API.md`). Web half (#746, `40a180f`): the poster
+  controls on the question page; UI review added a phone touch-size rule for
+  the remove confirmation. Leftover #746 nits: the PR body's "tests pass
+  unchanged" wording is loose; rename `ownerId` to `managerAccountId` in
+  `use-poll-picture-access.ts`; comment that the control stays hidden after a
+  permission-check failure; the conflict message could say "Reload it"; the
+  Reload button sits under the phone vote sheet.
+  #730 (`16e58c6`): test-audit item 3 merged; the Contributions and
+  Conversation UI tests are split by behavior (`Contributions*.test.tsx`,
+  `Conversation.*.test.tsx`).
   #701 server half (#728, `e6cd870`, migration 020): `image` on every
   contribution body and row (`{kind:"tile"}` when none; the client draws it only in list rows, ADR-0050; #586 adds the community default); poster-only
   PUT/DELETE `/api/contributions/:id/image`, signalled by `canManage`; the
@@ -266,8 +279,9 @@ public hostname, before inviting anyone.
    `HttpPulseApi` adapter, and `apps/pulse-web/test/public-proxy-smoke.sh` (run
    in the `pulse-images` CI job) sends random fake query and Referer markers
    through nginx and fails if either reaches the access log, after checking the
-   marked request was logged. Item 3 (later): split the Conversation and
-   Contributions tests and add a typed stub API. Items 1, 2 and 4 are done.
+   marked request was logged. Item 3 (split the Conversation and
+   Contributions tests) is merged in #730 (`16e58c6`); whether the typed stub API
+   part landed is unverified. Items 1, 2 and 4 are done.
    **Leftover #725 nits:** the cookie check after a cast compares the jar rather
    than asserting no Set-Cookie at all.
 3. **CI selection #619 merged (0d2828c).** `pulse-images` is not a
