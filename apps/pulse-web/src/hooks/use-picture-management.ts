@@ -237,14 +237,21 @@ export function usePictureManagement({
       choosePicture.current?.querySelector("button")?.focus();
     if (canWrite) checkingHadFocus.current = false;
   }, [canWrite]);
-  // The pressed "Reload picture" goes once the newer picture shows: put
-  // focus on what can be done with it, or say it has been reloaded.
+  // "Reload picture" goes once the newer picture shows, whether its press or
+  // another read (signing in again, say) brought it: put focus on what can be
+  // done with that picture, or say it has been reloaded (#745).
+  const reloadOffered = useRef(false);
   useLayoutEffect(() => {
-    if (!reloaded || !focusLost()) return;
+    const wasOffered = reloadOffered.current;
+    reloadOffered.current = showReload;
+    if (!focusLost() || !(reloaded || (wasOffered && canWrite && !stale)))
+      return;
     (
-      removalBox.current?.querySelector("button") ?? reloadedStatus.current
+      removalBox.current?.querySelector("button") ??
+      reloadedStatus.current ??
+      choosePicture.current?.querySelector("button")
     )?.focus();
-  }, [reloaded]);
+  }, [reloaded, showReload, canWrite, stale]);
 
   function clearStatus() {
     setReload(undefined);

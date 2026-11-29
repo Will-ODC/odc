@@ -208,6 +208,7 @@ it.each([
   "lost removal reply",
   "picture already removed",
   "conflict refresh fails",
+  "conflict refresh fails, newer picture read in the background",
   "removed elsewhere, refresh fails",
   "update reply before conflict refresh",
 ])("manages the displayed picture safely (%s)", async (order) => {
@@ -219,9 +220,12 @@ it.each([
   };
   const late = order === "update reply before conflict refresh";
   const gone = order === "removed elsewhere, refresh fails";
+  const background =
+    order === "conflict refresh fails, newer picture read in the background";
   const conflict =
     late ||
     gone ||
+    background ||
     order === "picture already removed" ||
     order === "conflict refresh fails";
   const session = switchableMe("ada");
@@ -323,7 +327,7 @@ it.each([
   }
   if (late) held = new Promise((resolve) => (release = resolve));
   if (order === "picture already removed" || gone) item = fixture();
-  failReads = order === "conflict refresh fails" || gone;
+  failReads = order === "conflict refresh fails" || background || gone;
   await act(async () => finishRemoval());
   if (late) {
     // While the conflict refresh is out, the update's reply lands with a
@@ -368,13 +372,32 @@ it.each([
       expect(
         screen.queryByRole("button", { name: "Reload picture" }),
       ).toBeNull();
+      // The page shows the account's last answer while the reads that
+      // signing in again starts are out, so "Private messages" can appear
+      // before they are made (#745). Hold them for the background case.
+      if (background) held = new Promise((resolve) => (release = resolve));
       session.state.who = "ada";
       window.dispatchEvent(new Event("focus"));
       await screen.findByText("Private messages", { selector: "summary" });
       failReads = false;
-      await user.click(reload());
-      await screen.findByRole("img", { name: newer.alt });
-      expect(document.activeElement).toBe(remove());
+      if (background) {
+        // A read made after `failReads` flips shows the newer picture while
+        // "Reload picture" has focus: the button goes, and focus moves on.
+        reload().focus();
+        await act(async () => release());
+        held = undefined;
+        await screen.findByRole("img", { name: newer.alt });
+        expect(document.activeElement).toBe(remove());
+      } else {
+        await user.click(reload());
+        // Such a read can also land between this press and its own read, a
+        // render before "Picture reloaded" is set: wait for the outcome, not
+        // the first render that shows the newer picture (#745).
+        await vi.waitFor(() => {
+          expect(screen.getByRole("img", { name: newer.alt })).toBeTruthy();
+          expect(document.activeElement).toBe(remove());
+        });
+      }
       await user.keyboard("{Enter}");
       await user.keyboard("{Enter}");
       await act(async () => finishRemoval());
