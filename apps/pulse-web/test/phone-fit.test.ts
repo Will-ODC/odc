@@ -49,6 +49,11 @@ describe("fitting a phone", () => {
     expect(css.slice(0, css.indexOf("@media"))).toMatch(
       /\.picture-management__removal \.two-press__action \{\s*min-height: var\(--touch\);/,
     );
+    // The taller buttons already clear the question; a page's paragraph
+    // margin (the contribution page's) must not add to the gap.
+    expect(css).toMatch(
+      /\.picture-management__removal :is\(\.two-press__question, \.two-press__error\) \{[^}]*margin-block-end: 0;/,
+    );
   });
 
   it("gives the phone version thumb-sized targets and a full-width sheet (#482)", () => {

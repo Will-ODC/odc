@@ -16,7 +16,7 @@ import type {
   ContributionsApi,
 } from "../src/api/contributions.js";
 import { ContributionsError } from "../src/api/contributions.js";
-import { ApiError } from "../src/api/types.js";
+import { ApiError, type PublicImage } from "../src/api/types.js";
 import { stubApi } from "./stub-api.js";
 import {
   contributionFixture as fixture,
@@ -496,11 +496,15 @@ async function manageDisplayedPicture(order: PictureOrder) {
   if (order === "lost removal reply") {
     await screen.findByRole("img", { name: newer.alt });
     expect(remove()).toBeTruthy();
+    // The newer picture is already shown, with Remove and no Reload: the
+    // message asks only for a look at it.
     expect(
       screen.getByText(
-        "The posted picture changed. Reload it to review before removing.",
+        "The posted picture changed. Review it before removing.",
       ),
     ).toBeTruthy();
+    expect(screen.queryByText(/Reload it/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reload picture" })).toBeNull();
     expect(screen.queryByText("Connection lost.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove picture" })).toBeNull();
     return;
@@ -662,6 +666,69 @@ it("shows only the sign-in prompt when removing the picture finds the session en
   expect(screen.queryByText("Sign in to change this picture.")).toBeNull();
   expect(screen.getByRole("img", { name: parkPicture.alt })).toBeTruthy();
 });
+
+it.each([
+  {
+    state: "the refused picture is still shown",
+    refresh: "same",
+    message: "The posted picture changed. Reload it to review before removing.",
+  },
+  {
+    state: "the conflict refresh shows a newer picture",
+    refresh: "newer",
+    message: "The posted picture changed. Review it before removing.",
+  },
+] as const)(
+  "says to reload only while Reload picture is offered ($state)",
+  async ({ refresh, message }) => {
+    const user = userEvent.setup();
+    const newer = {
+      ...parkPicture,
+      displayUrl: "/api/poll-images/newer/display.webp",
+      alt: "Another picture",
+    };
+    let image: PublicImage = parkPicture;
+    render(
+      <ContributionDetail
+        api={stubApi({ me: switchableMe("ada").me })}
+        id="park"
+        client={client({
+          detail: async () => ({
+            contribution: fixture({ image }),
+            canManage: true,
+          }),
+          changePicture: async () => {
+            if (refresh === "newer") image = newer;
+            throw new ContributionsError(
+              409,
+              "The posted picture changed. Reload it to review before removing.",
+              "image_changed",
+            );
+          },
+        })}
+      />,
+    );
+    await user.click(await screen.findByText("Manage picture"));
+    await user.click(
+      screen.getByRole("button", { name: "Remove posted picture" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Remove picture" }));
+    expect(await screen.findByText(message)).toBeTruthy();
+    if (refresh === "newer") {
+      await screen.findByRole("img", { name: newer.alt });
+      expect(
+        screen.queryByRole("button", { name: "Reload picture" }),
+      ).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Remove posted picture" }),
+      ).toBeTruthy();
+    } else {
+      expect(
+        screen.getByRole("button", { name: "Reload picture" }),
+      ).toBeTruthy();
+    }
+  },
+);
 
 it("moves focus from Reload picture to the sign-in prompt when the session ends", async () => {
   const user = userEvent.setup();

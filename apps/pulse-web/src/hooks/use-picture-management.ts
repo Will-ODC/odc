@@ -7,7 +7,10 @@ import {
 } from "react";
 import type { FormEvent } from "react";
 import { ContributionsError } from "../api/contributions.js";
-import { pictureChangedMessage } from "../api/pictures.js";
+import {
+  pictureChangedMessage,
+  pictureReviewMessage,
+} from "../api/pictures.js";
 import {
   ApiError,
   type PictureChange,
@@ -124,7 +127,7 @@ export function usePictureManagement({
             )
               throw new ContributionsError(
                 409,
-                pictureChangedMessage,
+                pictureReviewMessage,
                 "image_changed",
               );
           }
@@ -225,13 +228,20 @@ export function usePictureManagement({
     (!save.pending || removingShown) &&
     picture.selection.status === "empty" &&
     picture.description === "";
-  // Signed out: the sign-in prompt below says so on its own.
-  const fieldError = removingShown || signInAgain ? undefined : error;
+  const showReload = stale && canWrite && !save.pending;
+  // Signed out: the sign-in prompt below says so on its own. "Reload it" is
+  // said only while Reload picture is offered; once a read has already shown
+  // the newer picture, the refusal asks only for a look at it.
+  const fieldError =
+    removingShown || signInAgain
+      ? undefined
+      : error === pictureChangedMessage && !showReload
+        ? pictureReviewMessage
+        : error;
   const reloaded = reload === "done" && !stale;
   let status: string | undefined;
   if (save.pending && !removing) status = "Saving picture change…";
   if (save.saved) status = removing ? "Picture removed." : "Picture saved.";
-  const showReload = stale && canWrite && !save.pending;
   const showCheckSignIn = signInAgain && access === "signedIn";
   const removalBox = useRef<HTMLDivElement>(null);
   const reloadedStatus = useRef<HTMLParagraphElement>(null);

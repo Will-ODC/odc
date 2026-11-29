@@ -48,9 +48,29 @@ const question = poll({
   closesAt: "2099-11-27T20:00:00.000Z",
 });
 
+// jsdom has no scrollIntoView: a test that watches it adds a stand-in to
+// spy on, and the stand-in goes again after the test.
+let addedScrollIntoView = false;
+function spyOnScrollIntoView() {
+  if (!("scrollIntoView" in Element.prototype)) {
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: () => {},
+    });
+    addedScrollIntoView = true;
+  }
+  return vi.spyOn(Element.prototype, "scrollIntoView");
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  if (addedScrollIntoView) {
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+    addedScrollIntoView = false;
+  }
 });
 
 function open(over: Partial<PulseApi>) {
@@ -237,40 +257,32 @@ it("keeps removal hidden after a conflict until a reload shows a newer picture",
 });
 
 it("brings Reload picture into view after a refused removal, clear of the vote sheet", async () => {
-  // jsdom has no scrollIntoView; the real browser stops the scroll at the
-  // sheet through the scroll container's scroll-padding-bottom.
-  const scrolled: Element[] = [];
-  const scrollIntoView = vi.fn(function (this: Element) {
-    scrolled.push(this);
+  // The real browser stops the scroll at the sheet through the scroll
+  // container's scroll-padding-bottom.
+  const scrollIntoView = spyOnScrollIntoView();
+  const read = vi.fn(async () => question);
+  const user = open({
+    poll: read,
+    pollPictureAccess: async () => true,
+    changePollPicture: async () => {
+      throw new ApiError(409, pictureChangedMessage, "image_changed");
+    },
   });
-  Element.prototype.scrollIntoView = scrollIntoView;
-  try {
-    const read = vi.fn(async () => question);
-    const user = open({
-      poll: read,
-      pollPictureAccess: async () => true,
-      changePollPicture: async () => {
-        throw new ApiError(409, pictureChangedMessage, "image_changed");
-      },
-    });
-    await expand(user);
-    await confirmRemoval(user);
-    await user.keyboard("{Enter}");
-    await screen.findByText(pictureChangedMessage);
-    const reload = action("Reload picture");
-    expect(scrolled).toEqual([reload]);
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
-    // Reloading reads the same picture: the button stays and the page is not
-    // scrolled again.
-    const reads = read.mock.calls.length;
-    await user.click(reload);
-    await waitFor(() => expect(read.mock.calls.length).toBe(reads + 1));
-    await act(async () => {});
-    expect(action("Reload picture")).toBe(reload);
-    expect(scrolled).toEqual([reload]);
-  } finally {
-    delete (Element.prototype as Partial<Element>).scrollIntoView;
-  }
+  await expand(user);
+  await confirmRemoval(user);
+  await user.keyboard("{Enter}");
+  await screen.findByText(pictureChangedMessage);
+  const reload = action("Reload picture");
+  expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
+  expect(scrollIntoView.mock.contexts).toEqual([reload]);
+  // Reloading reads the same picture: the button stays and the page is not
+  // scrolled again.
+  const reads = read.mock.calls.length;
+  await user.click(reload);
+  await waitFor(() => expect(read.mock.calls.length).toBe(reads + 1));
+  await act(async () => {});
+  expect(action("Reload picture")).toBe(reload);
+  expect(scrollIntoView).toHaveBeenCalledOnce();
 });
 
 it("does not move focus to removal again when access is rechecked after a reload", async () => {
