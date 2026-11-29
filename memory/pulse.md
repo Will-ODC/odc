@@ -41,7 +41,7 @@ the same CI runs.
 ## Where it stands (2026-11-29)
 
 Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
-**Open Pulse-related PRs (2026-11-29):** only drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live in production per ADR-0048; merge #739 then #740). #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Railway:** the operator is setting up the deploy through the browser only (2026-11-29); the orchestrator will run CLI-type checks from the cloud session with a Railway project token entered through the secure credential form. #748 and #749 merged (see below). Next Pulse order: #750 (`public-vote-card.test.tsx` "moves focus from the session Try again to what replaces it when signed out" timing flake, seen twice locally 2026-11-29 (once while building #749, once in its code review), not yet in CI; starting now), then #427 (list thumbnails, where the tile now lives). Next migration: **021** (020 merged in #728). Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
+**Open Pulse-related PRs (2026-11-29):** only drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live in production per ADR-0048; merge #739 then #740). #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Deploy (2026-11-29):** a separate cloud session ("Railway deploy helper") is helping the operator through Railway Part 5 onward. The operator is browser-only; the web and api services and Postgres are set up; the api branch auto-deploy is disconnected; `PULSE_MAIL_FROM` uses Resend's test sender until `onlinedemocracy.org` is verified in Resend. #748, #749, #752 and #754 merged (see below). **Top priority after in-flight work (operator, 2026-11-29): better sign-in.** Order: **email + password sign-up before Google** (operator: "before google, unless it is in flight already"), then Google, then add-an-email-while-signed-in, then Facebook. ADR-0051 step 2 (credential kinds, `provider` level, store attach/detach; branch `pulse/547-credential-kinds`) is in flight and continues, because password sign-in needs the same groundwork. Next: a password sign-in ADR (Opus odc-architect: storage with a slow password hash, reset by email, guessing limits, how it fits ADR-0051's credential model and recent-sign-in rules), then build it, then resume ADR-0051 from step 3. Password reset depends on verifying `onlinedemocracy.org` in Resend. **In flight now: #427 list thumbnails** (branch `pulse-web/427-list-thumbnails`; local commit 08b9453 holds the mockup, the code is in progress in worktree `.claude/worktrees/agent-a282dab6ef9394e15`, not yet pushed). Mockup `docs/mockups/pulse-list-thumbnails-v1.html` was approved as drawn by the operator on 2026-11-29: 64 px desktop, 48 px phone, top-aligned, and a failed picture shows the letter tile. Part 2 (a two-line context excerpt) comes after (operator chose "pictures first"). Next migration: **021** (020 merged in #728). Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
 
 - **Sign-in (pillar 1) is built.** Magic-link sign-in and redeem; open sign-up
   with community as an optional label (ADR-0030); a community picker when an
@@ -148,6 +148,25 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
   public poll's account-changed line has no side padding at 375px
   (pre-existing; give it `--gutter`); #727 shared tile-hash module (with
   #427).
+  #752 (`1a199fb`, closes #750): test-only fix for the public-vote-card session
+  Try again focus race (the heading takes arrival focus a moment after Try
+  again appears). Leftover UI nits: the comment at
+  `apps/pulse-web/src/components/VoteCard.tsx:247-249` says focus goes "or else
+  the first choice", but signed-in focus goes to the heading; and focus sits
+  briefly on body when Try again unmounts (it always recovers).
+  #754 (`7f730c4`): ADR-0051, Pulse sign-in with Google and Facebook, accepted
+  with operator decisions D1-D8 (2026-11-29): D1 auto-link only for
+  Gmail/Workspace-authoritative addresses; D2 do not ask Facebook for email;
+  D3 refuse and explain, never merge; D4 one "Show my name on public votes"
+  switch; D5 full automatic Facebook deletion; D6 any signed-in account may
+  cast public votes, labelled "Signed-in voter" with "confirmed by sign-in"
+  copy; D7 accounts without a verified email allowed; D8 levels
+  `none < link < email < provider`, a future check-mark level above. Leftover
+  ADR wording nits: the concurrent first sign-in with different Gmail
+  spellings is resolved by the tie-break (decision 6); the Amends header
+  should list ADR-0040/0046 "confirmed by email"; the owner check uses the
+  same tie-break. Build order is under "Where it stands" above (password
+  sign-in first).
   #730 (`16e58c6`): test-audit item 3 merged; the Contributions and
   Conversation UI tests are split by behavior (`Contributions*.test.tsx`,
   `Conversation.*.test.tsx`), and `stubApi` is type-checked with no default
