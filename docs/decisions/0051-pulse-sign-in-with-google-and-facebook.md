@@ -120,10 +120,15 @@ login CSRF in auto-redeem (#681).
    credential for it (`params {"via":"google"}`), so community (ADR-0030) and
    the owner check (ADR-0037) work unchanged. Any other Google address is not
    stored and creates no `email` credential. **Gmail canonical match:** for
-   `gmail.com` and `googlemail.com`, every comparison with existing `email`
-   credentials uses a canonical form (dots and any `+tag` removed from the
-   local part, `googlemail.com` read as `gmail.com`). On a match, Google
-   attaches to that account and no second `email` credential is added.
+   `gmail.com` and `googlemail.com`, every comparison of an address with
+   existing `email` credentials, from any route (emailed-link sign-in,
+   `POST /api/me/emails`, Google, and the `PULSE_OWNER_EMAIL` check), uses a
+   canonical form (dots and any `+tag` removed from the local part,
+   `googlemail.com` read as `gmail.com`). The address is still stored as
+   given. On a Google match, Google attaches to that account and no second
+   `email` credential is added. Where existing accounts already hold two
+   addresses with one canonical form, an exact match wins, else the
+   earliest-proved credential.
 6. **Linking. Decided (D1, operator 2026-11-29): only authoritative Google
    addresses link. Decided (D3): anything another account holds is refused
    and explained; accounts never merge** (P8 decision 5). A credential belongs
@@ -200,12 +205,24 @@ login CSRF in auto-redeem (#681).
    - **Public-vote polls (D6, operator 2026-11-29): any signed-in account may
      vote.** The cast rule is unchanged (a session). What changes is the
      claim: a voter with no profile name shows as **"Signed-in voter"**
-     instead of "Verified voter", and `/trust` says it means only that the
+     (label decided by the operator, 2026-11-29) instead of "Verified voter", and `/trust` says it means only that the
      person signed in (with an emailed link, Google or Facebook), not that an
      email was confirmed. The new label joins the reserved display names
-     (ADR-0048 decision 8, next free migration number), and existing reserved
-     "Verified voter" stays refused. This ships before any provider goes live,
-     so the copy never claims more than is built (ADR-0039).
+     by the same structural key as "Verified voter" (`isReservedName` and
+     `pulse_reserved_name_key`, migration 019: NFKC, lower-case, drop
+     `IGNORED_IN_NAME`, so "Signed in voter" and "signed-in voter" are
+     caught), in a migration that first refuses to run over existing rows, as
+     018/019 do. Before it is deployed to production, the operator checks no
+     profile uses the name. "Verified voter" stays refused. This ships before
+     any provider goes live, so the copy never claims more than is built
+     (ADR-0039).
+   - **Confirmed counts (ADR-0040, ADR-0046).** A provider sign-in confirms
+     ballots like a link does, so every "confirmed by email" /
+     "Email-confirmed" label becomes "confirmed by sign-in" / "Signed-in
+     votes", and `/trust` says "Signed-in votes count once per account per
+     question… Two accounts count twice, for example an email and a Facebook
+     account; this does not prove each voter is a different person." Same step
+     as the label, before any provider goes live.
    - **"Show my name on public votes" (D4, operator 2026-11-29).** One switch
      on Account and beside the public-vote notice, on by default so nothing
      changes for anyone until they flip it. Off shows "Signed-in voter" on
@@ -282,7 +299,7 @@ All answered by the operator on 2026-11-29; kept as the record.
   was the last credential. Not chosen: credential only; an instructions URL.
 - **D6. Public-vote polls for accounts with no `email` credential.** Decided:
   option 2, any signed-in account may vote; the label and `/trust` copy say
-  "signed in". Not chosen: require an email first.
+  "signed in". Label decided by the operator (2026-11-29): "Signed-in voter". Not chosen: require an email first.
 - **D7. Allow an account with no verified email?** Decided: option 1, yes;
   no community until one is added. Not chosen: require an email before
   creating the account; such votes unconfirmed until an email is added.
@@ -299,10 +316,13 @@ All answered by the operator on 2026-11-29; kept as the record.
    assurance recomputed, both stores with conformance tests.
 3. Server and web: `email` nullable, `connected` and `emails` on `/api/me`,
    pulse-web types and "Signed in as" copy for a null email; the "Signed-in
-   voter" label, its reserved-name migration and the `/trust` copy (D6).
+   voter" label, its reserved-name migration and the `/trust` copy (D6),
+   and the "confirmed by email" labels on vote cards, results, chart and
+   Progress.
    Before any provider goes live.
 4. Server: Google start, callback, providers list, sign-in mode, `jose`, fake
-   OIDC server tests, env vars; `API.md`, `DEPLOY.md`. Off unless configured,
+   OIDC server tests, env vars, the Gmail canonical comparison on every route
+   (decision 5); `API.md`, `DEPLOY.md`. Off unless configured,
    and **switched off in production until step 5 has merged**.
 5. Server: Connect mode, recent-sign-in rule (`reauth_required`, at start and
    callback), notices, `POST /api/me/credentials/disconnect` keeping the
@@ -334,13 +354,15 @@ All answered by the operator on 2026-11-29; kept as the record.
   operator's trade, stated plainly on `/trust`.
 - `provider` ranks above `email` by the operator's choice, though a provider
   account on a non-authoritative address proves less to Pulse than its own
-  link. Nothing gates on the level yet; a future gate must weigh this.
+  link. Nothing gates on the level yet; a future gate must weigh this: a
+  future `assurance >= email` gate would admit a Facebook-only account. The
+  owner check is unaffected because it reads the credential.
 - Pulse now trusts Google for authoritative addresses, including the owner's:
   whoever controls the owner's Google account is the owner. It always
   controlled the mailbox, so this widens nothing.
 - A stolen session cannot become a lasting way in: adding or removing one
   needs a fresh sign-in, Disconnect cannot freshen a session, and each change
-  is announced by email.
+  is announced by email when the account has one.
 - In-app browsers (Instagram, Facebook Messenger) often refuse Google sign-in;
   the emailed link stays on the page as the fallback.
 
@@ -355,7 +377,10 @@ None is edited in this PR (the brief limits it to this file). Later PRs owe:
   voter" and decision 13's `/trust` lines ("'Verified' means only that an
   email address was confirmed") are replaced by "Signed-in voter" and "signed
   in" (step 3); decision 8's reserved names gain the new label. Not edited.
+- **ADR-0040 / ADR-0046**: "confirmed by email" wording becomes "confirmed
+  by sign-in" (step 3). Not edited.
 - **`apps/pulse/API.md`**: new routes, `/api/me` shape, public-vote label,
+  confirmed counts,
   the "Identity is an email address and nothing stronger" paragraph (steps 3,
   4, 5, 8, 10, 11).
 - **`apps/pulse/DEPLOY.md`**: env vars, console setup, privacy and deletion
