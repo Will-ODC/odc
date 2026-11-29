@@ -41,6 +41,16 @@ describe("fitting a phone", () => {
     );
   });
 
+  it("gives the picture removal confirmation thumb-sized buttons on a phone (#582)", () => {
+    const css = readFileSync(
+      new URL("../src/components/PictureManagement.css", import.meta.url),
+      "utf8",
+    );
+    expect(css.slice(css.indexOf("@media (max-width: 699px)"))).toMatch(
+      /\.picture-management__removal \.two-press__action \{\s*min-height: var\(--touch\);/,
+    );
+  });
+
   it("gives the phone version thumb-sized targets and a full-width sheet (#482)", () => {
     const css = readFileSync(
       new URL("../src/screens/Conversation.css", import.meta.url),

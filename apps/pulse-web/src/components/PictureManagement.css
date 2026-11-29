@@ -62,4 +62,9 @@
   .picture-management__form fieldset > .btn {
     width: 100%;
   }
+  /* TwoPress draws link-style buttons; on a phone the remove confirmation
+     still needs thumb-sized targets (#746 UI review). */
+  .picture-management__removal .two-press__action {
+    min-height: var(--touch);
+  }
 }
