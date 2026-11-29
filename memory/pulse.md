@@ -41,7 +41,7 @@ the same CI runs.
 ## Where it stands (2026-11-29)
 
 Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
-**Open Pulse-related PRs (2026-11-29):** only drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live in production per ADR-0048; merge #739 then #740). #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Railway:** the operator is setting up the deploy through the browser only (2026-11-29); the orchestrator will run CLI-type checks from the cloud session with a Railway project token entered through the secure credential form. Next Pulse order: #745 (focus flake, starting now), the cleanup PR (fifth #714 nit plus the #727, #732, #734, #743 and #746 nits), then #427 (list thumbnails, where the tile now lives). Next migration: **021** (020 merged in #728). Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
+**Open Pulse-related PRs (2026-11-29):** only drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live in production per ADR-0048; merge #739 then #740). #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Railway:** the operator is setting up the deploy through the browser only (2026-11-29); the orchestrator will run CLI-type checks from the cloud session with a Railway project token entered through the secure credential form. #748 and #749 merged (see below). Next Pulse order: #750 (`public-vote-card.test.tsx` "moves focus from the session Try again to what replaces it when signed out" timing flake, seen twice locally 2026-11-29; starting now), then #427 (list thumbnails, where the tile now lives). Next migration: **021** (020 merged in #728). Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
 
 - **Sign-in (pillar 1) is built.** Magic-link sign-in and redeem; open sign-up
   with community as an optional label (ADR-0030); a community picker when an
@@ -98,37 +98,55 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
   Check it and try again."), with no picture or audit change; legacy requests
   are unchanged.
   #734 (`31a26de`, #701's tests): HTTP replace/remove, stale `expectedImageId`
-  409, organizer-only 403, adapter and upload-copy tests. Nits: split the
-  five-step test in `tests/pulse-integration/test/contributions-http.test.ts`;
-  `picture-upload.test.ts` "save copy" builds every case as a 429.
+  409, organizer-only 403, adapter and upload-copy tests. Open nit: split the
+  five-step test in `tests/pulse-integration/test/contributions-http.test.ts`
+  (the save-copy statuses were fixed in #749).
   #743 (`5dfffde`, ADR-0050, operator 2026-11-27): the letter tile is a
   list-row thumbnail placeholder only; the question and contribution pages
   show nothing without an uploaded picture; the server still sends
   `{kind:"tile"}`; until #427 lands the tile appears nowhere. Nits: the
   `community` prop of `ItemPicture` is unused (drop it and the call-site
   args); `apps/pulse/API.md` ~line 726 should say the tile is drawn "only in
-  list rows (ADR-0050)".
+  list rows (ADR-0050)". Open. (The unused `ItemPicture` `community` prop was
+  dropped in #749.)
   #701 web half (#732, `23855fb`, closes #701): picture field on the
   new-contribution form; picture on the contribution page (description as
   alt; no picture shows nothing, ADR-0050); organizer replace/remove with removal bound to the
   shown upload; after a 409, removal stays hidden and "Reload picture" shows
   until a newer picture loads. Shared `ItemPicture` (renamed from the
-  question picture; token `--item-picture-tile-size`). Leftover #732 nits:
-  TwoPress confirm/cancel are 22 px tall, 8 px apart (make 44 px, style
-  confirm as destructive); split the seven-way it.each in
-  `Contributions.test.tsx`; the PUT/DELETE 401 fieldError hide has no test;
-  typing in Picture description clears `uploadRefused`, so "Choose your
-  picture again" can vanish while the picture is gone.
+  question picture; token `--item-picture-tile-size`). Leftover #732 nit still
+  open: style the remove-confirmation confirm button as destructive (red).
+  Skipped in #749: `tokens.css` reserves red for errors and the approved light
+  look (2026-11-07) has no red button; needs an operator or design decision.
+  The 44 px targets, the it.each split, the real 401 message with a DELETE-401
+  test, and keeping "Choose your picture again" while a description is typed
+  were fixed in #749.
   #582 (poster replaces or removes a poll's picture) is fully delivered and
   closed. Server half (#742, `ce941ce`): poster-only replace/remove on
   the poll picture, with concurrency tests, stored-link cleanup and a read
   limit (see `apps/pulse/API.md`). Web half (#746, `40a180f`): the poster
   controls on the question page; UI review added a phone touch-size rule for
-  the remove confirmation. Leftover #746 nits: the PR body's "tests pass
-  unchanged" wording is loose; rename `ownerId` to `managerAccountId` in
-  `use-poll-picture-access.ts`; comment that the control stays hidden after a
-  permission-check failure; the conflict message could say "Reload it"; the
-  Reload button sits under the phone vote sheet.
+  the remove confirmation. The #746 nits (rename to `managerAccountId`,
+  hidden-after-failure comment, conflict wording, Reload under the phone vote
+  sheet) were fixed in #749.
+  #748 (`7732e08`, closes #745): the picture-conflict focus flake was a real
+  screen bug. When a background read (not the Reload press) cleared a "picture
+  changed" conflict, focus fell to `<body>`. `use-picture-management.ts` now
+  moves focus to Remove posted picture only if the Reload picture button itself
+  had focus as it left the page; a held-read regression test covers it. Code
+  and UI review (Opus, browser) approved at 49a7f9c.
+  #749 (`698758c`, the cleanup PR): closed web nits from #714 (fifth: the
+  account-changed region stays `role="status"`), #727 (tile `aria-hidden`,
+  `--tile-1/2/3` tokens, stale byline comment), #743, #732, #734 and #746 as
+  listed above, plus the #748 review item: the contribution page focuses the
+  sign-in prompt when the session ends while Reload has focus. Conflict copy:
+  "The posted picture changed. Reload it to review before removing." only
+  while Reload is shown; otherwise "The posted picture changed. Review it
+  before removing." Reviews approved at 99dd2c7. Still open from it: the
+  question-page "Review it..." branch has no test (low risk, shared hook); the
+  public poll's account-changed line has no side padding at 375px
+  (pre-existing; give it `--gutter`); #727 shared tile-hash module (with
+  #427).
   #730 (`16e58c6`): test-audit item 3 merged; the Contributions and
   Conversation UI tests are split by behavior (`Contributions*.test.tsx`,
   `Conversation.*.test.tsx`), and `stubApi` is type-checked with no default
@@ -252,7 +270,7 @@ public hostname, before inviting anyone.
    not whether a picture existed (a 401 during upload before typing misses
    it); the question error has no warning icon while the picture errors do
    (unify the Field problem style); not checked on a device: the hidden file
-   input on iOS Safari. Leftover #727 nits (web, next Pulse web branch): the picture-to-context gap is 8 px (match the hero gap); the tile is aria-labelled and repeats the community name (consider aria-hidden); tile colours borrow `--hover`/`--chip`/`--green-wash` (add dedicated tile tokens); the stub `poll()` in `test/stub-api.tsx` omits `image` though the API always sends it; the tile hash moves to a shared module when #427 lands; the `Conversation.css` byline comment is stale. Leftover #728 nits (the pending_limit copy in `images.ts` was fixed in #732): a malformed `image` on `POST /api/contributions` still returns the offer-pricing catch-all (the web form validates the description client-side); `API.md` PUT/DELETE says "poster" while the code says "organizer"; the picture-message choice compares route URL strings (prefer per-route config); add a test that signed-out `POST /api/contributions` still says "Sign in to contribute."; the retry fingerprint is an unkeyed SHA-256 of [id, alt]. Leftover #717 nits still open (the size, file-name, stub and hostile-JPEG ones were fixed in #720): a Replace that finishes in the background always takes focus (the mockup asks for it); EXIF-rotated JPEGs may say "wide" for a tall photo; #499 must add a dark `--red-wash`.
+   input on iOS Safari. Leftover #727 nit still open: the tile hash moves to a shared module when #427 lands (the gap, aria-hidden, tile tokens, stub image and byline comment were fixed earlier or in #749). Leftover #728 nits (the pending_limit copy in `images.ts` was fixed in #732): a malformed `image` on `POST /api/contributions` still returns the offer-pricing catch-all (the web form validates the description client-side); `API.md` PUT/DELETE says "poster" while the code says "organizer"; the picture-message choice compares route URL strings (prefer per-route config); add a test that signed-out `POST /api/contributions` still says "Sign in to contribute."; the retry fingerprint is an unkeyed SHA-256 of [id, alt]. Leftover #717 nits still open (the size, file-name, stub and hostile-JPEG ones were fixed in #720): a Replace that finishes in the background always takes focus (the mockup asks for it); EXIF-rotated JPEGs may say "wide" for a tall photo; #499 must add a dark `--red-wash`.
 2. **Audits 2026-11-14 are complete; none changed product code:**
    [targeted tests](../docs/audits/pulse-tests-2026-11-14.md) → #613/#614;
    [simplicity](../docs/audits/pulse-simplicity-2026-11-14.md) → #616;
