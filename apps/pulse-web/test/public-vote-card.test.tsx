@@ -350,6 +350,21 @@ it("keeps voting actions blank during the session check and offers a keyboard re
   expect(screen.queryByText(failure)).toBeNull();
 });
 
+// The session check's Try again can appear in the same commit that loads the
+// question, whose arrival focus on the heading runs afterwards as a passive
+// effect. Focus Try again only once that has landed: focused any earlier, the
+// heading takes focus back and Enter presses nothing (#750).
+async function focusSessionRetry() {
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  const heading = screen.getByRole("heading", {
+    name: question.question,
+    level: 1,
+  });
+  await waitFor(() => expect(document.activeElement).toBe(heading));
+  retry.focus();
+  expect(document.activeElement).toBe(retry);
+}
+
 // Signed in, the card hands focus to nothing of its own: the question's
 // heading (the page's usual arrival focus target) is what ends up focused.
 it.each([
@@ -372,9 +387,11 @@ it.each([
         pollId={question.id}
       />,
     );
-    const retry = await screen.findByRole("button", { name: "Try again" });
-    retry.focus();
+    await focusSessionRetry();
     await userEvent.setup().keyboard("{Enter}");
+    // Signed in, the heading is focused before and after; the second check
+    // shows Enter really pressed Try again.
+    expect(me).toHaveBeenCalledTimes(2);
     const { role, ...options } = target;
     const next = await screen.findByRole(role, options);
     await waitFor(() => expect(document.activeElement).toBe(next));
@@ -398,9 +415,9 @@ it("leaves focus alone when it moved elsewhere before the session check finished
       pollId={question.id}
     />,
   );
-  const retry = await screen.findByRole("button", { name: "Try again" });
-  retry.focus();
+  await focusSessionRetry();
   await userEvent.setup().keyboard("{Enter}");
+  expect(me).toHaveBeenCalledTimes(2);
   const heading = screen.getByRole("heading", {
     name: question.question,
     level: 1,
