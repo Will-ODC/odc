@@ -119,8 +119,8 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
   `Contributions.test.tsx`; the PUT/DELETE 401 fieldError hide has no test;
   typing in Picture description clears `uploadRefused`, so "Choose your
   picture again" can vanish while the picture is gone.
-  #582 (poster replaces or removes a poll's picture) is fully delivered; close
-  the issue. Server half (#742, `ce941ce`): poster-only replace/remove on
+  #582 (poster replaces or removes a poll's picture) is fully delivered and
+  closed. Server half (#742, `ce941ce`): poster-only replace/remove on
   the poll picture, with concurrency tests, stored-link cleanup and a read
   limit (see `apps/pulse/API.md`). Web half (#746, `40a180f`): the poster
   controls on the question page; UI review added a phone touch-size rule for
@@ -131,7 +131,8 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
   Reload button sits under the phone vote sheet.
   #730 (`16e58c6`): test-audit item 3 merged; the Contributions and
   Conversation UI tests are split by behavior (`Contributions*.test.tsx`,
-  `Conversation.*.test.tsx`).
+  `Conversation.*.test.tsx`), and `stubApi` is type-checked with no default
+  cast outcome.
   #701 server half (#728, `e6cd870`, migration 020): `image` on every
   contribution body and row (`{kind:"tile"}` when none; the client draws it only in list rows, ADR-0050; #586 adds the community default); poster-only
   PUT/DELETE `/api/contributions/:id/image`, signalled by `canManage`; the
@@ -279,9 +280,10 @@ public hostname, before inviting anyone.
    `HttpPulseApi` adapter, and `apps/pulse-web/test/public-proxy-smoke.sh` (run
    in the `pulse-images` CI job) sends random fake query and Referer markers
    through nginx and fails if either reaches the access log, after checking the
-   marked request was logged. Item 3 (split the Conversation and
-   Contributions tests) is merged in #730 (`16e58c6`); whether the typed stub API
-   part landed is unverified. Items 1, 2 and 4 are done.
+   marked request was logged. Item 3 is merged in #730 (`16e58c6`): the
+   Conversation and Contributions tests are split by behavior, `stubApi` is
+   type-checked (no `as PulseApi`) and `cast` rejects unless a test supplies
+   its outcome (13 voting tests pass `cast: castYes`). Items 1, 2 and 4 are done.
    **Leftover #725 nits:** the cookie check after a cast compares the jar rather
    than asserting no Set-Cookie at all.
 3. **CI selection #619 merged (0d2828c).** `pulse-images` is not a
