@@ -90,7 +90,11 @@ it.each([
           if (!failsOnSave) return parkPicture;
           refused = true;
           state.who = sameAccount ? "ada" : null;
-          throw new ContributionsError(401, "Sign in.", "signed_out");
+          throw new ContributionsError(
+            401,
+            "Sign in to change this picture.",
+            "signed_out",
+          );
         },
       })}
     />,
@@ -189,6 +193,56 @@ it("asks for the picture again when a signed-out upload drops it", async () => {
   ).toBeTruthy();
 });
 
+it("still asks for the dropped picture after its description is typed", async () => {
+  const user = userEvent.setup();
+  const { state, me } = switchableMe("ada");
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static override createObjectURL = () => "blob:park";
+      static override revokeObjectURL = () => {};
+    },
+  );
+  let refuse!: () => void;
+  render(
+    <ContributionDetail
+      // The upload is refused as signed out, but the recheck finds the same
+      // organizer still signed in, so the form opens again without the file
+      // and with the description typed while it uploaded.
+      api={stubApi({
+        me,
+        uploadPicture: () =>
+          new Promise((_, reject) => {
+            refuse = () => reject(new ApiError(401, "Sign in.", "signed_out"));
+          }),
+      })}
+      id="park"
+      client={client({
+        detail: async () => ({ contribution: fixture(), canManage: true }),
+      })}
+    />,
+  );
+  await user.click(await screen.findByText("Manage picture"));
+  await user.upload(
+    screen
+      .getByRole("group", { name: "Picture" })
+      .querySelector<HTMLInputElement>('input[type="file"]')!,
+    new File(["park"], "park.jpg", { type: "image/jpeg" }),
+  );
+  await user.type(screen.getByLabelText("Picture description"), "Park");
+  await act(async () => refuse());
+  const description = screen.getByLabelText("Picture description");
+  await waitFor(() => expect(description.matches(":disabled")).toBe(false));
+  expect(screen.queryByRole("img", { name: "Park" })).toBeNull();
+  await user.type(description, " bench");
+  state.who = null;
+  window.dispatchEvent(new Event("focus"));
+  await screen.findByText(/to read your private messages/);
+  expect(
+    screen.getByText(/Choose your picture again after you sign in\./),
+  ).toBeTruthy();
+});
+
 it("puts the organizer byline directly after the title for a tile picture", async () => {
   render(<ContributionDetail api={stubApi()} id="park" client={client()} />);
   const heading = await screen.findByRole("heading", {
@@ -201,18 +255,38 @@ it("puts the organizer byline directly after the title for a tile picture", asyn
   );
 });
 
-it.each([
-  "visitor",
+const removedOrders = [
   "picture reply first",
   "picture reply last",
   "lost removal reply",
+] as const;
+const conflictOrders = [
   "picture already removed",
   "conflict refresh fails",
   "conflict refresh fails, newer picture read in the background",
   "conflict refresh fails, newer picture read with focus on the page",
   "removed elsewhere, refresh fails",
   "update reply before conflict refresh",
-])("manages the displayed picture safely (%s)", async (order) => {
+] as const;
+type PictureOrder =
+  "visitor" | (typeof removedOrders)[number] | (typeof conflictOrders)[number];
+
+it("shows a visitor the picture with nothing to manage", async () => {
+  await manageDisplayedPicture("visitor");
+});
+
+it.each(removedOrders)(
+  "removes the displayed picture safely (%s)",
+  manageDisplayedPicture,
+);
+
+it.each(conflictOrders)(
+  "keeps removal off after a picture conflict until a newer picture shows (%s)",
+  manageDisplayedPicture,
+);
+
+/** One removal of the shown picture, with replies arriving in `order`. */
+async function manageDisplayedPicture(order: PictureOrder) {
   const canManage = order !== "visitor";
   const newer = {
     ...parkPicture,
@@ -388,8 +462,9 @@ it.each([
       if (background) {
         // A read made after `failReads` flips shows the newer picture while
         // "Reload picture" has focus: the button goes, and focus moves on.
-        // Signing out took focus from "Reload picture" to the page; if it
-        // was not put back there, the read leaves focus where it is.
+        // Signing out took focus from "Reload picture" to the sign-in
+        // prompt, and signing in again removed the prompt, leaving focus on
+        // the page; if it was not put back there, the read leaves it there.
         if (onPage) expect(document.activeElement).toBe(document.body);
         else reload().focus();
         await act(async () => release());
@@ -423,7 +498,7 @@ it.each([
     expect(remove()).toBeTruthy();
     expect(
       screen.getByText(
-        "The posted picture changed. Review it before removing.",
+        "The posted picture changed. Reload it to review before removing.",
       ),
     ).toBeTruthy();
     expect(screen.queryByText("Connection lost.")).toBeNull();
@@ -448,7 +523,7 @@ it.each([
     await screen.findByText("Your update has been published."),
   ).toBeTruthy();
   expect(screen.queryByRole("img", { name: parkPicture.alt })).toBeNull();
-});
+}
 
 it.each(["saved", "expired", "expired, check fails", "lost reply"])(
   "handles a replacement picture (%s)",
@@ -551,3 +626,85 @@ it.each(["saved", "expired", "expired, check fails", "lost reply"])(
     }
   },
 );
+
+it("shows only the sign-in prompt when removing the picture finds the session ended", async () => {
+  const user = userEvent.setup();
+  const session = switchableMe("ada");
+  render(
+    <ContributionDetail
+      api={stubApi({ me: session.me })}
+      id="park"
+      client={client({
+        detail: async () => ({
+          contribution: fixture({ image: parkPicture }),
+          canManage: true,
+        }),
+        changePicture: async () => {
+          session.state.who = null;
+          throw new ContributionsError(
+            401,
+            "Sign in to change this picture.",
+            "signed_out",
+          );
+        },
+      })}
+    />,
+  );
+  await user.click(await screen.findByText("Manage picture"));
+  await user.click(
+    screen.getByRole("button", { name: "Remove posted picture" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Remove picture" }));
+  const panel = screen.getByText("Manage picture").closest("details")!;
+  await within(panel).findByRole("link", {
+    name: "Sign in again in a new tab",
+  });
+  expect(screen.queryByText("Sign in to change this picture.")).toBeNull();
+  expect(screen.getByRole("img", { name: parkPicture.alt })).toBeTruthy();
+});
+
+it("moves focus from Reload picture to the sign-in prompt when the session ends", async () => {
+  const user = userEvent.setup();
+  const session = switchableMe("ada");
+  let failReads = false;
+  render(
+    <ContributionDetail
+      api={stubApi({ me: session.me })}
+      id="park"
+      client={client({
+        detail: async () => {
+          if (failReads)
+            throw new ContributionsError(0, "Could not read picture.");
+          return {
+            contribution: fixture({ image: parkPicture }),
+            canManage: true,
+          };
+        },
+        changePicture: async () => {
+          failReads = true;
+          throw new ContributionsError(
+            409,
+            "Picture changed.",
+            "image_changed",
+          );
+        },
+      })}
+    />,
+  );
+  await user.click(await screen.findByText("Manage picture"));
+  await user.click(
+    screen.getByRole("button", { name: "Remove posted picture" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Remove picture" }));
+  const reload = await screen.findByRole("button", { name: "Reload picture" });
+  reload.focus();
+  session.state.who = null;
+  window.dispatchEvent(new Event("focus"));
+  await screen.findByText(/to read your private messages/);
+  expect(screen.queryByRole("button", { name: "Reload picture" })).toBeNull();
+  const panel = screen.getByText("Manage picture").closest("details")!;
+  const prompt = within(panel)
+    .getByRole("link", { name: "Sign in again in a new tab" })
+    .closest("p");
+  expect(document.activeElement).toBe(prompt);
+});

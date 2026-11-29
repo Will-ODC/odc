@@ -117,6 +117,11 @@
 
   --question-picture-max-height: min(var(--rail), 30dvh);
   --item-picture-tile-size: calc(var(--step) * 6);
+  /* The letter tile's three quiet fills (ADR-0050, list rows only); ink on
+     each is over 14:1. */
+  --tile-1: #e6f4ea;
+  --tile-2: #eef1ef;
+  --tile-3: #f6f7f6;
 
   /*
    * Whether a screen shows its own wordmark.

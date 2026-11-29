@@ -425,10 +425,9 @@ export function Conversation({
             }}
           />
         ) : null}
-        <div
-          aria-live="polite"
-          role={accountChangedAt === at ? "status" : undefined}
-        >
+        {/* Mounted empty, so the status region exists before its words do
+            and a screen reader announces them when they arrive. */}
+        <div role="status">
           {accountChangedAt === at
             ? "Your account changed. Check your answer before trying again."
             : null}
@@ -572,7 +571,7 @@ function LoadedQuestion({
   const { session, onPollLoaded } = identity;
   const accountId = session.status === "signedIn" ? session.me.id : null;
   const {
-    ownerId: pictureOwnerId,
+    managerAccountId: pictureManagerId,
     checkingAccount: checkingPictureAccount,
     revoke: revokePictureAccess,
   } = usePollPictureAccess(api, poll?.id, accountId);
@@ -647,7 +646,6 @@ function LoadedQuestion({
                     </h1>
                     <ItemPicture
                       image={image?.kind === "tile" ? undefined : image}
-                      community={poll.community}
                     />
                     {poll.context ? (
                       <p className="conversation__context">{poll.context}</p>
@@ -668,12 +666,12 @@ function LoadedQuestion({
                         question={poll.question}
                       />
                     ) : null}
-                    {pictureOwnerId !== null ? (
+                    {pictureManagerId !== null ? (
                       <PollPictureForm
-                        key={pictureOwnerId}
+                        key={pictureManagerId}
                         api={api}
                         id={poll.id}
-                        accountId={pictureOwnerId}
+                        accountId={pictureManagerId}
                         image={image}
                         checkingAccount={checkingPictureAccount}
                         removalConflict={removalConflict}

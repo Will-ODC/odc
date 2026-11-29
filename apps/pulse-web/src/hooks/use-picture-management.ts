@@ -58,6 +58,8 @@ export function usePictureManagement({
   const [refused, setRefused] = useState<string | null>(null);
   // "Reload picture": whether the last press could not read, or did.
   const [reload, setReload] = useState<"failed" | "done">();
+  // Set by a refused removal, for the "Reload picture" it shows (below).
+  const revealReload = useRef(false);
   async function refreshPicture() {
     const updated = await readPicture().catch(() => undefined);
     if (updated) onPictureChanged(updated);
@@ -88,6 +90,7 @@ export function usePictureManagement({
       if (error instanceof ContributionsError || error instanceof ApiError) {
         if (error.code === "image_changed" && "expectedImageId" in change) {
           (removalConflict?.remember ?? setRefused)(change.expectedImageId);
+          revealReload.current = true;
           setReload(undefined);
           if (reloadOnConflict) await refreshPicture();
           setRemoving(null);
@@ -253,10 +256,20 @@ export function usePictureManagement({
   const reloadHadFocus = useRef(false);
   const reloadButton = useCallback((node: HTMLButtonElement | null) => {
     if (!node) return;
+    // Shown by this page's own refused removal: on a phone it can land under
+    // the open vote sheet, so bring it into view (the scroll container's
+    // scroll-padding-bottom keeps it clear of the sheet there).
+    if (revealReload.current) node.scrollIntoView?.({ block: "nearest" });
+    revealReload.current = false;
     return () => {
       reloadHadFocus.current = document.activeElement === node;
     };
   }, []);
+  // A refused removal that settles without "Reload picture" (a newer picture
+  // read at once) reveals nothing later.
+  useLayoutEffect(() => {
+    if (!save.pending) revealReload.current = false;
+  });
   useLayoutEffect(() => {
     const hadFocus = reloadHadFocus.current;
     reloadHadFocus.current = false;
@@ -273,9 +286,15 @@ export function usePictureManagement({
     save.clearFailure();
     save.clearSaved();
   }
-  function edit() {
+  function edit(event: FormEvent<HTMLFormElement>) {
     clearStatus();
-    setUploadRefused(false);
+    // Only choosing a file answers "Choose your picture again"; typing the
+    // description does not bring the dropped picture back (#732).
+    if (
+      event.target instanceof HTMLInputElement &&
+      event.target.type === "file"
+    )
+      setUploadRefused(false);
     setUploadSignedOut(false);
   }
   function askRemoval() {
@@ -320,7 +339,7 @@ export function usePictureManagement({
     reloadButton,
     reloadFailed: reload === "failed",
     signInAgain,
-    signInStatus: retrySignInOnReturn ? signInStatus : undefined,
+    signInStatus,
     chooseAgain: uploadRefused && picture.selection.status === "empty",
     showCheckSignIn,
     checkSignIn,

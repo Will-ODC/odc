@@ -194,6 +194,15 @@ describe("signing in while a counted vote is on screen", () => {
       })),
     });
   }
+  /**
+   * The statuses with something to say. The page keeps its account-changed
+   * status region mounted, empty, ahead of the card (#714).
+   */
+  function saying(main: ReturnType<typeof within>) {
+    return main
+      .getAllByRole("status")
+      .filter((status: HTMLElement) => status.textContent !== "");
+  }
   async function vote() {
     const user = userEvent.setup();
     const main = within(await screen.findByRole("main"));
@@ -322,9 +331,7 @@ describe("signing in while a counted vote is on screen", () => {
       window.dispatchEvent(new Event("focus"));
     });
     expect(await main.findByText("Results are not available.")).toBeTruthy();
-    expect(main.getAllByRole("status")[0]?.textContent).toBe(
-      "Counted · confirmed by email",
-    );
+    expect(saying(main)[0]?.textContent).toBe("Counted · confirmed by email");
     await userEvent.click(main.getByRole("button", { name: "Try again" }));
     expect(
       await main.findByText("1 vote so far · 1 confirmed by email"),
@@ -401,7 +408,7 @@ describe("signing in while a counted vote is on screen", () => {
       />,
     );
     const main = await vote();
-    expect(main.getAllByRole("status")[0]?.textContent).toBe("Counted");
+    expect(saying(main)[0]?.textContent).toBe("Counted");
     expect(
       main.queryByRole("link", {
         name: /^Sign in to confirm your vote \(opens in a new tab\)$/,
@@ -446,7 +453,7 @@ describe("signing in while a counted vote is on screen", () => {
           }),
         ).toBeNull(),
       );
-      expect(main.getAllByRole("status")[0]?.textContent).toBe("Counted");
+      expect(saying(main)[0]?.textContent).toBe("Counted");
       expect(fetched).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
@@ -457,9 +464,9 @@ describe("signing in while a counted vote is on screen", () => {
     const me = vi.fn(() => Promise.resolve(ME));
     render(<Conversation api={stubApi({ cast, me })} pollId={p.id} />);
     const main = await vote();
-    expect(main.getByRole("status").textContent).toBe(
-      "Counted · confirmed by email",
-    );
+    expect(
+      saying(main).map((status: HTMLElement) => status.textContent),
+    ).toEqual(["Counted · confirmed by email"]);
     const asked = me.mock.calls.length;
     act(() => {
       window.dispatchEvent(new Event("focus"));

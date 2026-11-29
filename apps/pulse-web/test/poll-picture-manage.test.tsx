@@ -236,6 +236,43 @@ it("keeps removal hidden after a conflict until a reload shows a newer picture",
   expect(screen.queryByText(pictureChangedMessage)).toBeNull();
 });
 
+it("brings Reload picture into view after a refused removal, clear of the vote sheet", async () => {
+  // jsdom has no scrollIntoView; the real browser stops the scroll at the
+  // sheet through the scroll container's scroll-padding-bottom.
+  const scrolled: Element[] = [];
+  const scrollIntoView = vi.fn(function (this: Element) {
+    scrolled.push(this);
+  });
+  Element.prototype.scrollIntoView = scrollIntoView;
+  try {
+    const read = vi.fn(async () => question);
+    const user = open({
+      poll: read,
+      pollPictureAccess: async () => true,
+      changePollPicture: async () => {
+        throw new ApiError(409, pictureChangedMessage, "image_changed");
+      },
+    });
+    await expand(user);
+    await confirmRemoval(user);
+    await user.keyboard("{Enter}");
+    await screen.findByText(pictureChangedMessage);
+    const reload = action("Reload picture");
+    expect(scrolled).toEqual([reload]);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    // Reloading reads the same picture: the button stays and the page is not
+    // scrolled again.
+    const reads = read.mock.calls.length;
+    await user.click(reload);
+    await waitFor(() => expect(read.mock.calls.length).toBe(reads + 1));
+    await act(async () => {});
+    expect(action("Reload picture")).toBe(reload);
+    expect(scrolled).toEqual([reload]);
+  } finally {
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  }
+});
+
 it("does not move focus to removal again when access is rechecked after a reload", async () => {
   let image = originalImage;
   const pollPictureAccess = vi.fn(async () => true);

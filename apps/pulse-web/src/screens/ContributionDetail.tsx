@@ -399,7 +399,7 @@ export function ContributionDetail({
                 <h1 ref={heading} tabIndex={-1}>
                   {item.title}
                 </h1>
-                <ItemPicture image={item.image} community={item.community} />
+                <ItemPicture image={item.image} />
                 <p>
                   Organized by{" "}
                   {item.organizerProfile ? (

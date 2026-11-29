@@ -41,12 +41,12 @@ describe("fitting a phone", () => {
     );
   });
 
-  it("gives the picture removal confirmation thumb-sized buttons on a phone (#582)", () => {
+  it("gives the picture removal confirmation thumb-sized buttons at every width (#582, #732)", () => {
     const css = readFileSync(
       new URL("../src/components/PictureManagement.css", import.meta.url),
       "utf8",
     );
-    expect(css.slice(css.indexOf("@media (max-width: 699px)"))).toMatch(
+    expect(css.slice(0, css.indexOf("@media"))).toMatch(
       /\.picture-management__removal \.two-press__action \{\s*min-height: var\(--touch\);/,
     );
   });

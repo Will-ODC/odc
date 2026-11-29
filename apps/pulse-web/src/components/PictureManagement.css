@@ -54,6 +54,11 @@
 .picture-management__removal .two-press {
   justify-content: flex-start;
 }
+/* TwoPress draws link-style buttons; the remove confirmation still gets
+   full-size targets at every width (#746 UI review on phones, #732 nits). */
+.picture-management__removal .two-press__action {
+  min-height: var(--touch);
+}
 .picture-management__removal :is(.two-press__question, .two-press__error) {
   text-align: start;
 }
@@ -61,10 +66,5 @@
   .picture-management__form > .btn,
   .picture-management__form fieldset > .btn {
     width: 100%;
-  }
-  /* TwoPress draws link-style buttons; on a phone the remove confirmation
-     still needs thumb-sized targets (#746 UI review). */
-  .picture-management__removal .two-press__action {
-    min-height: var(--touch);
   }
 }

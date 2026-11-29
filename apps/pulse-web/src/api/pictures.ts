@@ -1,7 +1,7 @@
 import type { PublicImage } from "./types.js";
 
 export const pictureChangedMessage =
-  "The posted picture changed. Review it before removing.";
+  "The posted picture changed. Reload it to review before removing.";
 
 export function publicImage(value: unknown): value is PublicImage {
   if (typeof value !== "object" || value === null || !("kind" in value))

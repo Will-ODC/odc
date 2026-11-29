@@ -18,32 +18,48 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// Each refusal is built with the status the server sends with that code (see
+// apps/pulse/API.md); status 0 is the client's own "could not reach Pulse".
 it.each([
-  ["images_unavailable", saveUnavailable, true],
-  ["too_many_requests", saveUnavailable, true],
+  [503, "images_unavailable", saveUnavailable, true],
+  [429, "too_many_requests", saveUnavailable, true],
   [
+    429,
     "upload_limit",
     "You have uploaded 20 pictures in the last hour, the most allowed. Try again in 2 minutes.",
     undefined,
   ],
   [
+    429,
     "pending_limit",
     "You have 5 unused pictures, the most allowed at once. Unused pictures clear after a day. Try again tomorrow.",
     undefined,
   ],
-  ["network", saveNetwork, true],
+  [0, undefined, saveNetwork, true],
   [
+    503,
     "image_busy",
     "Pulse is busy with other pictures. Try again in a minute.",
     true,
   ],
-  [undefined, saveNetwork, true],
-] as const)("uses save copy for %s", (code, message, retry) => {
-  const error = code ? new ApiError(429, "Refused", code, 61) : new Error();
-  const problem = uploadProblem(error, photo, undefined, "save");
-  expect(problem.message).toBe(message);
-  expect(problem.retry).toBe(retry);
-});
+  [undefined, undefined, saveNetwork, true],
+] as const)(
+  "uses save copy for status %s, code %s",
+  (status, code, message, retry) => {
+    const error =
+      status === undefined
+        ? new Error()
+        : new ApiError(
+            status,
+            "Refused",
+            code,
+            code === "upload_limit" ? 61 : undefined,
+          );
+    const problem = uploadProblem(error, photo, undefined, "save");
+    expect(problem.message).toBe(message);
+    expect(problem.retry).toBe(retry);
+  },
+);
 
 it("defaults to post copy", () => {
   expect(uploadProblem(new Error(), photo, undefined)).toEqual({

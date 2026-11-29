@@ -208,7 +208,7 @@ it.each([
   [
     409,
     "image_changed",
-    "The posted picture changed. Review it before removing.",
+    "The posted picture changed. Reload it to review before removing.",
   ],
   [
     422,

@@ -520,11 +520,15 @@ it("refreshes the account and ballot and clears the sign-in announcement if a vo
   );
   me.mockResolvedValue({ ...session, id: "bea", email: "bea@example.test" });
   myBallot.mockResolvedValue([0]);
+  // The status region is already on the page, empty, before the message is
+  // put in it; a region added with its words is often not announced.
+  const regionsBefore = screen.getAllByRole("status");
   await user.click(screen.getByRole("button", { name: "Remove vote" }));
   const message = await screen.findByText(
     "Your account changed. Check your answer before trying again.",
   );
   expect(message.getAttribute("role")).toBe("status");
+  expect(regionsBefore).toContain(message);
   await waitFor(() => expect(announcement.textContent).toBe(""));
   const answer = await screen.findByRole("region", { name: "Your answer" });
   expect(answer.textContent).toContain("You picked No.");
