@@ -41,7 +41,7 @@ the same CI runs.
 ## Where it stands (2026-11-29)
 
 Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
-**Open Pulse-related PRs (2026-11-29):** only drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live in production per ADR-0048; merge #739 then #740). #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Railway:** the operator is setting up the deploy through the browser only (2026-11-29); the orchestrator will run CLI-type checks from the cloud session with a Railway project token entered through the secure credential form. #748 and #749 merged (see below). Next Pulse order: #750 (`public-vote-card.test.tsx` "moves focus from the session Try again to what replaces it when signed out" timing flake, seen twice locally 2026-11-29 (once while building #749, once in its code review), not yet in CI; starting now), then #427 (list thumbnails, where the tile now lives). Next migration: **021** (020 merged in #728). Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
+**Open Pulse-related PRs (2026-11-29):** only drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live in production per ADR-0048; merge #739 then #740). #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Railway: live at https://pulse.onlinedemocracy.org since 2026-11-29** (web and API both at `1a199fb`, which includes 4a). Every "Check after deploy" item in `apps/pulse/DEPLOY.md` passed, plus a real sign-in to a non-owner address through the verified Resend domain `pulse.onlinedemocracy.org` (sender `Pulse <noreply@pulse.onlinedemocracy.org>`). Project `caring-nurturing`, environment `production`, services `Postgres`, `api`, `web`. The API has no automatic deploys: the orchestrator deploys it with `serviceInstanceDeployV2` after the migration-diff check, using a project token saved as a network secret for `backboard.railway.com` on the operator's Default cloud environment. Web auto-deploys from `master` (operator to turn on "Wait for CI"). So #739 then #740 (4b) may now merge, then deploy the API per "Deploying a release" (check the migration diff first). New ticket #753 (delete my account; public votes kept as "Deleted user", operator 2026-11-29). Operator asked about, not yet planned: automating the API deploy from CI, and a separate staging environment. #748 and #749 merged (see below). Next Pulse order: #750 (`public-vote-card.test.tsx` "moves focus from the session Try again to what replaces it when signed out" timing flake, seen twice locally 2026-11-29 (once while building #749, once in its code review), not yet in CI; starting now), then #427 (list thumbnails, where the tile now lives). Next migration: **021** (020 merged in #728). Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
 
 - **Sign-in (pillar 1) is built.** Magic-link sign-in and redeem; open sign-up
   with community as an optional label (ADR-0030); a community picker when an
@@ -180,17 +180,13 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
    prerequisites.
 2. **Published starting questions** for `/questions`, and comments (#297).
    The explainer video (#339) comes later.
-3. **Railway and DNS.** Railway is the chosen host. Configure the Railway
-   services and DNS for `onlinedemocracy.org` before the pilot.
-4. **A sending domain verified with Resend** (SPF/DKIM). DNS work, not code.
-5. **The proxy-hop and rate-limit prerequisites** in `apps/pulse/DEPLOY.md`.
-6. **A memory floor for picture decoding.** `apps/pulse/DEPLOY.md` states none
-   for 40 MP uploads (#593); add one before deploy.
+3. **Done 2026-11-29:** Railway services, DNS (`pulse.onlinedemocracy.org`,
+   Cloudflare, DNS only), the Resend sending domain, and every live check in
+   `apps/pulse/DEPLOY.md` (HSTS, per-client rate limits, forged-header check).
+   The API's Railway limit is 8 GB memory, ample for 40 MP picture decoding
+   (#593); `DEPLOY.md` still names no floor (doc nit, not ticketed).
 
-All pre-pilot code fixes (#681-#684, #691) are merged; no Railway deploy has
-happened. The pilot waits for 3-6 above: the operator's Railway setup, DNS and
-the live checks in `apps/pulse/DEPLOY.md` (HSTS, client rate limits) on the
-public hostname, before inviting anyone.
+The pilot may invite people; items 1-2 remain broad-launch prerequisites.
 
 ## Current operator direction and next work (2026-11-15)
 
@@ -231,9 +227,8 @@ public hostname, before inviting anyone.
    poll at `?poll=public-vote-demo`. Production creation still refuses
    `"public"`. **Next: step 4b** (the API accepts `"public"` at creation and
    the creation form shows the option; UI review). ADR-0048 says 4b deploys
-   only after 4a is live in production. Pulse has no production deploy yet
-   (Railway setup is the operator's), so 4b's code may be built but its deploy
-   waits on 4a being live.
+   only after 4a is live in production. 4a is live in production since
+   2026-11-29, so 4b may merge and deploy.
    **Leftover #714 nit (the other four closed in #738):** keep `role="status"`
    mounted on the account-changed region in `screens/Conversation.tsx`.
    Watch item, no ticket: `main.test.ts`
@@ -440,6 +435,21 @@ public hostname, before inviting anyone.
   once" rule describes the standing answer.
 
 ## Live cautions — do not reintroduce
+
+**Railway deploy (2026-11-29)**
+
+- `${{Postgres.DATABASE_URL}}` rendered empty on the API even with no UI
+  warning, because Postgres's own `DATABASE_URL` is built from references.
+  The API's `PULSE_DATABASE_URL` is now
+  `postgresql://${{Postgres.POSTGRES_USER}}:${{Postgres.POSTGRES_PASSWORD}}@${{Postgres.RAILWAY_PRIVATE_DOMAIN}}:5432/${{Postgres.POSTGRES_DB}}`.
+  Check the rendered length (never the value) through the API before a deploy.
+  Renaming the Postgres service breaks these references.
+- A new service's settings stay staged (`serviceInstanceDeployV2` answers
+  "Service Instance not found") until the operator applies them with
+  Alt+Deploy.
+- The cloud session leaves through many addresses, so a rate-limit test from
+  it needs ~100 tries before one address reaches its limit; read nginx's web
+  logs for the per-address count.
 
 **Migrations and storage**
 

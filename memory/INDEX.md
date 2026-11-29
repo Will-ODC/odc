@@ -29,10 +29,9 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   verifiers. Registration v2 contracts and verification merged in #677.
   Next: enable ledger registration writes. The signer and identity services
   are still unbuilt. → `memory/STATE.md`
-- **Pulse:** Railway is chosen. All pre-pilot code fixes (#681-#684, #691)
-  are merged; no Railway deploy yet. Still needed: the operator's Railway
-  setup, DNS and the DEPLOY.md live checks. Anonymous or public-vote polls:
-  ADR-0048 merged, steps 1-4a merged; 4b waits on 4a being live. Pictures
+- **Pulse:** live on Railway at https://pulse.onlinedemocracy.org since
+  2026-11-29; all DEPLOY.md live checks passed. Anonymous or public-vote polls:
+  ADR-0048 merged, steps 1-4a merged and live; 4b (#739, #740) may merge. Pictures
   on every main-page item (ADR-0049): shared field, poll form, #296 question
   page and #701 merged (#734 tests too); ADR-0050: the letter tile is a
   list-row placeholder only. Test-audit items 1-4 merged (item 3, including the typed stub, in #730). #582 poll-picture replace/remove is delivered (#742, #746); the picture-focus fix and web nit cleanup are merged (#748, #749). Open decisions: whether a #586 community default shows on an item page (ADR-0050); rich-text contribution
