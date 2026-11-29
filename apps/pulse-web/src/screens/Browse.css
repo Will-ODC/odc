@@ -26,6 +26,15 @@
   border: var(--hairline) solid var(--line);
   border-radius: 0;
   background: var(--surface);
+  /* The thumbnail, then the text column, top-aligned (#427). The link's
+     overlay below still covers the whole row, picture included. */
+  display: grid;
+  grid-template-columns: var(--list-thumb-size) minmax(0, 1fr);
+  column-gap: calc(var(--step) * 2);
+  align-items: start;
+}
+.browse__text {
+  min-width: 0;
 }
 .browse__list li:hover {
   background: var(--hover);
@@ -107,6 +116,7 @@
   .browse__list li {
     min-height: calc(var(--touch) + var(--step) * 1.5);
     box-sizing: border-box;
+    column-gap: calc(var(--step) * 1.5);
   }
 }
 
