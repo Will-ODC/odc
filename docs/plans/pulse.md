@@ -308,7 +308,15 @@ operator to confirm):
 - **Slice 2 — not built:** decision 5's upgrade path. A guest who verifies
   keeps their identity and gains the credential, or becomes the existing
   person; and the ballot cookie. `redeem` still mints a fresh voter
-  (`randomUUID()`) and never touches the ballot cookie.
+  (`randomUUID()`) and never touches the ballot cookie. Still open.
+- **Provider credentials (2026-11-30, ADR-0051 step 2).** New credential kinds
+  `google` and `facebook`; the levels are now `none < link < email < provider`
+  (ADR-0051 D8, amending ADR-0033 decision 2). The store gains
+  `create(voter, credentials[])`, `attach`, `detach` and `credentials()`, and
+  recomputes `assurance` after each change; detaching a credential the voter
+  does not hold throws `CredentialNotHeldError`. Both stores pass the shared
+  conformance tests. No routes yet; sign-in with a provider is ADR-0051
+  step 4.
 
 The file and line references below are as of before slice 1 and are kept as
 the reasoning that scoped it; the identifiers they name have since been renamed
