@@ -292,6 +292,9 @@ than demanded at the door.
 
 The one piece that needs no admin surface and no unwritten ADR.
 
+**Password (2026-11-30).** A password is an account secret in its own
+table, not a `voter_credential`, and confers no level (ADR-0052, accepted).
+
 **Status (2026-10-09).** Split in two, recorded in ADR-0033 (proposed, for the
 operator to confirm):
 

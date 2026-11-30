@@ -17,12 +17,3 @@
   block-size: var(--item-picture-tile-size);
   object-fit: cover;
 }
-
-span.item-picture--tile {
-  box-sizing: border-box;
-  display: grid;
-  place-items: center;
-  color: var(--ink);
-  border: var(--hairline) solid var(--line);
-  font-weight: 600;
-}
