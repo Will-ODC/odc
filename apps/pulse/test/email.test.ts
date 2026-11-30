@@ -2,9 +2,49 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   InvalidEmailError,
+  comparableAddress,
   isValidEmail,
   parseEmail,
 } from "../src/identity/email.js";
+
+test("comparable_address_folds_case_and_surrounding_whitespace", () => {
+  // ADR-0052 decision 2: two spellings of one address share one account
+  // lookup and one throttle counter.
+  assert.equal(comparableAddress("  Ada@UBC.ca "), "ada@ubc.ca");
+  assert.equal(
+    comparableAddress("ADA@ubc.CA"),
+    comparableAddress("ada@ubc.ca"),
+  );
+});
+
+test("comparable_address_of_a_parsed_address_is_its_normalized_value", () => {
+  const parsed = parseEmail("Ada.Lovelace@Student.UBC.ca");
+  assert.equal(comparableAddress(parsed), parsed.value);
+  assert.equal(
+    comparableAddress(parsed),
+    comparableAddress(" ADA.LOVELACE@student.ubc.ca"),
+  );
+});
+
+test("comparable_address_keeps_dots_and_plus_tags_distinct_until_adr_0051_step_4", () => {
+  // Pinned so the Gmail canonical form arrives as a visible change here.
+  assert.notEqual(
+    comparableAddress("a.b@gmail.com"),
+    comparableAddress("ab@gmail.com"),
+  );
+  assert.notEqual(
+    comparableAddress("ab+x@gmail.com"),
+    comparableAddress("ab@gmail.com"),
+  );
+  assert.notEqual(
+    comparableAddress("ab@googlemail.com"),
+    comparableAddress("ab@gmail.com"),
+  );
+});
+
+test("comparable_address_refuses_an_unusable_address", () => {
+  assert.throws(() => comparableAddress("not an address"), InvalidEmailError);
+});
 
 test("parses_a_plain_address_into_value_and_domain", () => {
   const email = parseEmail("Ada.Lovelace@student.ubc.ca");

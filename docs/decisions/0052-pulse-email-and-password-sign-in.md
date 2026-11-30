@@ -90,7 +90,8 @@ Facts that shape this ADR:
 
 3. **Hashing: scrypt from `node:crypto`, encoded with its parameters.**
    - Parameters: `N = 2^15`, `r = 8`, `p = 3`, a 16-byte random salt, a 32-byte
-     key, `maxmem` 64 MiB. This is one of OWASP's equivalent scrypt settings
+     key, and a `maxmem` that covers the ceiling below (more than the 64 MiB
+     the ceiling needs). This is one of OWASP's equivalent scrypt settings
      (32 MiB per hash). Measured at about 360 ms per hash on a 4-core
      development container; the implementer measures it on Railway in the PR
      and records the figure in `DEPLOY.md`. Lowering it needs an ADR
@@ -101,6 +102,16 @@ Facts that shape this ADR:
      key. On a successful sign-in, a hash whose parameters or algorithm differ
      from the current ones is replaced (rehash on sign-in); a rehash does not
      advance the session generation.
+   - **Only supported costs are verified** (amendment from the step 3 review,
+     2026-11-30). A stored hash whose cost is below the current parameters,
+     or above a ceiling fixed in code (at most `ln=16`, `r=8`, `p=3`: twice
+     the current cost, 64 MiB), or that does not parse, is unsupported and
+     never verified: verify runs the dummy hash instead and answers false, so
+     the sign-in answers as a wrong password would, after equal work. So a
+     forged row or an old weak hash cannot make guessing cheap, and an
+     oversized one cannot hold the hash gate. Raising the current parameters
+     leaves older hashes below them, so the PR that raises them keeps the
+     old setting on the supported list until those hashes are rehashed.
    - **Why not Argon2id**, OWASP's first choice: Node 22 has none built in, and
      the libraries (`argon2` via node-gyp prebuilds, `@node-rs/argon2` via
      napi) add a native dependency on musl Alpine to the most sensitive code
@@ -115,8 +126,8 @@ Facts that shape this ADR:
      and other I/O share; an unbounded burst would stall them and exhaust
      memory. **Only a request that has already passed the per-IP limit and,
      for sign-in, the per-address throttle (and, for sign-up, its own
-     outstanding sign-up cap, decision 5) reaches the gate**, so one client cannot fill it
-     from one address or against one account.
+     outstanding sign-up cap, decision 5) reaches the gate**, so one client
+     cannot fill it from one address or against one account.
    - **Equal work on every refusal.** When the address has no account, or the
      account has no password, password sign-in verifies against a fixed dummy
      hash with the current parameters. When the account is the owner's
@@ -128,6 +139,19 @@ Facts that shape this ADR:
    - Length counted in code points after normalization: **at least 8**, at
      most 256. No composition rules (no "one digit, one symbol"), no forced
      rotation, every printable character and space allowed.
+   - _Amendment from the step 3 review, 2026-11-30:_
+     - **Too long:** more than 256 code points after NFKC is refused, "Use at
+       most 256 characters."
+     - **Not allowed:** text that is not well formed (a lone surrogate) or
+       holds a control character (`\p{Cc}`, such as a tab or a line break) is
+       refused with one code, `invalid_character`: "Use letters, numbers,
+       symbols or spaces only." Control characters are not printable, so
+       every printable character and space is still allowed.
+     - **Input cap before normalising:** input longer than 1,024 UTF-8 bytes
+       (enough for 256 code points of any script) is refused before NFKC
+       runs, so an oversized body costs no normalisation. Hashing refuses it
+       as too long; verification runs the dummy hash and answers false, so
+       the work stays equal (decision 3).
    - Refused: any password on a bundled list of the 100,000 most common
      breached passwords (from a public list with a compatible licence, cited
      in the PR), compared case-insensitively; the account's own address or its
@@ -136,7 +160,8 @@ Facts that shape this ADR:
      guessing limits (decision 9) carry the weight that a longer minimum would.
    - The refusal says which rule failed, in one plain line: "Use at least 8
      characters.", "That password is too common. Choose another.", "Do not use
-     your email address as your password." The client shows the minimum
+     your email address as your password.", "Use at most 256 characters.",
+     "Use letters, numbers, symbols or spaces only." The client shows the minimum
      before the person types.
 
 5. **Sign-up: one form, email and password together; the password starts
