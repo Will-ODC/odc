@@ -22,7 +22,11 @@ it("shows the just-posted line only when told the question was just posted", asy
   );
   expect(await screen.findByText(/Your question is live/)).toBeTruthy();
   await main().findByRole("heading", { name: poll().question, level: 1 });
-  await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  const close = within(
+    screen.getByRole("group", { name: "Posted notice" }),
+  ).getByRole("button", { name: "Close" });
+  close.focus();
+  await userEvent.keyboard("{Enter}");
   expect(onDismiss).toHaveBeenCalledTimes(1);
   // Focus goes to the question the line sat over, not to the page.
   expect(document.activeElement).toBe(
@@ -54,7 +58,9 @@ it("offers one Copy link under the question, and none while the posted line show
     expect(writeText).toHaveBeenCalledWith(
       new URL("/?poll=ads-free", location.href).href,
     );
-    expect(await main().findByText("Copied")).toBeTruthy();
+    expect(await main().findByRole("button", { name: "Copied" })).toBe(
+      document.activeElement,
+    );
     unmount();
 
     render(

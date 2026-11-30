@@ -1,44 +1,80 @@
-/* One line above a just-posted question. Tokens only. */
 .posted {
+  box-sizing: border-box;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--step);
-  padding: var(--step) var(--gutter);
-  border-bottom: var(--hairline) solid var(--green-line);
+  gap: 0 var(--step);
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: var(--gutter);
+  padding: calc(var(--step) / 2) var(--step);
+  border: var(--hairline) solid var(--green-line);
+  border-radius: var(--r-control);
   background: var(--green-wash);
   font-size: var(--t-small);
   color: var(--ink);
 }
 
-.posted__line {
-  flex: 1;
-  margin: 0;
+.posted__check {
+  display: inline-grid;
+  place-items: center;
+  width: 1.25em;
+  height: 1.25em;
+  border: var(--hairline) solid currentColor;
+  border-radius: 50%;
+  color: var(--green-hover);
+}
+
+.posted__message {
+  font-weight: 600;
 }
 
 .conversation .posted__copy,
 .conversation .posted__dismiss {
   padding: 0 var(--step);
+  min-height: calc(var(--touch) - var(--step) * 2);
+  background: transparent;
+  border-color: transparent;
 }
 
-.posted__copy {
-  text-decoration: underline;
+.conversation .posted__copy {
+  color: var(--green-hover);
+  font-weight: 600;
+}
+
+.conversation .posted__dismiss {
+  min-width: calc(var(--touch) - var(--step) * 2);
+}
+
+@media (max-width: 699px) {
+  .posted {
+    column-gap: calc(var(--step) / 2);
+    padding-inline: calc(var(--step) / 2);
+  }
+  .posted__check {
+    display: none;
+  }
+  .conversation .posted__copy,
+  .conversation .posted__dismiss {
+    min-height: var(--touch);
+  }
+  .conversation .posted__copy {
+    padding-inline: calc(var(--step) / 2);
+  }
+  .conversation .posted__dismiss {
+    min-width: var(--touch);
+  }
 }
 
 .posted__field {
   box-sizing: border-box;
-  flex-basis: 100%;
+  flex: 1 1 100%;
+  min-width: 0;
+  margin-block-start: var(--step);
   font: inherit;
   padding: var(--step);
   color: var(--ink);
   background: var(--surface);
   border: var(--hairline) solid var(--line-strong);
   border-radius: var(--r-control);
-}
-
-/* A live region, so always in the page; empty, it takes no height. */
-.posted__status {
-  flex-basis: 100%;
-  margin: 0;
-  color: var(--muted);
 }

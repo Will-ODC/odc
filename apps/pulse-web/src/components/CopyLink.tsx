@@ -19,10 +19,14 @@ export function CopyLink({
     <div className="copy-link">
       <button
         type="button"
-        aria-label={`Copy link to ${question}`}
+        aria-label={copy === "copied" ? undefined : `Copy link to ${question}`}
+        className="copy-link__button"
         onClick={copyLink}
       >
-        Copy link
+        <span aria-hidden={copy === "copied"}>Copy link</span>
+        <span aria-hidden={copy !== "copied"}>
+          <span aria-hidden="true">✓ </span>Copied
+        </span>
       </button>
       {copy === "manual" ? (
         <input
@@ -35,7 +39,9 @@ export function CopyLink({
       ) : null}
       {/* Read out politely; a plain live region, so the card's own status
           stays the page's one role="status". */}
-      <span aria-live="polite">{status}</span>
+      <span className="visually-hidden" aria-live="polite">
+        {status}
+      </span>
     </div>
   );
 }

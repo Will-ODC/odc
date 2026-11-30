@@ -550,11 +550,11 @@ describe("a question just posted", () => {
     expect(writeText).toHaveBeenCalledWith(
       `${globalThis.location.origin}/?poll=garden`,
     );
-    expect((await screen.findByText("Copied")).getAttribute("role")).toBe(
-      "status",
-    );
+    const notice = within(screen.getByRole("group", { name: "Posted notice" }));
+    expect(await notice.findByRole("button", { name: "Copied" })).toBeTruthy();
+    expect(notice.getByRole("status").textContent).toBe("Copied");
 
-    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    await user.click(notice.getByRole("button", { name: "Close" }));
     expect(screen.queryByText(/Your question is live/)).toBeNull();
   });
 

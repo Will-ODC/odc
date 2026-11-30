@@ -21,13 +21,16 @@ afterEach(() => {
 it("copies the question's address and says so", async () => {
   const writeText = vi.fn(() => Promise.resolve());
   useClipboard({ writeText });
-  render(<CopyLink url={URL_} question="Where next?" />);
+  const { container } = render(<CopyLink url={URL_} question="Where next?" />);
   await userEvent.click(
     screen.getByRole("button", { name: "Copy link to Where next?" }),
   );
   expect(writeText).toHaveBeenCalledWith(URL_);
-  expect((await screen.findByText("Copied")).getAttribute("aria-live")).toBe(
-    "polite",
+  expect(await screen.findByRole("button", { name: "Copied" })).toBe(
+    document.activeElement,
+  );
+  expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe(
+    "Copied",
   );
 });
 

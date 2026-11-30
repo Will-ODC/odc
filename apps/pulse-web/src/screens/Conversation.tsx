@@ -415,16 +415,6 @@ export function Conversation({
         className={`conversation__main${cameBack ? " conversation__main--back" : ""}`}
         ref={main}
       >
-        {posted && at === pollId ? (
-          <PostedBanner
-            url={posted.url}
-            onDismiss={() => {
-              // The line is gone; the question it sat over takes focus.
-              main.current?.querySelector<HTMLElement>("h1")?.focus();
-              posted.onDismiss();
-            }}
-          />
-        ) : null}
         {/* Mounted empty, so the status region exists before its words do
             and a screen reader announces them when they arrive. */}
         <div role="status">
@@ -460,8 +450,17 @@ export function Conversation({
           onSent={sent}
           onGo={go}
           myVotesPlace={place}
-          // The posting banner already offers Copy link; one is enough.
-          shareable={!(posted && at === pollId)}
+          postedNotice={
+            posted && at === pollId ? (
+              <PostedBanner
+                url={posted.url}
+                onDismiss={() => {
+                  main.current?.querySelector<HTMLElement>("h1")?.focus();
+                  posted.onDismiss();
+                }}
+              />
+            ) : null
+          }
         />
       </main>
       <SuggestedVotesRail
@@ -486,7 +485,7 @@ function Question({
   onSent,
   onGo,
   myVotesPlace,
-  shareable,
+  postedNotice,
 }: {
   api: PulseApi;
   pollId: string;
@@ -504,7 +503,7 @@ function Question({
   onSent: Sent;
   onGo: (id: string) => void;
   myVotesPlace: MyVotesPlace;
-  shareable: boolean;
+  postedNotice: ReactNode;
 }) {
   const [attempt, setAttempt] = useState(0);
   // Retrying remounts the loader so usePoll's request cleanup discards stale results.
@@ -523,7 +522,7 @@ function Question({
       onSent={onSent}
       onGo={onGo}
       myVotesPlace={myVotesPlace}
-      shareable={shareable}
+      postedNotice={postedNotice}
       onRetry={() => setAttempt((one) => one + 1)}
     />
   );
@@ -542,7 +541,7 @@ function LoadedQuestion({
   onSent,
   onGo,
   myVotesPlace,
-  shareable,
+  postedNotice,
   onRetry,
 }: {
   api: PulseApi;
@@ -562,8 +561,7 @@ function LoadedQuestion({
   onSent: Sent;
   onGo: (id: string) => void;
   myVotesPlace: MyVotesPlace;
-  /** Whether to offer Copy link under the question. */
-  shareable: boolean;
+  postedNotice: ReactNode;
   onRetry: () => void;
 }) {
   const fetched = usePoll(api, pollId);
@@ -628,6 +626,7 @@ function LoadedQuestion({
       <>
         <div className="conversation__scroll" ref={scrollRef}>
           <div className="conversation__column">
+            {postedNotice}
             <ViewState data={loaded} onRetry={onRetry}>
               {(poll) => {
                 const note = closingNote(
@@ -655,7 +654,7 @@ function LoadedQuestion({
                         {byline(poll.attribution)}
                       </p>
                     ) : null}
-                    {shareable ? (
+                    {!postedNotice ? (
                       <CopyLink
                         url={
                           new URL(
