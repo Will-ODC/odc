@@ -114,8 +114,8 @@ Facts that shape this ADR:
      hashing. scrypt runs on libuv's 4-thread pool, which DNS lookups for mail
      and other I/O share; an unbounded burst would stall them and exhaust
      memory. **Only a request that has already passed the per-IP limit and,
-     for sign-in, the per-address throttle (and, for sign-up, the
-     outstanding-link cap) reaches the gate**, so one client cannot fill it
+     for sign-in, the per-address throttle (and, for sign-up, its own
+     outstanding sign-up cap, decision 5) reaches the gate**, so one client cannot fill it
      from one address or against one account.
    - **Equal work on every refusal.** When the address has no account, or the
      account has no password, password sign-in verifies against a fixed dummy
@@ -146,12 +146,29 @@ Facts that shape this ADR:
      Origin-checked, `no-store`, JSON only. Order: per-IP limit (decision 9);
      validate the body; check the password rules (422 with the rule message);
      resolve the community exactly as `POST /api/sign-in` does (422
-     `choose_community`); the outstanding-link cap (429 `link_already_sent`);
-     then the hash gate, the hash, the pending claim and the confirm email.
+     `choose_community`); the **sign-up cap** (below; 429
+     `link_already_sent`); then the hash gate, the hash, the pending claim and the confirm email.
      Nothing before the gate costs a hash. Its other answers are
      `POST /api/sign-in`'s (`sent`, `invalid_email`, `unknown_community`,
      `send_failed`); `sent` says "Check your email on this device to confirm
      your account."
+   - **Sign-up claims have their own cap, separate from the link cap.** At
+     most 3 sign-up claims (pending claims holding a password) may be live
+     per address, counted on their own. The existing cap of 3 outstanding
+     links per address, which serves `POST /api/sign-in` and the fallback
+     (decision 8), now counts **only claims without a pending password**.
+     The reason: a sign-up claim confirms only in the browser that made it
+     (below), so to anyone else it is not a usable link, and if it filled the
+     link cap an attacker could plant three sign-ups for a victim's address
+     and leave the fallback answering `link_already_sent` with no working
+     link on its way. A claim on the link cap is always an ordinary link
+     mailed to that address that works on any device, so a full link cap
+     still means the address's holder has a working link. A full sign-up
+     cap blocks only new sign-ups for that address for up to 15 minutes; the
+     address's holder can still get in with the fallback link and choose a
+     password there (decision 8). `ClaimStore.liveFor` takes which cap it
+     counts, in both stores, kept in step (live caution), and both counts
+     are atomic in the same way.
    - **No account exists until the link is confirmed.** Until then a password
      sign-in for that address is the ordinary 401 (decision 6), and votes cast
      in the meantime are this browser's anonymous ballots, confirmed on
@@ -169,7 +186,8 @@ Facts that shape this ADR:
      Both `GET /api/sign-in/redeem` (which reports, and spends nothing) and
      `POST /api/sign-in/redeem` (the "Continue as" click, #681) compare the
      request's signup cookie with the claim's binding, by SHA-256 in constant
-     time, **before** `markUsed`:
+     time, **before** `markUsed`. A pending claim with no password (an
+     ordinary or fallback link) is redeemed exactly as today:
      - **Match:** the click confirms. A new account is created with its
        `email` credential and the pending hash as its password, in one
        transaction; the session is issued; this browser's ballots are
@@ -272,7 +290,8 @@ Facts that shape this ADR:
    (decision 7). This link is today's link, not a sign-up confirmation, so it
    works on any device. Nothing is stored for the hint and it grants nothing.
    It reuses the link's 256-bit token, 15-minute life, single use, the cap of
-   3 outstanding links per address and the per-IP limit, all audited
+   3 outstanding links per address (which sign-up claims do not count
+   toward, decision 5) and the per-IP limit, all audited
    (2026-11-15). The plain "Email me a link" choice leaves the page;
    `POST /api/sign-in` itself stays served (existing clients and tests use
    it). **Sign-up and the fallback both depend on Resend delivering to any
@@ -292,8 +311,14 @@ Facts that shape this ADR:
      "Too many tries. Use 'Forgot your password?' to get an emailed link, or
      try again later." **No email is sent** about the pause. The key is the
      address, **whether or not an account holds it**, so the pause is no
-     oracle. It pauses only password sign-in: the fallback link always works,
-     so the pause cannot lock anyone out of their account.
+     oracle. It pauses only password sign-in, and **the pause cannot lock
+     anyone out of their account**, because the fallback link stays
+     reachable: it hashes nothing, so the pause and the hash gate never
+     touch it; sign-up claims, the only links that refuse on another
+     device, do not count toward its cap (decision 5); and anything that
+     does fill its cap is a working link already in the holder's mailbox.
+     Three planted sign-ups plus five wrong passwords leave the fallback
+     sending a link (a 4b test).
    - The row key is `HMAC-SHA256(key, comparableAddress(address))` under a key
      derived from `PULSE_SESSION_SECRET` with its own label, so the table holds
      no address. Rotating the secret resets the counters, which is harmless.
@@ -324,6 +349,8 @@ Facts that shape this ADR:
                          or both are set
     ```
 
+    Which cap a pending claim counts toward (decision 5) is read from
+    whether `pending_password_hash` is null; no further column.
     `voter_password` is replaced by upsert on change and deleted on removal;
     it is not an event table. Both stores (in-memory and Postgres) gain the
     password, pending-password and throttle methods behind the existing
@@ -382,7 +409,11 @@ Facts that shape this ADR:
       the signing-up browser; it no longer confirms after 15 minutes; a second
       sign-up in one browser makes the first link refuse there; a planted
       claim never signs anyone in; the replay marker holds no password hash;
-      the owner's address is signed in with the password discarded; an
+      the owner's address is signed in with the password discarded; **three
+      planted sign-ups for an address plus five wrong passwords, and the
+      fallback still sends a link** (sign-up claims never count toward the
+      link cap, and ordinary links never count toward the sign-up cap, on
+      both stores); an
       existing account's password is changed, other sessions end, this
       session's issue time is kept and a notice is sent; nothing before the
       gate hashes.
@@ -443,7 +474,8 @@ on" page.
    `API.md` section (planned routes stay under API.md's planned heading
    until the switch is on in production):
    - **4a.** Migration 021 and both stores (password, pending password on the
-     claim, throttle), `detach` dropping the password with the last `email`.
+     claim, throttle), `liveFor` counting the link cap and the sign-up cap
+     apart, `detach` dropping the password with the last `email`.
      No routes.
    - **4b.** `POST /api/sign-up`, the signup cookie and binding, GET and POST
      redeem's same-browser check and `open_on_signup_device`, confirmation
