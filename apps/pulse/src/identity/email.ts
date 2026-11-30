@@ -62,6 +62,23 @@ export function parseEmail(input: string): EmailAddress {
   return { value: `${local.toLowerCase()}@${domain}`, domain };
 }
 
+/**
+ * The one place that decides whether two addresses reach the same account
+ * (ADR-0052 decision 2). Password sign-in's lookup, sign-up's existing-account
+ * check and the per-address throttle key all compare this form, so two
+ * spellings of one address can never each get their own tries.
+ *
+ * Today it is `parseEmail`'s normalized value. When ADR-0051 step 4 lands,
+ * the Gmail canonical form (dots and `+tag` removed, `googlemail.com` read as
+ * `gmail.com`) changes here and nowhere else. Throws `InvalidEmailError` for
+ * an address that does not parse.
+ */
+export function comparableAddress(address: string | EmailAddress): string {
+  return typeof address === "string"
+    ? parseEmail(address).value
+    : address.value;
+}
+
 /** True when `input` parses; use when a caller wants a boolean, not an error. */
 export function isValidEmail(input: string): boolean {
   try {
