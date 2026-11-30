@@ -13,3 +13,8 @@ contracts/fixtures/** -text
 # which made git flag it binary and hid its diffs; force textual diff so the
 # fix (and any future change) stays reviewable.
 apps/pulse/**/*.ts text diff
+
+# The bundled common-password list (ADR-0052) is reviewed by its SHA-256, which
+# password.ts checks on load. -text keeps git from rewriting its line endings,
+# as for the golden fixtures above.
+apps/pulse/src/identity/data/** -text

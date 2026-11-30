@@ -25,18 +25,43 @@ import type { EmailAddress } from "./email.js";
 export const MIN_PASSWORD_LENGTH = 8;
 /** Most code points a password may have, after NFKC. */
 export const MAX_PASSWORD_LENGTH = 256;
+/**
+ * Most UTF-8 bytes any input may have before NFKC runs on it (ADR-0052): room
+ * for 256 code points of any script, and a bound on the work NFKC and scrypt
+ * do for an input that could never be set.
+ */
+export const MAX_PASSWORD_INPUT_BYTES = 1024;
+
+/** In `u` mode a well-formed pair is one code point, so this finds lone ones. */
+const LONE_SURROGATE = /\p{Cs}/u;
+const CONTROL = /\p{Cc}/u;
 
 export type PasswordRule =
-  "too_short" | "too_long" | "too_common" | "is_address";
+  "too_short" | "too_long" | "invalid_character" | "too_common" | "is_address";
 
 /** The one plain line each refusal says (decision 4). */
 export const PASSWORD_RULE_MESSAGES: Readonly<Record<PasswordRule, string>> = {
   too_short: `Use at least ${MIN_PASSWORD_LENGTH} characters.`,
   // Not worded in ADR-0052; it names only the limit.
   too_long: `Use at most ${MAX_PASSWORD_LENGTH} characters.`,
+  // Placeholder until the ADR amendment words it.
+  invalid_character: "Use letters, numbers, symbols or spaces only.",
   too_common: "That password is too common. Choose another.",
   is_address: "Do not use your email address as your password.",
 };
+
+/**
+ * Whether the hasher will take this input at all: bounded in length before
+ * NFKC, and no lone surrogate (which UTF-8 encoding would turn into U+FFFD,
+ * matching another password's hash).
+ */
+function hashableInput(password: string): boolean {
+  return (
+    password.length <= MAX_PASSWORD_INPUT_BYTES &&
+    Buffer.byteLength(password, "utf8") <= MAX_PASSWORD_INPUT_BYTES &&
+    !LONE_SURROGATE.test(password)
+  );
+}
 
 export type PasswordCheck =
   /** `password` is the NFKC form: the one to hash. */
@@ -62,10 +87,22 @@ export function checkPassword(
   password: string,
   options: { address?: EmailAddress } = {},
 ): PasswordCheck {
+  // Before NFKC, which can grow a string many times over.
+  if (
+    password.length > MAX_PASSWORD_INPUT_BYTES ||
+    Buffer.byteLength(password, "utf8") > MAX_PASSWORD_INPUT_BYTES
+  ) {
+    return refuse("too_long");
+  }
   const normalized = normalizePassword(password);
   const length = [...normalized].length;
   if (length < MIN_PASSWORD_LENGTH) return refuse("too_short");
   if (length > MAX_PASSWORD_LENGTH) return refuse("too_long");
+  // A lone surrogate would be hashed as U+FFFD, so two passwords would match
+  // one hash; a control character is not printable (decision 4).
+  if (LONE_SURROGATE.test(normalized) || CONTROL.test(normalized)) {
+    return refuse("invalid_character");
+  }
 
   const folded = normalized.toLowerCase();
   if (isCommonPassword(folded)) return refuse("too_common");
@@ -165,8 +202,21 @@ export const SCRYPT_PARAMS: ScryptParams = Object.freeze({
 });
 export const SALT_BYTES = 16;
 export const KEY_BYTES = 32;
-/** Twice the 32 MiB a hash at the current cost needs. */
-export const SCRYPT_MAXMEM = 64 * 1024 * 1024;
+/**
+ * The dearest stored cost verify will run (ADR-0052): one step of N above the
+ * current cost, same r and p, 64 MiB per hash. Anything dearer is refused
+ * unverified, so a stored string cannot hold a gate slot for long.
+ */
+export const SCRYPT_CEILING: ScryptParams = Object.freeze({
+  ln: 16,
+  r: 8,
+  p: 3,
+});
+/**
+ * scrypt's memory limit. 128·N·r at the ceiling is exactly 64 MiB and scrypt
+ * needs a little over that, so the limit sits above it.
+ */
+export const SCRYPT_MAXMEM = 96 * 1024 * 1024;
 
 /**
  * Verified against when there is no real hash to verify (decision 3: equal
@@ -177,11 +227,23 @@ export const SCRYPT_MAXMEM = 64 * 1024 * 1024;
 export const DUMMY_HASH =
   "$scrypt$ln=15,r=8,p=3$e2O9D32tii55lxTUGouW/w$TKN6MkjfXVSByJSQnSfKgOnrVO9IQ3HRI/MS84yB7OQ";
 
-/** A stored hash this build cannot read: corrupt, or another algorithm. */
+/** An input `hash` will not take: over the byte limit, or a lone surrogate. */
+export class UnusablePasswordInputError extends Error {
+  constructor() {
+    // Never quote the input: it is someone's password.
+    super("password input is not usable");
+    this.name = "UnusablePasswordInputError";
+  }
+}
+
+/**
+ * scrypt refused to run at a cost: the hasher was made with an out-of-range
+ * cost. Never scrypt's own error, which could carry its options.
+ */
 export class UnsupportedPasswordHashError extends Error {
   constructor() {
     // Never quote the stored string: it is a hash of someone's password.
-    super("stored password hash is not a supported scrypt hash");
+    super("scrypt refused the password hash cost");
     this.name = "UnsupportedPasswordHashError";
   }
 }
@@ -244,6 +306,24 @@ function sameParams(a: ScryptParams, b: ScryptParams): boolean {
   return a.ln === b.ln && a.r === b.r && a.p === b.p;
 }
 
+/**
+ * Whether a stored cost may be verified against. The stored string is not
+ * trusted to name its own cost: a cheaper one would check a guess quickly
+ * (lowering the cost needs an ADR amendment, so no real hash is cheaper), and
+ * a dearer one would hold a gate slot as long as it liked. So each of ln, r
+ * and p must lie between the current cost's and `SCRYPT_CEILING`'s.
+ */
+function costAllowed(stored: ScryptParams, current: ScryptParams): boolean {
+  return (
+    stored.ln >= current.ln &&
+    stored.ln <= SCRYPT_CEILING.ln &&
+    stored.r >= current.r &&
+    stored.r <= SCRYPT_CEILING.r &&
+    stored.p >= current.p &&
+    stored.p <= SCRYPT_CEILING.p
+  );
+}
+
 function derive(
   password: string,
   salt: Buffer,
@@ -258,10 +338,16 @@ function derive(
   };
   const input = Buffer.from(normalizePassword(password), "utf8");
   return new Promise((resolve, reject) => {
-    scryptCallback(input, salt, keyLength, options, (error, key) => {
-      if (error) reject(error);
-      else resolve(key);
-    });
+    try {
+      scryptCallback(input, salt, keyLength, options, (error, key) => {
+        // Never pass scrypt's own error on: map it to one this module owns.
+        if (error) reject(new UnsupportedPasswordHashError());
+        else resolve(key);
+      });
+    } catch {
+      // Out-of-range options throw synchronously (a RangeError).
+      reject(new UnsupportedPasswordHashError());
+    }
   });
 }
 
@@ -301,6 +387,13 @@ export class HashGate {
   constructor(options: { maxConcurrent?: number; maxQueued?: number } = {}) {
     this.maxConcurrent = options.maxConcurrent ?? MAX_CONCURRENT_HASHES;
     this.maxQueued = options.maxQueued ?? MAX_QUEUED_HASHES;
+    // A gate with no slot would queue work that never runs.
+    if (!Number.isInteger(this.maxConcurrent) || this.maxConcurrent < 1) {
+      throw new RangeError("hash gate needs at least one slot");
+    }
+    if (!Number.isInteger(this.maxQueued) || this.maxQueued < 0) {
+      throw new RangeError("hash gate queue must be a whole number");
+    }
   }
 
   /** Hashes running now. */
@@ -345,16 +438,27 @@ export class HashGate {
 // ---------------------------------------------------------------------------
 
 export interface PasswordHasher {
-  /** NFKC, a fresh salt, the current cost; through the gate. */
+  /**
+   * NFKC, a fresh salt, the current cost; through the gate. Throws
+   * `UnusablePasswordInputError` without hashing for an input over
+   * `MAX_PASSWORD_INPUT_BYTES` or holding a lone surrogate.
+   */
   hash(password: string): Promise<string>;
   /**
    * Whether `password` matches `stored`, compared in constant time. With
-   * `stored` null (no account, or no password) it verifies against the dummy
+   * `stored` null (no account, or no password), a stored hash `supports`
+   * refuses, or an input `hash` would refuse, it verifies against the dummy
    * hash and answers false, so every refusal costs one hash. Through the
-   * gate; throws `HashGateFullError` when it is full and
-   * `UnsupportedPasswordHashError` for a hash this build cannot read.
+   * gate; throws `HashGateFullError` when it is full.
    */
   verify(password: string, stored: string | null): Promise<boolean>;
+  /**
+   * Whether `verify` would really check against `stored`: a well-formed
+   * scrypt string whose cost lies between the current one and
+   * `SCRYPT_CEILING`. For a caller that must log an unreadable hash (by
+   * class, never the hash) or replace it; `verify` answers false either way.
+   */
+  supports(stored: string): boolean;
   /**
    * After a successful verify: whether `stored` was made with another
    * algorithm or cost than the current one, and should be replaced.
@@ -368,26 +472,44 @@ export function createPasswordHasher(
   const gate = options.gate ?? new HashGate();
   const params = options.params ?? SCRYPT_PARAMS;
 
+  const readable = (stored: string): ParsedHash | undefined => {
+    const parsed = parseHash(stored);
+    return parsed !== undefined && costAllowed(parsed.params, params)
+      ? parsed
+      : undefined;
+  };
+
   // Only a test passes other parameters; it gets a dummy made with them.
   let dummy: Promise<ParsedHash> | undefined;
   const dummyHash = (): Promise<ParsedHash> => {
-    dummy ??= sameParams(params, SCRYPT_PARAMS)
-      ? Promise.resolve(parseHash(DUMMY_HASH) as ParsedHash)
-      : (async () => {
-          const salt = randomBytes(SALT_BYTES);
-          const key = await derive(
-            randomBytes(32).toString("base64"),
-            salt,
-            params,
-            KEY_BYTES,
-          );
-          return { params, salt, key };
-        })();
-    return dummy;
+    if (dummy !== undefined) return dummy;
+    if (sameParams(params, SCRYPT_PARAMS)) {
+      dummy = Promise.resolve(parseHash(DUMMY_HASH) as ParsedHash);
+      return dummy;
+    }
+    const made = (async () => {
+      const salt = randomBytes(SALT_BYTES);
+      const key = await derive(
+        randomBytes(32).toString("base64"),
+        salt,
+        params,
+        KEY_BYTES,
+      );
+      return { params, salt, key };
+    })();
+    dummy = made;
+    // A failed derive is not kept: the next call tries again.
+    made.catch(() => {
+      if (dummy === made) dummy = undefined;
+    });
+    return made;
   };
 
   return {
     hash(password) {
+      if (!hashableInput(password)) {
+        return Promise.reject(new UnusablePasswordInputError());
+      }
       return gate.run(async () => {
         const salt = randomBytes(SALT_BYTES);
         const key = await derive(password, salt, params, KEY_BYTES);
@@ -396,23 +518,25 @@ export function createPasswordHasher(
     },
 
     verify(password, stored) {
-      let real: ParsedHash | undefined;
-      if (stored !== null) {
-        real = parseHash(stored);
-        if (real === undefined) {
-          return Promise.reject(new UnsupportedPasswordHashError());
-        }
-      }
+      // A stored hash this build will not run, and an input no password
+      // could be, are never verified: they cost one hash against the dummy
+      // and never match (equal work). `supports` tells a caller which.
+      const usable = hashableInput(password);
+      const real = stored !== null && usable ? readable(stored) : undefined;
       return gate.run(async () => {
         const target = real ?? (await dummyHash());
         const key = await derive(
-          password,
+          usable ? password : "",
           target.salt,
           target.params,
           target.key.length,
         );
         return timingSafeEqual(key, target.key) && real !== undefined;
       });
+    },
+
+    supports(stored) {
+      return readable(stored) !== undefined;
     },
 
     needsRehash(stored) {

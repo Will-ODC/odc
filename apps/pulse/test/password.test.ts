@@ -11,13 +11,18 @@ import {
   HashGateFullError,
   KEY_BYTES,
   MAX_CONCURRENT_HASHES,
+  MAX_PASSWORD_INPUT_BYTES,
   MAX_QUEUED_HASHES,
   PASSWORD_RULE_MESSAGES,
   SALT_BYTES,
+  SCRYPT_CEILING,
+  SCRYPT_MAXMEM,
   SCRYPT_PARAMS,
   UnsupportedPasswordHashError,
+  UnusablePasswordInputError,
   checkPassword,
   createPasswordHasher,
+  encodeHash,
   isCommonPassword,
   loadCommonPasswords,
   type ScryptParams,
@@ -52,6 +57,37 @@ test("password_longer_than_256_characters_is_refused", () => {
   const result = checkPassword("x".repeat(256) + "q");
   assert.equal(result.ok, false);
   assert.equal(!result.ok && result.rule, "too_long");
+});
+
+test("input_over_1024_bytes_is_too_long_before_nfkc", () => {
+  // 256 four-byte code points: 1,024 bytes, allowed.
+  assert.equal(checkPassword("🦊".repeat(256)).ok, true);
+  // A few code points that NFKC would expand, but over the byte limit typed.
+  const result = checkPassword("ﷺ".repeat(400));
+  assert.equal(!result.ok && result.rule, "too_long");
+});
+
+test("lone_surrogate_or_control_character_is_refused", () => {
+  for (const bad of [
+    "abcdefg\ud800",
+    "abcd\udc00efgh",
+    "abc\tdefgh",
+    "abcdefgh\n",
+    "abc\u0000defgh",
+    "abc\u007fdefgh",
+  ]) {
+    assert.deepEqual(
+      checkPassword(bad),
+      {
+        ok: false,
+        rule: "invalid_character",
+        message: "Use letters, numbers, symbols or spaces only.",
+      },
+      JSON.stringify(bad),
+    );
+  }
+  // A well-formed surrogate pair is one ordinary character.
+  assert.equal(checkPassword("abcdefg🦊").ok, true);
 });
 
 test("password_is_never_trimmed_and_spaces_are_allowed", () => {
@@ -180,15 +216,128 @@ test("dummy_hash_carries_the_current_parameters", () => {
   assert.ok(DUMMY_HASH.startsWith("$scrypt$ln=15,r=8,p=3$"));
 });
 
-test("hash_from_older_parameters_still_verifies_and_needs_rehash", async () => {
-  const old = createPasswordHasher({ params: { ln: 10, r: 8, p: 1 } });
-  const current = createPasswordHasher({ params: { ln: 11, r: 8, p: 1 } });
-  const encoded = await old.hash("quiet harbour lamp");
+test("hash_at_another_allowed_cost_still_verifies_and_needs_rehash", async () => {
+  const dearer = createPasswordHasher({ params: { ln: 11, r: 8, p: 2 } });
+  const current = fast();
+  const encoded = await dearer.hash("quiet harbour lamp");
+  assert.equal(current.supports(encoded), true);
   assert.equal(await current.verify("quiet harbour lamp", encoded), true);
   assert.equal(current.needsRehash(encoded), true);
-  assert.equal(old.needsRehash(encoded), false);
+  assert.equal(dearer.needsRehash(encoded), false);
   const fresh = await current.hash("quiet harbour lamp");
   assert.equal(current.needsRehash(fresh), false);
+});
+
+test("hash_at_the_ceiling_cost_verifies_under_the_real_cost", async () => {
+  // ln=16, r=8 needs exactly 64 MiB, so SCRYPT_MAXMEM must sit above it.
+  assert.deepEqual(SCRYPT_CEILING, { ln: 16, r: 8, p: 3 });
+  assert.ok(SCRYPT_MAXMEM > 128 * 2 ** 16 * 8);
+  const ceiling = createPasswordHasher({ params: SCRYPT_CEILING });
+  const encoded = await ceiling.hash("quiet harbour lamp");
+  const current = createPasswordHasher();
+  assert.equal(current.supports(encoded), true);
+  assert.equal(await current.verify("quiet harbour lamp", encoded), true);
+  assert.equal(current.needsRehash(encoded), true);
+});
+
+/** A stored string at this cost, with a well-formed salt and key. */
+function storedAt(ln: number, r: number, p: number): string {
+  return encodeHash({ ln, r, p }, Buffer.alloc(16, 7), Buffer.alloc(32, 9));
+}
+
+test("stored_cost_below_the_current_one_is_never_verified", async () => {
+  const hasher = createPasswordHasher();
+  // A cheap hash of the right password must not let a guess through fast.
+  const cheap = await createPasswordHasher({
+    params: { ln: 10, r: 8, p: 3 },
+  }).hash("quiet harbour lamp");
+  for (const stored of [
+    cheap,
+    storedAt(1, 1, 1),
+    storedAt(15, 4, 3),
+    storedAt(15, 8, 2),
+  ]) {
+    assert.equal(hasher.supports(stored), false, stored);
+    assert.equal(hasher.needsRehash(stored), true);
+  }
+  assert.equal(await hasher.verify("quiet harbour lamp", cheap), false);
+});
+
+test("stored_cost_above_the_ceiling_is_never_verified_and_never_throws", async () => {
+  const hasher = createPasswordHasher();
+  for (const stored of [
+    storedAt(15, 8, 999),
+    storedAt(17, 8, 3),
+    storedAt(40, 8, 3),
+    storedAt(16, 9, 3),
+  ]) {
+    assert.equal(hasher.supports(stored), false, stored);
+  }
+  // Each costs one ordinary hash against the dummy, not 54 s or a RangeError.
+  const start = performance.now();
+  assert.equal(await hasher.verify("x", storedAt(15, 8, 999)), false);
+  assert.equal(await hasher.verify("x", storedAt(40, 8, 3)), false);
+  assert.ok(performance.now() - start < 5_000);
+});
+
+test("unreadable_stored_hash_costs_one_dummy_hash_through_the_gate", async () => {
+  const gate = new HashGate({ maxConcurrent: 1, maxQueued: 0 });
+  const hasher = createPasswordHasher({ gate, params: FAST });
+  const pending = hasher.verify("x", storedAt(1, 1, 1));
+  assert.equal(gate.active, 1);
+  assert.equal(await pending, false);
+});
+
+test("scrypt_refusing_a_cost_is_mapped_to_this_modules_error", async () => {
+  // 128·N·r at ln=20 is 1 GiB, over SCRYPT_MAXMEM.
+  const hasher = createPasswordHasher({ params: { ln: 20, r: 8, p: 1 } });
+  await assert.rejects(hasher.hash("quiet harbour lamp"), (error: unknown) => {
+    assert.ok(error instanceof UnsupportedPasswordHashError);
+    return true;
+  });
+  // The dummy is made with the same cost; a failed one is not cached, so
+  // each attempt fails the same way rather than replaying a stale rejection.
+  for (let i = 0; i < 2; i += 1) {
+    await assert.rejects(
+      hasher.verify("x", null),
+      UnsupportedPasswordHashError,
+    );
+  }
+});
+
+// --- input bounds ---------------------------------------------------------
+
+test("hash_refuses_input_over_1024_bytes_or_with_a_lone_surrogate", async () => {
+  const gate = new HashGate();
+  const hasher = createPasswordHasher({ gate, params: FAST });
+  assert.equal(MAX_PASSWORD_INPUT_BYTES, 1024);
+  for (const input of [
+    "a".repeat(1025),
+    // 342 three-byte characters: 342 UTF-16 units but 1,026 bytes.
+    "€".repeat(342),
+    "abcdefg\ud800",
+  ]) {
+    await assert.rejects(hasher.hash(input), UnusablePasswordInputError);
+  }
+  assert.equal(gate.active, 0);
+  // 1,024 bytes exactly is taken.
+  assert.ok(await hasher.hash("a".repeat(1024)));
+});
+
+test("verify_of_an_unusable_input_runs_the_dummy_and_answers_false", async () => {
+  const gate = new HashGate({ maxConcurrent: 1, maxQueued: 0 });
+  const hasher = createPasswordHasher({ gate, params: FAST });
+  const stored = await hasher.hash("a".repeat(1024));
+  const pending = hasher.verify("a".repeat(1025), stored);
+  assert.equal(gate.active, 1);
+  assert.equal(await pending, false);
+});
+
+test("lone_surrogate_does_not_match_a_hash_of_the_replacement_character", async () => {
+  const hasher = fast();
+  const stored = await hasher.hash("abcdefg�");
+  assert.equal(await hasher.verify("abcdefg�", stored), true);
+  assert.equal(await hasher.verify("abcdefg\ud800", stored), false);
 });
 
 test("any_parameter_change_needs_rehash", async () => {
@@ -206,15 +355,16 @@ test("any_parameter_change_needs_rehash", async () => {
   }
 });
 
-test("another_algorithm_needs_rehash_and_cannot_be_verified", async () => {
+test("another_algorithm_needs_rehash_and_is_never_verified", async () => {
   const argon =
     "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaA";
   const hasher = fast();
   assert.equal(hasher.needsRehash(argon), true);
-  await assert.rejects(hasher.verify("x", argon), UnsupportedPasswordHashError);
+  assert.equal(hasher.supports(argon), false);
+  assert.equal(await hasher.verify("x", argon), false);
 });
 
-test("malformed_stored_hash_is_refused_without_quoting_it", async () => {
+test("malformed_stored_hash_is_never_verified", async () => {
   const hasher = fast();
   const good = await hasher.hash("quiet harbour lamp");
   for (const bad of [
@@ -224,13 +374,10 @@ test("malformed_stored_hash_is_refused_without_quoting_it", async () => {
     good.slice(0, -1) + "!",
     good.replace(/\$[^$]+$/, "$AAAA"),
   ]) {
-    const error = await hasher.verify("quiet harbour lamp", bad).then(
-      () => undefined,
-      (e: unknown) => e,
-    );
-    assert.ok(error instanceof UnsupportedPasswordHashError, bad);
-    assert.equal(error.message.includes("scrypt$"), false);
+    assert.equal(hasher.supports(bad), false, bad);
+    assert.equal(await hasher.verify("quiet harbour lamp", bad), false, bad);
   }
+  assert.equal(hasher.supports(good), true);
 });
 
 // --- the gate -------------------------------------------------------------
@@ -294,6 +441,20 @@ test("gate_never_runs_more_than_its_limit_at_once", async () => {
     ),
   );
   assert.equal(peak, 2);
+});
+
+test("gate_needs_at_least_one_slot_and_a_whole_queue", () => {
+  for (const options of [
+    { maxConcurrent: 0 },
+    { maxConcurrent: -1 },
+    { maxConcurrent: 1.5 },
+    { maxConcurrent: Number.NaN },
+    { maxQueued: -1 },
+    { maxQueued: 0.5 },
+  ]) {
+    assert.throws(() => new HashGate(options), RangeError);
+  }
+  assert.equal(new HashGate({ maxConcurrent: 1, maxQueued: 0 }).maxQueued, 0);
 });
 
 test("gate_frees_its_slot_when_the_work_fails", async () => {
