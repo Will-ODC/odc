@@ -1,0 +1,10 @@
+.community-tile {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  block-size: 100%;
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1;
+}

@@ -117,6 +117,10 @@
 
   --question-picture-max-height: min(var(--rail), 30dvh);
   --item-picture-tile-size: calc(var(--step) * 6);
+  /* The square beside each Home/Explore row (#427): 64 px from 700 px up,
+     48 px on a phone (set below), with the tile's letter to match. */
+  --list-thumb-size: calc(var(--step) * 8);
+  --list-thumb-letter: 24px;
   /* The letter tile's three quiet fills (ADR-0050, list rows only); ink on
      each is over 14:1. */
   --tile-1: #e6f4ea;
@@ -185,5 +189,7 @@
     --t-body: 16px;
     --t-small: 14px;
     --gutter: 16px;
+    --list-thumb-size: calc(var(--step) * 6);
+    --list-thumb-letter: 20px;
   }
 }

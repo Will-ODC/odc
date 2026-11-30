@@ -17,7 +17,12 @@ import { usePollList } from "../hooks/use-poll-list.js";
 import { useMyVotes } from "../hooks/use-my-votes.js";
 import { useSession } from "../hooks/use-session.js";
 import { usePagedList } from "../hooks/use-paged-list.js";
-import { browseItems, type BrowseItem } from "../flow/browse-items.js";
+import {
+  browseItems,
+  listedCommunity,
+  type BrowseItem,
+} from "../flow/browse-items.js";
+import { ListThumbnail } from "../components/ListThumbnail.js";
 import type { ViewData } from "../hooks/view-data.js";
 import "./Browse.css";
 
@@ -100,6 +105,7 @@ export function Browse({
   const items = browseItems(
     !contributionsOnly && data.status === "ready" ? data.value.polls : [],
     contributionsOnly ? contributionRows : contributionRows.slice(0, 4),
+    listedCommunity(community),
   );
   let feed: ViewData<BrowseItem[]>;
   if (contributionsOnly) {
@@ -177,27 +183,33 @@ export function Browse({
               <ul ref={list} className="browse__list">
                 {rows.map((row) => (
                   <li key={row.key}>
-                    {row.tag ? (
-                      <span
-                        id={`browse-tag-${row.key}`}
-                        className="browse__tag"
+                    <ListThumbnail
+                      image={row.image}
+                      community={row.community}
+                    />
+                    <div className="browse__text">
+                      {row.tag ? (
+                        <span
+                          id={`browse-tag-${row.key}`}
+                          className="browse__tag"
+                        >
+                          {row.tag}
+                        </span>
+                      ) : null}
+                      <a
+                        href={row.href}
+                        aria-describedby={
+                          row.tag ? `browse-tag-${row.key}` : undefined
+                        }
+                        data-poll={row.kind === "poll" ? "" : undefined}
+                        data-contribution={
+                          row.kind === "contribution" ? "" : undefined
+                        }
                       >
-                        {row.tag}
-                      </span>
-                    ) : null}
-                    <a
-                      href={row.href}
-                      aria-describedby={
-                        row.tag ? `browse-tag-${row.key}` : undefined
-                      }
-                      data-poll={row.kind === "poll" ? "" : undefined}
-                      data-contribution={
-                        row.kind === "contribution" ? "" : undefined
-                      }
-                    >
-                      {row.title}
-                    </a>
-                    <span className="browse__status">{row.status}</span>
+                        {row.title}
+                      </a>
+                      <span className="browse__status">{row.status}</span>
+                    </div>
                   </li>
                 ))}
               </ul>
