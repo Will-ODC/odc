@@ -29,14 +29,15 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   verifiers. Registration v2 contracts and verification merged in #677.
   Next: enable ledger registration writes. The signer and identity services
   are still unbuilt. → `memory/STATE.md`
-- **Pulse:** Railway is chosen. All pre-pilot code fixes (#681-#684, #691)
-  are merged; no Railway deploy yet. Still needed: the operator's Railway
-  setup, DNS and the DEPLOY.md live checks. Anonymous or public-vote polls:
-  ADR-0048 merged, steps 1-4a merged; 4b waits on 4a being live. Pictures
-  on every main-page item (ADR-0049): shared field, poll form, #296 question
-  page and #701 merged (#734 tests too); ADR-0050: the letter tile is a
-  list-row placeholder only. Test-audit items 1-4 merged (item 3, including the typed stub, in #730). #582 poll-picture replace/remove is delivered (#742, #746); the picture-focus fix and web nit cleanup are merged (#748, #749); #752 (focus-race test fix) and ADR-0051 (sign-in with Google and Facebook, #754) merged; #427 list thumbnails in flight. **Top priority next: better sign-in, email + password before Google, then Google, add-an-email, Facebook** (password sign-in ADR first; ADR-0051 step 2 pushed as WIP). Open decisions: whether a #586 community default shows on an item page (ADR-0050); rich-text contribution
-  descriptions versus the single picture; a red destructive confirm on picture removal (#732).
+- **Pulse:** Railway is chosen; pre-pilot code fixes are merged, no Railway
+  deploy yet (operator's Railway setup, DNS and DEPLOY.md live checks remain).
+  Pictures on main-page items (ADR-0049/0050) and #427 list thumbnails (#756)
+  are merged; #427 part 2 (excerpt) is still to come. **Top priority: better
+  sign-in, email + password first.** ADR-0052 (password sign-in) is accepted
+  (#758) but not built: step 3 is in progress (PR #761); ADR-0051 step 2 merged (#757).
+  Anonymous or public-vote polls: ADR-0048 steps 1-4a merged, 4b waits on 4a
+  being live. A Codex lane owns #500/#536/#537 in `apps/pulse-web`. #586 needs
+  an ADR-0050 amendment first. No ODC core work for now (operator, 2026-11-30).
   → `memory/pulse.md`
 
 ## Load order
