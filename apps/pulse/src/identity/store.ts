@@ -3,7 +3,12 @@
  * Postgres versions replace the classes and leave the claim flow untouched.
  */
 
-import type { Assurance, CredentialKind } from "./assurance.js";
+import {
+  assuranceOfAll,
+  parseCredentialKind,
+  type Assurance,
+  type CredentialKind,
+} from "./assurance.js";
 
 /** A person who claimed an identity. `id` is what the voting core counts. */
 export interface Voter {
@@ -13,9 +18,10 @@ export interface Voter {
    * holds none. Since P8 (ADR-0033) the address is not the voter's key but a
    * credential they hold, read back here so `/api/me` keeps its shape.
    *
-   * Every voter created today signs in by email and so has one. Null is the
-   * deliberate room for a voter with no credential — a public-link or
-   * anonymous voter (P10) — which nothing creates yet.
+   * With several, the earliest proved (ties by value). Null for a voter whose
+   * credentials are all providers (ADR-0051 D7: a Google or Facebook account
+   * with no verified address), and the room for a public-link or anonymous
+   * voter (P10) with no credential at all.
    */
   email: string | null;
   /**
@@ -46,11 +52,18 @@ export type NewVoter = Omit<Voter, "email">;
  */
 export interface Credential {
   kind: CredentialKind;
-  /** For `email`, the normalized address. */
+  /**
+   * For `email`, the normalized address. For `google` and `facebook`, the
+   * provider's stable subject id as given, never the address (ADR-0051).
+   */
   value: string;
   /** When it was proved. Supplied by the caller, like every pulse timestamp. */
   verifiedAt: Date;
-  /** What a later kind needs to remember — who vouched, say. Empty today. */
+  /**
+   * What a later kind needs to remember — who vouched, say. `{}` for a
+   * provider credential, `{"via":"google"}` for an address Google proved
+   * (ADR-0051 decisions 4 and 5). Never a token, name or photo.
+   */
   params?: Readonly<Record<string, unknown>>;
 }
 
@@ -77,10 +90,11 @@ export interface PendingClaim {
 }
 
 /**
- * Thrown by `VoterStore.create` when the credential already belongs to a
- * voter. Named, because two first sign-ins for one address can race — two
- * links clicked at once — and the one that loses recovers by reading the
- * winner's voter.
+ * Thrown by `VoterStore.create` and `attach` when a credential already belongs
+ * to another voter. Named, because two first sign-ins for one address can race
+ * — two links clicked at once — and the one that loses recovers by reading the
+ * winner's voter. On `attach` it is ADR-0051's D3: anything another account
+ * holds is refused, and accounts never merge.
  */
 export class CredentialTakenError extends Error {
   constructor(kind: CredentialKind) {
@@ -89,16 +103,73 @@ export class CredentialTakenError extends Error {
   }
 }
 
+/**
+ * Thrown by `VoterStore.detach` for the voter's only credential: removing it
+ * would leave an account nothing can sign in as (ADR-0051 decision 6; the
+ * route will answer 409 `last_credential`).
+ */
+export class LastCredentialError extends Error {
+  constructor(kind: CredentialKind) {
+    super(`this ${kind} credential is the voter's last`);
+    this.name = "LastCredentialError";
+  }
+}
+
+/**
+ * Thrown by `VoterStore.detach` when the voter does not hold the credential:
+ * nobody does, or another voter does. Nothing is removed either way, and the
+ * message never says which.
+ */
+export class CredentialNotHeldError extends Error {
+  constructor(kind: CredentialKind) {
+    super(`the voter does not hold this ${kind} credential`);
+    this.name = "CredentialNotHeldError";
+  }
+}
+
 export interface VoterStore {
   /** The voter holding this credential, if anyone does. */
   byCredential(kind: CredentialKind, value: string): Promise<Voter | undefined>;
   byId(id: string): Promise<Voter | undefined>;
   /**
-   * Write a voter and its first credential, both or neither. Throws
-   * `CredentialTakenError` when the credential already belongs to a voter —
-   * and then no voter has been written.
+   * Every credential a voter holds, earliest proved first (ties by kind, then
+   * value, in byte order), `params` always present. Empty for an unknown
+   * voter. A stored kind this build does not know is refused.
    */
-  create(voter: NewVoter, credential: Credential): Promise<Voter>;
+  credentials(voterId: string): Promise<readonly Credential[]>;
+  /**
+   * Write a voter and its first credentials — one, or several at once (a
+   * Google sign-in that also proves an address, ADR-0051) — all or none.
+   * Throws `CredentialTakenError` when any of them already belongs to a
+   * voter, and then no voter and no credential has been written. At least one
+   * credential is required, of a kind this build knows, and no pair twice.
+   *
+   * `voter.assurance` is not stored as given: the stored level is the highest
+   * the credentials confer (`assuranceOfAll`), as the address comes from the
+   * credential and not from the voter.
+   */
+  create(
+    voter: NewVoter,
+    credentials: Credential | readonly Credential[],
+  ): Promise<Voter>;
+  /**
+   * Add a credential to an existing voter and recompute its assurance, in one
+   * transaction. Throws `CredentialTakenError` when another voter holds it
+   * (D3: refused, never moved, never merged). Attaching one the voter already
+   * holds changes nothing and is not an error. Undefined for an unknown voter.
+   */
+  attach(voterId: string, credential: Credential): Promise<Voter | undefined>;
+  /**
+   * Remove one of the voter's credentials and recompute its assurance, in one
+   * transaction. Throws `LastCredentialError` for its only one and
+   * `CredentialNotHeldError` when the voter does not hold it. Undefined for an
+   * unknown voter.
+   */
+  detach(
+    voterId: string,
+    kind: CredentialKind,
+    value: string,
+  ): Promise<Voter | undefined>;
   /** Change the opt-in. The one field about a voter that is theirs to change. */
   setProofEmails(id: string, optIn: boolean): Promise<Voter | undefined>;
   /** Atomically revoke every session in the current generation. */
@@ -137,17 +208,86 @@ export interface ClaimStore {
   purgeExpired(now: Date, usedBefore: Date): Promise<void>;
 }
 
-/** The address a credential gives its voter: only an `email` one gives one. */
-export function emailOf(credential: Credential): string | null {
-  return credential.kind === "email" ? credential.value : null;
+/**
+ * The address a voter with these credentials shows: the earliest-proved
+ * `email` one, ties by value, so the answer never depends on row order. The
+ * Postgres store's `EMAIL_OF_VOTER` reads in the same order.
+ */
+export function emailOfAll(credentials: readonly Credential[]): string | null {
+  const emails = credentials.filter((c) => c.kind === "email");
+  emails.sort(
+    (a, b) =>
+      a.verifiedAt.getTime() - b.verifiedAt.getTime() ||
+      compareBytes(a.value, b.value),
+  );
+  return emails[0]?.value ?? null;
+}
+
+/**
+ * The checks `create` makes before it writes anything, shared so both stores
+ * refuse the same input the same way: at least one credential, each of a kind
+ * this build knows, and no pair twice.
+ */
+export function firstCredentials(
+  credentials: Credential | readonly Credential[],
+): readonly Credential[] {
+  const list: readonly Credential[] = isCredentialList(credentials)
+    ? credentials
+    : [credentials];
+  if (list.length === 0) {
+    throw new Error("a voter is created with at least one credential");
+  }
+  const seen = new Set<string>();
+  for (const credential of list) {
+    parseCredentialKind(credential.kind);
+    const key = credentialKey(credential.kind, credential.value);
+    if (seen.has(key)) {
+      throw new Error(`the same ${credential.kind} credential was given twice`);
+    }
+    seen.add(key);
+  }
+  return list;
+}
+
+function isCredentialList(
+  credentials: Credential | readonly Credential[],
+): credentials is readonly Credential[] {
+  return Array.isArray(credentials);
+}
+
+/** A credential as every store hands it back: a copy, `params` always present. */
+export function storedCredential(credential: Credential): Credential {
+  return {
+    kind: credential.kind,
+    value: credential.value,
+    verifiedAt: new Date(credential.verifiedAt.getTime()),
+    params: structuredClone({ ...(credential.params ?? {}) }),
+  };
+}
+
+/** Earliest proved first, then by kind, then by value: `credentials()` order. */
+export function credentialOrder(a: Credential, b: Credential): number {
+  return (
+    a.verifiedAt.getTime() - b.verifiedAt.getTime() ||
+    compareBytes(a.kind, b.kind) ||
+    compareBytes(a.value, b.value)
+  );
+}
+
+/**
+ * Byte order, as Postgres sorts under `collate "C"`, never the locale's, so
+ * both stores break every tie the same way.
+ */
+function compareBytes(a: string, b: string): number {
+  return Buffer.compare(Buffer.from(a), Buffer.from(b));
 }
 
 export class InMemoryVoterStore implements VoterStore {
   readonly #byId = new Map<string, NewVoter>();
   /** `kind`, `value` -> voter id: the uniqueness `voter_credential` keys on. */
   readonly #holder = new Map<string, string>();
-  /** voter id -> the address of their email credential. */
-  readonly #email = new Map<string, string>();
+  /** voter id -> the credentials they hold. */
+  readonly #held = new Map<string, Credential[]>();
 
   #pending: Promise<unknown> = Promise.resolve();
 
@@ -171,24 +311,87 @@ export class InMemoryVoterStore implements VoterStore {
     return this.#read(id);
   }
 
-  async create(voter: NewVoter, credential: Credential): Promise<Voter> {
+  async credentials(voterId: string): Promise<readonly Credential[]> {
+    return (this.#held.get(voterId) ?? [])
+      .map(storedCredential)
+      .sort(credentialOrder);
+  }
+
+  async create(
+    voter: NewVoter,
+    credentials: Credential | readonly Credential[],
+  ): Promise<Voter> {
+    const list = firstCredentials(credentials);
     return this.exclusive(async () => {
-      // Both checks before either write, so a refusal leaves nothing behind.
-      const key = credentialKey(credential.kind, credential.value);
-      if (this.#holder.has(key)) {
-        throw new CredentialTakenError(credential.kind);
+      // Every check before any write, so a refusal leaves nothing behind.
+      for (const credential of list) {
+        if (this.#holder.has(credentialKey(credential.kind, credential.value)))
+          throw new CredentialTakenError(credential.kind);
       }
       // The id is the voter everywhere else: a second voter under it would
       // leave the first address signing in as someone else.
       if (this.#byId.has(voter.id)) {
         throw new Error(`a voter already has the id ${voter.id}`);
       }
-      const row = voter;
-      this.#byId.set(voter.id, row);
-      this.#holder.set(key, voter.id);
-      const email = emailOf(credential);
-      if (email !== null) this.#email.set(voter.id, email);
-      return { ...row, email };
+      // The stated level is not stored: it comes from the credentials, as
+      // the address does (`#read` replaces any stale one handed in).
+      this.#byId.set(voter.id, {
+        ...voter,
+        assurance: assuranceOfAll(list.map((c) => c.kind)),
+      });
+      this.#held.set(voter.id, list.map(storedCredential));
+      for (const credential of list)
+        this.#holder.set(
+          credentialKey(credential.kind, credential.value),
+          voter.id,
+        );
+      return this.#read(voter.id) as Voter;
+    });
+  }
+
+  async attach(
+    voterId: string,
+    credential: Credential,
+  ): Promise<Voter | undefined> {
+    parseCredentialKind(credential.kind);
+    return this.exclusive(async () => {
+      if (!this.#byId.has(voterId)) return undefined;
+      const held = this.#held.get(voterId);
+      const key = credentialKey(credential.kind, credential.value);
+      const holder = this.#holder.get(key);
+      if (holder !== undefined && holder !== voterId)
+        throw new CredentialTakenError(credential.kind);
+      if (holder === undefined) {
+        this.#holder.set(key, voterId);
+        this.#held.set(voterId, [
+          ...(held ?? []),
+          storedCredential(credential),
+        ]);
+        this.#recompute(voterId);
+      }
+      return this.#read(voterId);
+    });
+  }
+
+  async detach(
+    voterId: string,
+    kind: CredentialKind,
+    value: string,
+  ): Promise<Voter | undefined> {
+    return this.exclusive(async () => {
+      if (!this.#byId.has(voterId)) return undefined;
+      const key = credentialKey(kind, value);
+      if (this.#holder.get(key) !== voterId)
+        throw new CredentialNotHeldError(kind);
+      const held = this.#held.get(voterId) ?? [];
+      if (held.length <= 1) throw new LastCredentialError(kind);
+      this.#held.set(
+        voterId,
+        held.filter((c) => !(c.kind === kind && c.value === value)),
+      );
+      this.#holder.delete(key);
+      this.#recompute(voterId);
+      return this.#read(voterId);
     });
   }
 
@@ -213,9 +416,19 @@ export class InMemoryVoterStore implements VoterStore {
     });
   }
 
+  /** The level is the highest any held credential confers (ADR-0051). */
+  #recompute(id: string): void {
+    const voter = this.#byId.get(id);
+    if (!voter) return;
+    const kinds = (this.#held.get(id) ?? []).map((c) => c.kind);
+    this.#byId.set(id, { ...voter, assurance: assuranceOfAll(kinds) });
+  }
+
   #read(id: string): Voter | undefined {
     const row = this.#byId.get(id);
-    return row ? { ...row, email: this.#email.get(id) ?? null } : undefined;
+    return row
+      ? { ...row, email: emailOfAll(this.#held.get(id) ?? []) }
+      : undefined;
   }
 }
 
