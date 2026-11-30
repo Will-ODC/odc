@@ -311,6 +311,8 @@ async function manageDisplayedPicture(order: PictureOrder) {
   let held: Promise<void> | undefined;
   let release!: () => void;
   let failReads = false;
+  // Reads answered so far, failed or not (#759).
+  let settledReads = 0;
   const user = userEvent.setup();
   let item = fixture({ image: parkPicture });
   let finishRemoval!: () => void;
@@ -346,10 +348,14 @@ async function manageDisplayedPicture(order: PictureOrder) {
       id="park"
       client={client({
         detail: async () => {
-          if (held) await held;
-          if (failReads)
-            throw new ContributionsError(0, "Could not read picture.");
-          return { contribution: item, canManage };
+          try {
+            if (held) await held;
+            if (failReads)
+              throw new ContributionsError(0, "Could not read picture.");
+            return { contribution: item, canManage };
+          } finally {
+            settledReads += 1;
+          }
         },
         changePicture,
         update: () =>
@@ -455,9 +461,18 @@ async function manageDisplayedPicture(order: PictureOrder) {
       // signing in again starts are out, so "Private messages" can appear
       // before they are made (#745). Hold them for the background case.
       if (background) held = new Promise((resolve) => (release = resolve));
+      const readsBeforeSignIn = settledReads;
       session.state.who = "ada";
       window.dispatchEvent(new Event("focus"));
       await screen.findByText("Private messages", { selector: "summary" });
+      // Otherwise let that read fail first, as it was made to: answered
+      // after `failReads` flips, it shows the newer picture at any moment,
+      // even between finding "Reload picture" and pressing it, and the
+      // press then lands on nothing with focus left on the page (#759).
+      if (!background)
+        await vi.waitFor(() =>
+          expect(settledReads).toBeGreaterThan(readsBeforeSignIn),
+        );
       failReads = false;
       if (background) {
         // A read made after `failReads` flips shows the newer picture while
@@ -477,9 +492,8 @@ async function manageDisplayedPicture(order: PictureOrder) {
         expect(document.activeElement).toBe(remove());
       } else {
         await user.click(reload());
-        // Such a read can also land between this press and its own read, a
-        // render before "Picture reloaded" is set: wait for the outcome, not
-        // the first render that shows the newer picture (#745).
+        // Wait for the outcome, focus moved on, not the first render that
+        // shows the newer picture (#745).
         await vi.waitFor(() => {
           expect(screen.getByRole("img", { name: newer.alt })).toBeTruthy();
           expect(document.activeElement).toBe(remove());

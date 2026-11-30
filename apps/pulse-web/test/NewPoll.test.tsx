@@ -76,9 +76,23 @@ function show({
 const field = (name: string) => screen.getByRole("textbox", { name });
 const button = (name: string) => screen.getByRole("button", { name });
 
+/**
+ * Waits for the form's arrival focus on its heading (NewPoll.tsx). That runs
+ * as a passive effect after the form is drawn, so under load it can land after
+ * a test has already clicked or focused a field and take focus back (#759).
+ */
+async function arrived() {
+  const heading = await screen.findByRole("heading", {
+    name: "Post a question",
+    level: 1,
+  });
+  await waitFor(() => expect(document.activeElement).toBe(heading));
+}
+
 /** Fills a valid question, by keyboard only. */
 async function fill(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByLabelText("Your question"));
+  await arrived();
+  await user.click(screen.getByLabelText("Your question"));
   await user.keyboard("Should we open a community garden?");
   await user.tab();
   expect(document.activeElement).toBe(button("Choose a picture"));
@@ -117,6 +131,7 @@ describe("posting with a picture", () => {
     );
   }
 
+  // About 90 typed keys: under CI load it ran past the 5 s default (#759).
   it("asks again after a picture edit and publishes the trimmed description", async () => {
     const user = userEvent.setup();
     const { createPoll } = show({
@@ -137,7 +152,7 @@ describe("posting with a picture", () => {
       "key-2",
       expect.objectContaining({ image: { id, alt: description } }),
     );
-  });
+  }, 15_000);
 
   it.each([
     ["still uploading", () => new Promise<string>(() => {}), "Cancel upload"],
@@ -190,7 +205,7 @@ describe("posting with a picture", () => {
       context: () => Promise.resolve(LATER),
       uploadPicture: mockUpload(),
     });
-    await screen.findByLabelText("Your question");
+    await arrived();
     await choosePicture(user);
     await screen.findByRole("button", { name: "Replace" });
     button("Post question").focus();
@@ -267,7 +282,7 @@ describe("posting with a picture", () => {
     cleanup();
 
     const restored = show({ restoreDraft: true });
-    await screen.findByRole("textbox", { name: "Picture description" });
+    await arrived();
     expect(descriptionField().value).toBe(description);
     expect((field("Your question") as HTMLTextAreaElement).value).toBe(
       "Should we open a community garden?",
@@ -402,7 +417,7 @@ describe("the purpose promise (ADR-0037)", () => {
 describe("one screen, defaults in one line", () => {
   it("opens with only the question, the choices and Post", async () => {
     show({ context: () => Promise.resolve(LATER) });
-    await screen.findByLabelText("Your question");
+    await arrived();
     expect(screen.queryAllByRole("radio")).toHaveLength(0);
     expect(screen.queryByLabelText("Closing time")).toBeNull();
     expect(screen.queryByLabelText("Name to show")).toBeNull();
@@ -419,7 +434,7 @@ describe("one screen, defaults in one line", () => {
   it("opens each setting in place, with focus on its current choice", async () => {
     const user = userEvent.setup();
     show({ context: () => Promise.resolve(LATER) });
-    await screen.findByLabelText("Your question");
+    await arrived();
     await user.click(button("Change how people answer"));
     expect(document.activeElement).toBe(
       screen.getByRole("radio", { name: "One choice" }),
@@ -501,7 +516,7 @@ describe("choices", () => {
   it("adds up to 25, focuses each new one, and removes the 25th", async () => {
     const user = userEvent.setup();
     show({ context: () => Promise.resolve(LATER) });
-    await screen.findByLabelText("Your question");
+    await arrived();
     expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
     const addChoice = button("Add a choice");
     for (let n = 3; n <= 25; n += 1) {
@@ -520,7 +535,8 @@ describe("choices", () => {
   it("removes the right one, keeping what was typed in the others", async () => {
     const user = userEvent.setup();
     show({ context: () => Promise.resolve(LATER) });
-    await user.type(await screen.findByLabelText("Choice 1"), "Park");
+    await arrived();
+    await user.type(field("Choice 1"), "Park");
     await user.type(field("Choice 2"), "Library");
     await user.click(button("Add a choice"));
     await user.keyboard("Rink");
@@ -533,7 +549,8 @@ describe("choices", () => {
   it("says a repeat beside the later copy, on leaving it", async () => {
     const user = userEvent.setup();
     show({ context: () => Promise.resolve(LATER) });
-    await user.type(await screen.findByLabelText("Choice 1"), "Yes");
+    await arrived();
+    await user.type(field("Choice 1"), "Yes");
     await user.type(field("Choice 2"), "Yes");
     await user.tab();
     const second = field("Choice 2");
@@ -587,7 +604,7 @@ describe("closing time", () => {
       restoreDraft: true,
       now: () => NOW + 2 * 60_000,
     });
-    await screen.findByLabelText("Your question");
+    await arrived();
     await user.click(button("Post question"));
     expect(screen.getByText("Pick a time after now.")).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByLabelText("Closing time"));
@@ -620,7 +637,7 @@ describe("posting, confirmed in place", () => {
   it("shows every problem at once and focuses the first", async () => {
     const user = userEvent.setup();
     const { createPoll } = show();
-    await screen.findByLabelText("Your question");
+    await arrived();
     await user.click(button("Post question"));
     expect(screen.getByText("Write the question.")).toBeTruthy();
     expect(
@@ -1007,6 +1024,8 @@ describe("the bar across the top", () => {
         onPosted={() => {}}
       />,
     );
+    // Arrival focus on the heading, landing late, would close the menu.
+    await arrived();
     await user.click(await bar().findByRole("button", { name: "Account" }));
     expect(bar().getByText("voter@example.org")).toBeTruthy();
     expect(bar().getByRole("button", { name: "Sign out" })).toBeTruthy();
