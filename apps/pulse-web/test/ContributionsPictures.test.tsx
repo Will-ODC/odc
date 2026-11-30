@@ -311,6 +311,15 @@ async function manageDisplayedPicture(order: PictureOrder) {
   let held: Promise<void> | undefined;
   let release!: () => void;
   let failReads = false;
+  // Reads made, and reads answered (failed or not), so far (#759).
+  let startedReads = 0;
+  let settledReads = 0;
+  /** Waits until a read made after `before` reads, and every read, answered. */
+  const readsSettledAfter = (before: number) =>
+    vi.waitFor(() => {
+      expect(startedReads).toBeGreaterThan(before);
+      expect(settledReads).toBe(startedReads);
+    });
   const user = userEvent.setup();
   let item = fixture({ image: parkPicture });
   let finishRemoval!: () => void;
@@ -346,10 +355,15 @@ async function manageDisplayedPicture(order: PictureOrder) {
       id="park"
       client={client({
         detail: async () => {
-          if (held) await held;
-          if (failReads)
-            throw new ContributionsError(0, "Could not read picture.");
-          return { contribution: item, canManage };
+          startedReads += 1;
+          try {
+            if (held) await held;
+            if (failReads)
+              throw new ContributionsError(0, "Could not read picture.");
+            return { contribution: item, canManage };
+          } finally {
+            settledReads += 1;
+          }
         },
         changePicture,
         update: () =>
@@ -445,19 +459,30 @@ async function manageDisplayedPicture(order: PictureOrder) {
         await screen.findByText("Could not load the picture. Try again."),
       ).toBeTruthy();
       // Signed out, there is nothing to reload the picture for.
+      const readsBeforeSignOut = startedReads;
       session.state.who = null;
       window.dispatchEvent(new Event("focus"));
       await screen.findByText(/to read your private messages/);
       expect(
         screen.queryByRole("button", { name: "Reload picture" }),
       ).toBeNull();
+      // Signing out reads the page again for no account, in an effect that
+      // can run after the prompt shows: let that read answer first, so it
+      // cannot stand in for the sign-in read awaited below (#759).
+      await readsSettledAfter(readsBeforeSignOut);
       // The page shows the account's last answer while the reads that
       // signing in again starts are out, so "Private messages" can appear
       // before they are made (#745). Hold them for the background case.
       if (background) held = new Promise((resolve) => (release = resolve));
+      const readsBeforeSignIn = startedReads;
       session.state.who = "ada";
       window.dispatchEvent(new Event("focus"));
       await screen.findByText("Private messages", { selector: "summary" });
+      // Otherwise let that read fail first, as it was made to: answered
+      // after `failReads` flips, it shows the newer picture at any moment,
+      // even between finding "Reload picture" and pressing it, and the
+      // press then lands on nothing with focus left on the page (#759).
+      if (!background) await readsSettledAfter(readsBeforeSignIn);
       failReads = false;
       if (background) {
         // A read made after `failReads` flips shows the newer picture while
@@ -477,9 +502,8 @@ async function manageDisplayedPicture(order: PictureOrder) {
         expect(document.activeElement).toBe(remove());
       } else {
         await user.click(reload());
-        // Such a read can also land between this press and its own read, a
-        // render before "Picture reloaded" is set: wait for the outcome, not
-        // the first render that shows the newer picture (#745).
+        // Wait for the outcome, focus moved on, not the first render that
+        // shows the newer picture (#745).
         await vi.waitFor(() => {
           expect(screen.getByRole("img", { name: newer.alt })).toBeTruthy();
           expect(document.activeElement).toBe(remove());
