@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, test, type TestContext } from "node:test";
 import {
+  CredentialNotHeldError,
   CredentialTakenError,
+  LastCredentialError,
   type Credential,
   type NewVoter,
   type VoterStore,
@@ -23,8 +25,28 @@ function voter(overrides: Partial<NewVoter> = {}): NewVoter {
 }
 
 /** The credential a mailed link proves: that they hold this address. */
-function email(address = "ada@student.ubc.ca"): Credential {
-  return { kind: "email", value: address, verifiedAt: AT };
+function email(
+  address = "ada@student.ubc.ca",
+  params?: Record<string, unknown>,
+): Credential {
+  return {
+    kind: "email",
+    value: address,
+    verifiedAt: AT,
+    ...(params ? { params } : {}),
+  };
+}
+
+/** Google's `sub` and Facebook's app-scoped id: subjects, never addresses. */
+const SUB = "109876543210987654321";
+const FB = "1234567890";
+
+function google(subject = SUB): Credential {
+  return { kind: "google", value: subject, verifiedAt: AT, params: {} };
+}
+
+function facebook(subject = FB): Credential {
+  return { kind: "facebook", value: subject, verifiedAt: AT, params: {} };
 }
 
 /** What every `VoterStore` must do, whatever keeps its rows. */
@@ -211,18 +233,337 @@ export function voterStoreConformance(
       });
 
       test("the_same_value_under_another_kind_is_another_credential", async (t) => {
-        // The key is the pair. Only `email` exists today, so this is read
-        // through the lookup alone: asking for the address under a kind that
-        // is not `email` finds nobody.
+        // The key is the pair: one string held as an address by one voter
+        // and as a provider subject by another is two credentials.
         const store = await fresh(t);
-        await store.create(voter(), email());
+        await store.create(voter(), email("same-value"));
         assert.equal(
-          await store.byCredential(
-            "in_person" as "email",
-            "ada@student.ubc.ca",
-          ),
+          await store.byCredential("google", "same-value"),
           undefined,
         );
+        await store.create(voter({ id: "voter-2" }), google("same-value"));
+        assert.equal(
+          (await store.byCredential("email", "same-value"))?.id,
+          "voter-1",
+        );
+        assert.equal(
+          (await store.byCredential("google", "same-value"))?.id,
+          "voter-2",
+        );
+      });
+
+      // ADR-0051 build step 2: several credentials, attach, detach, and the
+      // level recomputed from what is held.
+
+      test("a_voter_is_created_with_several_credentials_at_once", async (t) => {
+        const store = await fresh(t);
+        const created = await store.create(voter(), [
+          google(),
+          email("ada@gmail.com", { via: "google" }),
+        ]);
+        assert.equal(created.email, "ada@gmail.com");
+        assert.equal(created.assurance, "provider");
+        assert.deepEqual(await store.byId("voter-1"), created);
+        assert.deepEqual(await store.byCredential("google", SUB), created);
+        assert.deepEqual(
+          await store.byCredential("email", "ada@gmail.com"),
+          created,
+        );
+        assert.deepEqual(await store.credentials("voter-1"), [
+          {
+            kind: "email",
+            value: "ada@gmail.com",
+            verifiedAt: AT,
+            params: { via: "google" },
+          },
+          { kind: "google", value: SUB, verifiedAt: AT, params: {} },
+        ]);
+      });
+
+      test("a_provider_only_voter_has_no_address_and_provider_assurance", async (t) => {
+        // D7: an account with no verified address may exist.
+        const store = await fresh(t);
+        const created = await store.create(
+          voter({ community: null }),
+          facebook(),
+        );
+        assert.equal(created.email, null);
+        assert.equal(created.assurance, "provider");
+        assert.deepEqual(await store.byId("voter-1"), created);
+        assert.deepEqual(await store.byCredential("facebook", FB), created);
+      });
+
+      test("the_level_a_caller_states_is_not_what_is_stored", async (t) => {
+        // As with the address: only the credentials say what the level is.
+        const store = await fresh(t);
+        const created = await store.create(voter({ assurance: "none" }), [
+          email(),
+        ]);
+        assert.equal(created.assurance, "email");
+        assert.equal((await store.byId("voter-1"))?.assurance, "email");
+        const promoted = await store.create(
+          voter({ id: "voter-2", assurance: "provider" }),
+          email("sam@student.ubc.ca"),
+        );
+        assert.equal(promoted.assurance, "email");
+        assert.equal((await store.byId("voter-2"))?.assurance, "email");
+      });
+
+      test("one_taken_credential_among_several_writes_nothing", async (t) => {
+        // All or none: voter-2's Google credential must not survive the
+        // refusal of the address that came with it.
+        const store = await fresh(t);
+        await store.create(voter(), email());
+        await assert.rejects(
+          () =>
+            store.create(voter({ id: "voter-2" }), [
+              google(),
+              email("ada@student.ubc.ca"),
+            ]),
+          (error: unknown) =>
+            error instanceof CredentialTakenError &&
+            error.message.includes("email"),
+        );
+        assert.equal(await store.byId("voter-2"), undefined);
+        assert.equal(await store.byCredential("google", SUB), undefined);
+        assert.deepEqual(await store.credentials("voter-2"), []);
+        // And the holder is untouched.
+        assert.equal((await store.byId("voter-1"))?.assurance, "email");
+        assert.equal((await store.credentials("voter-1")).length, 1);
+        // The Google credential is still free.
+        assert.equal(
+          (await store.create(voter({ id: "voter-3" }), google())).id,
+          "voter-3",
+        );
+      });
+
+      test("a_create_with_no_credential_or_one_pair_twice_is_refused", async (t) => {
+        const store = await fresh(t);
+        await assert.rejects(() => store.create(voter(), []));
+        await assert.rejects(() => store.create(voter(), [google(), google()]));
+        assert.equal(await store.byId("voter-1"), undefined);
+        assert.equal(await store.byCredential("google", SUB), undefined);
+      });
+
+      test("a_credential_of_a_kind_this_build_does_not_know_is_refused_on_write", async (t) => {
+        const store = await fresh(t);
+        const unknown = {
+          kind: "telepathy",
+          value: "x",
+          verifiedAt: AT,
+        } as unknown as Credential;
+        await assert.rejects(
+          () => store.create(voter(), [email(), unknown]),
+          /unknown credential kind/,
+        );
+        assert.equal(await store.byId("voter-1"), undefined);
+        await store.create(voter(), email());
+        await assert.rejects(
+          () => store.attach("voter-1", unknown),
+          /unknown credential kind/,
+        );
+        assert.equal((await store.credentials("voter-1")).length, 1);
+      });
+
+      test("attaching_a_provider_raises_the_level_and_keeps_the_address", async (t) => {
+        const store = await fresh(t);
+        await store.create(voter(), email());
+        const attached = await store.attach("voter-1", google());
+        assert.equal(attached?.assurance, "provider");
+        assert.equal(attached?.email, "ada@student.ubc.ca");
+        assert.deepEqual(await store.byId("voter-1"), attached);
+        assert.deepEqual(await store.byCredential("google", SUB), attached);
+        assert.deepEqual(
+          (await store.credentials("voter-1")).map((c) => c.kind),
+          ["email", "google"],
+        );
+      });
+
+      test("attaching_an_address_to_a_provider_only_voter_gives_it_one", async (t) => {
+        const store = await fresh(t);
+        await store.create(voter(), facebook());
+        const attached = await store.attach("voter-1", email("ada@later.ca"));
+        assert.equal(attached?.email, "ada@later.ca");
+        // The higher level stays: an address is below a provider.
+        assert.equal(attached?.assurance, "provider");
+      });
+
+      test("attaching_a_credential_another_voter_holds_is_refused", async (t) => {
+        // D3: refused and explained; never moved, never merged.
+        const store = await fresh(t);
+        await store.create(voter(), email());
+        await store.create(voter({ id: "voter-2" }), google());
+        await assert.rejects(
+          () => store.attach("voter-1", google()),
+          CredentialTakenError,
+        );
+        await assert.rejects(
+          () => store.attach("voter-2", email()),
+          CredentialTakenError,
+        );
+        assert.equal((await store.byCredential("google", SUB))?.id, "voter-2");
+        assert.equal((await store.byId("voter-1"))?.assurance, "email");
+        assert.equal((await store.byId("voter-2"))?.email, null);
+        assert.equal((await store.credentials("voter-1")).length, 1);
+        assert.equal((await store.credentials("voter-2")).length, 1);
+      });
+
+      test("attaching_a_credential_the_voter_already_holds_changes_nothing", async (t) => {
+        const store = await fresh(t);
+        const created = await store.create(voter(), [email(), google()]);
+        const later = new Date(AT.getTime() + 60_000);
+        const again = await store.attach("voter-1", {
+          ...google(),
+          verifiedAt: later,
+        });
+        assert.deepEqual(again, await store.byId("voter-1"));
+        assert.equal(again?.assurance, created.assurance);
+        const held = await store.credentials("voter-1");
+        assert.equal(held.length, 2);
+        assert.equal(
+          held.find((c) => c.kind === "google")?.verifiedAt.getTime(),
+          AT.getTime(),
+        );
+      });
+
+      test("attaching_to_an_unknown_voter_writes_nothing", async (t) => {
+        const store = await fresh(t);
+        assert.equal(await store.attach("nobody", google()), undefined);
+        assert.equal(await store.byCredential("google", SUB), undefined);
+        assert.deepEqual(await store.credentials("nobody"), []);
+      });
+
+      test("the_last_credential_cannot_be_detached", async (t) => {
+        const store = await fresh(t);
+        await store.create(voter(), google());
+        await assert.rejects(
+          () => store.detach("voter-1", "google", SUB),
+          LastCredentialError,
+        );
+        assert.equal((await store.byCredential("google", SUB))?.id, "voter-1");
+        assert.equal((await store.byId("voter-1"))?.assurance, "provider");
+      });
+
+      test("detaching_recomputes_the_level_and_the_address", async (t) => {
+        const store = await fresh(t);
+        await store.create(voter(), [email(), google()]);
+
+        const noProvider = await store.detach("voter-1", "google", SUB);
+        assert.equal(noProvider?.assurance, "email");
+        assert.equal(noProvider?.email, "ada@student.ubc.ca");
+        assert.deepEqual(await store.byId("voter-1"), noProvider);
+        assert.equal(await store.byCredential("google", SUB), undefined);
+
+        await store.attach("voter-1", facebook());
+        const noAddress = await store.detach(
+          "voter-1",
+          "email",
+          "ada@student.ubc.ca",
+        );
+        assert.equal(noAddress?.assurance, "provider");
+        assert.equal(noAddress?.email, null);
+        assert.deepEqual(await store.byId("voter-1"), noAddress);
+        assert.deepEqual(
+          (await store.credentials("voter-1")).map((c) => c.kind),
+          ["facebook"],
+        );
+      });
+
+      test("detaching_the_first_proved_address_shows_the_next_one", async (t) => {
+        const store = await fresh(t);
+        await store.create(voter(), email("first@student.ubc.ca"));
+        await store.attach("voter-1", {
+          ...email("second@student.ubc.ca"),
+          verifiedAt: new Date(AT.getTime() + 1_000),
+        });
+        assert.equal(
+          (await store.byId("voter-1"))?.email,
+          "first@student.ubc.ca",
+        );
+        const after = await store.detach(
+          "voter-1",
+          "email",
+          "first@student.ubc.ca",
+        );
+        assert.equal(after?.email, "second@student.ubc.ca");
+        assert.equal(after?.assurance, "email");
+      });
+
+      test("detaching_a_credential_the_voter_does_not_hold_is_refused", async (t) => {
+        const store = await fresh(t);
+        await store.create(voter(), [email(), facebook()]);
+        await store.create(voter({ id: "voter-2" }), [
+          email("sam@student.ubc.ca"),
+          google(),
+        ]);
+        // Held by another voter: theirs is never removed.
+        await assert.rejects(
+          () => store.detach("voter-1", "google", SUB),
+          CredentialNotHeldError,
+        );
+        // Held by nobody.
+        await assert.rejects(
+          () => store.detach("voter-1", "google", "nobody's"),
+          CredentialNotHeldError,
+        );
+        // The value held under another kind is another credential.
+        await assert.rejects(
+          () => store.detach("voter-1", "google", FB),
+          CredentialNotHeldError,
+        );
+        assert.equal((await store.byCredential("google", SUB))?.id, "voter-2");
+        assert.equal((await store.credentials("voter-1")).length, 2);
+        assert.equal((await store.credentials("voter-2")).length, 2);
+      });
+
+      test("detaching_from_an_unknown_voter_changes_nothing", async (t) => {
+        const store = await fresh(t);
+        await store.create(voter(), [email(), google()]);
+        assert.equal(await store.detach("nobody", "google", SUB), undefined);
+        assert.equal((await store.byCredential("google", SUB))?.id, "voter-1");
+      });
+
+      test("a_detached_credential_can_be_held_again", async (t) => {
+        const store = await fresh(t);
+        await store.create(voter(), [email(), google()]);
+        await store.detach("voter-1", "google", SUB);
+        await store.create(voter({ id: "voter-2" }), google());
+        assert.equal((await store.byCredential("google", SUB))?.id, "voter-2");
+        await assert.rejects(
+          () => store.detach("voter-1", "email", "ada@student.ubc.ca"),
+          LastCredentialError,
+        );
+      });
+
+      test("two_attaches_of_one_credential_at_once_give_it_to_one_voter", async (t) => {
+        // The Postgres store also runs this with the two forced to overlap
+        // at the credential's key (`pg-identity-stores.test.ts`).
+        const store = await fresh(t);
+        await store.create(voter(), email());
+        await store.create(voter({ id: "voter-2" }), email("sam@x.ca"));
+        const results = await Promise.allSettled([
+          store.attach("voter-1", google()),
+          store.attach("voter-2", google()),
+        ]);
+        const won = results.filter((r) => r.status === "fulfilled");
+        const lost = results.flatMap((r) =>
+          r.status === "rejected" ? [r.reason as unknown] : [],
+        );
+        assert.equal(won.length, 1);
+        assert.equal(lost.length, 1);
+        assert.ok(lost[0] instanceof CredentialTakenError);
+        const holder = (await store.byCredential("google", SUB))?.id;
+        assert.ok(holder === "voter-1" || holder === "voter-2");
+        const other = holder === "voter-1" ? "voter-2" : "voter-1";
+        assert.equal((await store.byId(holder))?.assurance, "provider");
+        assert.equal((await store.byId(other))?.assurance, "email");
+      });
+
+      test("a_credential_reads_back_with_its_params", async (t) => {
+        const store = await fresh(t);
+        await store.create(voter(), email("ada@gmail.com", { via: "google" }));
+        const [held] = await store.credentials("voter-1");
+        assert.deepEqual(held?.params, { via: "google" });
       });
 
       test("a_second_voter_under_an_existing_id_is_refused_but_not_as_a_taken_credential", async (t) => {
