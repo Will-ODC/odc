@@ -41,7 +41,7 @@ the same CI runs.
 ## Where it stands (2026-11-30)
 
 Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
-**Open Pulse-related PRs (2026-11-30):** only drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live in production per ADR-0048; merge #739 then #740). #756, #757 and #758 merged (see below). **Operator direction 2026-11-30: no ODC core work for now.** **Parallel lane:** a separate Codex orchestrator owns #500, #536 and #537 in `apps/pulse-web` (PostedBanner, CopyLink, Conversation, VoteCard); its UI PRs need a Claude `odc-ui-reviewer` before merge. **New issue #759:** flaky `pulse-web` focus tests in CI (`ContributionsPictures`, `NewPoll`); fix in progress on `pulse-web/759-flaky-picture-tests`. #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Deploy (2026-11-29):** a separate cloud session ("Railway deploy helper") is helping the operator through Railway Part 5 onward. The operator is browser-only; the web and api services and Postgres are set up; the api branch auto-deploy is disconnected; `PULSE_MAIL_FROM` uses Resend's test sender until `onlinedemocracy.org` is verified in Resend. #748, #749, #752 and #754 merged (see below). **Top priority (operator, 2026-11-29/30): better sign-in, email + password first.** Order: password sign-in (ADR-0052), then Google, then add-an-email-while-signed-in, then Facebook. ADR-0051 step 2 merged in #757 and ADR-0052 is accepted (#758); no password code exists yet. Build order: step 3 (password module, slow hash) is in progress on branch `pulse/password-hashing`; then 4a-4d server, 5 mockup, 6-7 web, 8 security audit; then ADR-0051 resumes at step 3. Password reset and sign-up depend on verifying `onlinedemocracy.org` in Resend; until then only the operator can sign up with a password. **#427 part 1 (list thumbnails) merged in #756; part 2 (two-line context excerpt) is still to come, so #427 stays open.** Next migration: **021** (020 merged in #728), reserved for ADR-0052 step 4a. Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
+**Open Pulse-related PRs (2026-11-30):** only drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live in production per ADR-0048; merge #739 then #740). #756, #757 and #758 merged (see below). **Operator direction 2026-11-30: no ODC core work for now.** **Parallel lane:** a separate Codex orchestrator owns #500, #536 and #537 in `apps/pulse-web` (PostedBanner, CopyLink, Conversation, VoteCard); its UI PRs need a Claude `odc-ui-reviewer` before merge. **New issue #759:** flaky `pulse-web` focus tests in CI (`ContributionsPictures`, `NewPoll`); fix in progress on `pulse-web/759-flaky-picture-tests`. #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Deploy (2026-11-29):** a separate cloud session ("Railway deploy helper") is helping the operator through Railway Part 5 onward. The operator is browser-only; the web and api services and Postgres are set up; the api branch auto-deploy is disconnected; `PULSE_MAIL_FROM` uses Resend's test sender until `onlinedemocracy.org` is verified in Resend. #748, #749, #752 and #754 merged (see below). **Top priority (operator, 2026-11-29/30): better sign-in, email + password first.** Order: password sign-in (ADR-0052), then Google, then add-an-email-while-signed-in, then Facebook. ADR-0051 step 2 merged in #757 and ADR-0052 is accepted (#758); no password code exists yet. Build order: step 3 (password module, slow hash) is in progress as PR #761 (branch `pulse/password-hashing`); then 4a-4d server, 5 mockup, 6-7 web, 8 security audit; then ADR-0051 resumes at step 3. Password reset and sign-up depend on verifying `onlinedemocracy.org` in Resend; until then only the operator can sign up with a password. **#427 part 1 (list thumbnails) merged in #756; part 2 (two-line context excerpt) is still to come, so #427 stays open.** Next migration: **021** (020 merged in #728), reserved for ADR-0052 step 4a. Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
 
 - **Sign-in (pillar 1) is built.** Magic-link sign-in and redeem; open sign-up
   with community as an optional label (ADR-0030); a community picker when an
@@ -114,10 +114,9 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
   alt; no picture shows nothing, ADR-0050); organizer replace/remove with removal bound to the
   shown upload; after a 409, removal stays hidden and "Reload picture" shows
   until a newer picture loads. Shared `ItemPicture` (renamed from the
-  question picture; token `--item-picture-tile-size`). Leftover #732 nit still
-  open: style the remove-confirmation confirm button as destructive (red).
-  Skipped in #749: `tokens.css` reserves red for errors and the approved light
-  look (2026-11-07) has no red button; needs an operator or design decision.
+  question picture; token `--item-picture-tile-size`). Leftover #732 nit
+  settled (operator 2026-11-30): the remove-confirmation confirm button stays
+  normal and muted, not red (skipped in #749 for the same reason).
   The 44 px targets, the it.each split, the real 401 message with a DELETE-401
   test, and keeping "Choose your picture again" while a description is typed
   were fixed in #749.
@@ -146,8 +145,8 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
   before removing." Reviews approved at 99dd2c7. Still open from it: the
   question-page "Review it..." branch has no test (low risk, shared hook); the
   public poll's account-changed line has no side padding at 375px
-  (pre-existing; give it `--gutter`); #727 shared tile-hash module (with
-  #427).
+  (pre-existing; give it `--gutter`); the #727 shared tile-hash
+  module is done in #756 (`apps/pulse-web/src/flow/community-tile.ts`).
   #752 (`1a199fb`, closes #750): test-only fix for the public-vote-card session
   Try again focus race (the heading takes arrival focus a moment after Try
   again appears). Leftover UI nits: the comment at
@@ -193,7 +192,7 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
   PUT/DELETE `/api/contributions/:id/image`, signalled by `canManage`; the
   picture routes have their own 400 and 401 messages. Not built (shared field
   #700 merged in #717; poll form #580 merged in #720): #427,
-  then #586 after #427. Pictures now
+  then #586 after #427 (needs an ADR-0050 amendment first (operator 2026-11-30: default picture shows on an item page, like Reddit)). Pictures now
   extend to every main-page item (operator 2026-11-18; ADR-0049).
 - **MCP:** public reads `get_poll`/`get_results` at `/api/mcp` (PR #323); #710 (`3e6bf64`) adds `get_public_votes`, passes `votePrivacy` through, and makes MCP work through nginx (production `publicOrigin` = `PULSE_WEB_ORIGIN`; nginx forwards `$http_host` and blanks `X-Pulse-Internal`). MCP does not work through the 5173 Vite proxy; `apps/pulse/README.md` should say so (small nit, not ticketed).
   ADR-0036 (voting from AI apps) is proposed only; discovery (#291) unbuilt.
@@ -232,7 +231,7 @@ public hostname, before inviting anyone.
 
 0. **Deploy on Railway (operator, 2026-11-15); work split 50/50 Codex/Claude.**
    Auth audit `docs/audits/pulse-auth-2026-11-15.md` (Codex, read-only,
-   FIX-BEFORE-PILOT; no passwords exist at the time; ADR-0052 designs them, not built). All pre-pilot fixes merged
+   FIX-BEFORE-PILOT; no passwords existed then; ADR-0052 designs them, not built). All pre-pilot fixes merged
    (2026-11-18 unless noted): #682 nginx for Railway in #688 (`6c48a1e`,
    2026-11-15) and #683 `__Host-` cookies and Origin checks in #687
    (`f4a27fd`, 2026-11-15); #684 Railway
@@ -294,7 +293,7 @@ public hostname, before inviting anyone.
    community default, then a tile [amended 2026-11-27 by ADR-0050: the tile is for list rows only]; one picture per item; site-owner soft
    delete covers topics. Order: #700 (one shared picture field; done: mockup `docs/mockups/pulse-picture-field-v1.html` merged in #713 (`53de813`), approved by the operator 2026-11-25, registered in `docs/mockups/CANDIDATE_CONTEXT.md`; component merged in #717 (`5885d9c`, 2026-11-26): `components/PictureField.tsx`, `hooks/use-picture-field.ts`, `hooks/picture-upload-errors.ts`, `uploadPicture` on `PulseApi`, and the `--red-wash` light token in `tokens.css`; the issue's acceptance looks met, so it is ready to close, the operator closes it; the poll form adopted it in #720) → #580 (poll form) and #701 (contributions take a
    picture) → #427 (thumbnails for every item in the main list), #296
-   (picture on the question page; done in #727), #586 after #427. #541 topics use #700.
+   (picture on the question page; done in #727), #586 after #427 (needs an ADR-0050 amendment first (operator 2026-11-30: default picture shows on an item page, like Reddit)). #541 topics use #700.
    **#580 merged in #720 (`f18804e`, 2026-11-26):** the poll form (`/new`)
    uses the shared picture field: an optional picture under the question,
    sent as `image { id, alt }` with `POST /api/polls`. Post and the
@@ -307,7 +306,7 @@ public hostname, before inviting anyone.
    not whether a picture existed (a 401 during upload before typing misses
    it); the question error has no warning icon while the picture errors do
    (unify the Field problem style); not checked on a device: the hidden file
-   input on iOS Safari. Leftover #727 nit still open: the tile hash moves to a shared module when #427 lands (the gap, aria-hidden, tile tokens, stub image and byline comment were fixed earlier or in #749). Leftover #728 nits (the pending_limit copy in `images.ts` was fixed in #732): a malformed `image` on `POST /api/contributions` still returns the offer-pricing catch-all (the web form validates the description client-side); `API.md` PUT/DELETE says "poster" while the code says "organizer"; the picture-message choice compares route URL strings (prefer per-route config); add a test that signed-out `POST /api/contributions` still says "Sign in to contribute."; the retry fingerprint is an unkeyed SHA-256 of [id, alt]. Leftover #717 nits still open (the size, file-name, stub and hostile-JPEG ones were fixed in #720): a Replace that finishes in the background always takes focus (the mockup asks for it); EXIF-rotated JPEGs may say "wide" for a tall photo; #499 must add a dark `--red-wash`.
+   input on iOS Safari. Leftover #727 nit done in #756 (shared tile hash in `apps/pulse-web/src/flow/community-tile.ts`; the gap, aria-hidden, tile tokens, stub image and byline comment were fixed earlier or in #749). Leftover #728 nits (the pending_limit copy in `images.ts` was fixed in #732): a malformed `image` on `POST /api/contributions` still returns the offer-pricing catch-all (the web form validates the description client-side); `API.md` PUT/DELETE says "poster" while the code says "organizer"; the picture-message choice compares route URL strings (prefer per-route config); add a test that signed-out `POST /api/contributions` still says "Sign in to contribute."; the retry fingerprint is an unkeyed SHA-256 of [id, alt]. Leftover #717 nits still open (the size, file-name, stub and hostile-JPEG ones were fixed in #720): a Replace that finishes in the background always takes focus (the mockup asks for it); EXIF-rotated JPEGs may say "wide" for a tall photo; #499 must add a dark `--red-wash`.
 2. **Audits 2026-11-14 are complete; none changed product code:**
    [targeted tests](../docs/audits/pulse-tests-2026-11-14.md) → #613/#614;
    [simplicity](../docs/audits/pulse-simplicity-2026-11-14.md) → #616;

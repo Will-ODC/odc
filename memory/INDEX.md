@@ -34,7 +34,7 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   Pictures on main-page items (ADR-0049/0050) and #427 list thumbnails (#756)
   are merged; #427 part 2 (excerpt) is still to come. **Top priority: better
   sign-in, email + password first.** ADR-0052 (password sign-in) is accepted
-  (#758) but not built: step 3 is in progress; ADR-0051 step 2 merged (#757).
+  (#758) but not built: step 3 is in progress (PR #761); ADR-0051 step 2 merged (#757).
   Anonymous or public-vote polls: ADR-0048 steps 1-4a merged, 4b waits on 4a
   being live. A Codex lane owns #500/#536/#537 in `apps/pulse-web`. #586 needs
   an ADR-0050 amendment first. No ODC core work for now (operator, 2026-11-30).
