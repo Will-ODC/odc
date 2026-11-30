@@ -310,9 +310,9 @@ All answered by the operator on 2026-11-29; kept as the record.
 
 ## Build order (each its own small PR)
 
-See ADR-0052 (email and password sign-in, proposed): it goes before step 3,
-reuses step 2, and counts a password sign-in as a completed sign-in for the
-recent-sign-in rule.
+See ADR-0052 (email and password sign-in, accepted): it goes before step 3,
+reuses step 2 (merged in #757), and counts a password sign-in as a
+completed sign-in for the recent-sign-in rule.
 
 1. This ADR.
 2. Server, no routes: kinds `google`/`facebook`, level `provider` above

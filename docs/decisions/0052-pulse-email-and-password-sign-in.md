@@ -1,11 +1,10 @@
 # ADR-0052: Pulse signs in with an email and a password
 
-- **Status:** accepted (operator decisions O1–O5, 2026-11-30)
+- **Status:** accepted (operator decisions O1–O5 and O1a, 2026-11-30)
 - **Date:** 2026-11-30
 - **Phase:** 0 (pulse workstream, charter-exempt; no ticket, a planned step)
 - **Builds on:** ADR-0051 (credential kinds, levels, recent sign-in, Disconnect,
-  notices) and its step 2 groundwork, WIP commit `2836d77` on branch
-  `pulse/547-credential-kinds`
+  notices) and its step 2 groundwork, merged in #757 (`0045745`)
 - **Amends:** ADR-0051 decision 6's recent-sign-in rule (a password sign-in is
   a completed sign-in) and its build order (this work goes first)
 
@@ -15,21 +14,22 @@ The operator (2026-11-29) asked for better Pulse sign-in, in this order:
 "email + password sign-up" first ("before google, unless it is in flight
 already"), then Google, then adding an email while signed in, then Facebook.
 Google is not in flight: ADR-0051 is accepted and only its step 2 (storage,
-no routes) is pushed as WIP. On 2026-11-30 the operator answered O1–O5 below
-and wanted to be sure an account can be created directly on the app; it can
-(decision 4).
+no routes) has merged (#757). On 2026-11-30 the operator answered O1–O5 and
+O1a below and wanted to be sure an account can be created directly on the
+app; it can (decision 4).
 
-Today Pulse has no passwords (auth audit 2026-11-15: "No Pulse user password
-is accepted, stored, hashed or compared"). Every sign-in is an emailed link
-(ADR-0030), opened with a "Continue as" click (#681), giving a session
-`__Host-pulse_session` with an issue time and a revocable generation
+Before this ADR Pulse has no passwords (auth audit 2026-11-15: "No Pulse user
+password is accepted, stored, hashed or compared"). Every sign-in is an
+emailed link (ADR-0030), opened with a "Continue as" click (#681), giving a
+session `__Host-pulse_session` with an issue time and a revocable generation
 (ADR-0031). Identity is a credential, `voter_credential (kind, value) ->
 voter_id` (ADR-0033); ADR-0051 adds the kinds `google` and `facebook`, the
 levels `none < link < email < provider`, `VoterStore.attach`/`detach`,
-`credentials()`, `LastCredentialError` and `CredentialNotHeldError`, a
-10-minute recent-sign-in rule for Connect, Disconnect and adding an email,
-and best-effort notices to the account's addresses. The owner is the account
-holding the `PULSE_OWNER_EMAIL` `email` credential (ADR-0037).
+`credentials()`, `LastCredentialError` and `CredentialNotHeldError` (all
+merged in #757), a 10-minute recent-sign-in rule for Connect, Disconnect and
+adding an email, and best-effort notices to the account's addresses. The
+owner is the account holding the `PULSE_OWNER_EMAIL` `email` credential
+(ADR-0037).
 
 Facts that shape this ADR:
 
@@ -42,8 +42,8 @@ Facts that shape this ADR:
   needs no mail to use.
 - Rate limits are in memory, per instance (live caution); the pilot runs one
   API replica.
-- `test/migrations.test.ts` allows only the column defaults `'{}'::jsonb` and
-  `1`, and requires `timestamptz(3)`.
+- `test/migrations.test.ts` allows only the column defaults `'[]'::jsonb`,
+  `'{}'::jsonb`, `1` and `false`, and requires `timestamptz(3)`.
 
 ## Decision
 
@@ -54,11 +54,8 @@ Facts that shape this ADR:
    that reads credentials, including ADR-0051's `connected` list. So:
    - New table `voter_password` (decision 10), one row per voter at most.
    - A password is used **only with an address the account holds as an
-     `email` credential**: password sign-in looks the account up with
-     `byCredential("email", address)` (ADR-0051 decision 5's Gmail canonical
-     comparison applies once that step lands; until then the normalized
-     address, exactly as link sign-in does today), then checks that account's
-     password.
+     `email` credential**: password sign-in finds the account by that address
+     (decision 2), then checks that account's password.
    - It **confers no level.** `CREDENTIAL_KINDS`, `CONFERS` and
      `assuranceOfAll` in `assurance.ts` are unchanged; the account's level is
      still the highest its credentials confer, so a password account is
@@ -72,16 +69,26 @@ Facts that shape this ADR:
      non-authoritative address, ADR-0051 D7) cannot set a password: 409
      `email_required`, "Add an email address first."
 
-   **How this builds on `2836d77`.** That commit is finished and merged as
-   ADR-0051 step 2, unchanged in scope, before any password code (build step
-   2). Password work then uses, and does not duplicate: `byCredential` for the
-   lookup; `credentials()` to decide `email_required` and whom notices go to;
-   `detach` (extended to drop the password row when the last `email` goes, in
-   both stores, with conformance tests); `LastCredentialError` unchanged. It
-   adds no `CredentialKind` and does not touch `CredentialNotHeldError`
-   (removing a password that is not set is a no-op answering 200, decision 7).
+   **How this builds on #757.** Password work uses, and does not duplicate:
+   `byCredential` for the lookup; `credentials()` to decide `email_required`
+   and whom notices go to; `detach` (extended to drop the password row when
+   the last `email` goes, in both stores, with conformance tests);
+   `LastCredentialError` unchanged. It adds no `CredentialKind` and does not
+   touch `CredentialNotHeldError` (removing a password that is not set is a
+   no-op answering 200, decision 7).
 
-2. **Hashing: scrypt from `node:crypto`, encoded with its parameters.**
+2. **One function decides when two addresses are the same.** A single
+   `comparableAddress(address)` in `src/identity/` is the only place that
+   turns an address into the form compared: today `parseEmail`'s normalized
+   value; when ADR-0051 step 4 lands, its Gmail canonical form (dots and
+   `+tag` removed, `googlemail.com` read as `gmail.com`), changed in that one
+   function. The password sign-in lookup, sign-up's existing-account check
+   and the throttle key (decision 9) all go through it, so `a.b@gmail.com`
+   and `ab+x@gmail.com` can never each get their own five tries while
+   reaching one account. A test pins that the lookup and the throttle use the
+   same function.
+
+3. **Hashing: scrypt from `node:crypto`, encoded with its parameters.**
    - Parameters: `N = 2^15`, `r = 8`, `p = 3`, a 16-byte random salt, a 32-byte
      key, `maxmem` 64 MiB. This is one of OWASP's equivalent scrypt settings
      (32 MiB per hash). Measured at about 360 ms per hash on a 4-core
@@ -106,13 +113,17 @@ Facts that shape this ADR:
      ("Too many people are signing in. Try again in a moment.") without
      hashing. scrypt runs on libuv's 4-thread pool, which DNS lookups for mail
      and other I/O share; an unbounded burst would stall them and exhaust
-     memory. Sign-up, sign-in and setting a password all pass through it.
-   - **Equal work for unknown addresses.** When the address has no account, or
-     the account has no password, password sign-in still verifies against a
-     fixed dummy hash with the current parameters, so the answer takes the
-     same time.
+     memory. **Only a request that has already passed the per-IP limit and,
+     for sign-in, the per-address throttle (and, for sign-up, the
+     outstanding-link cap) reaches the gate**, so one client cannot fill it
+     from one address or against one account.
+   - **Equal work on every refusal.** When the address has no account, or the
+     account has no password, password sign-in verifies against a fixed dummy
+     hash with the current parameters. When the account is the owner's
+     (decision 12), it verifies the real hash and then refuses. Every 401
+     therefore costs one hash and takes the same time.
 
-3. **Password rules (NIST SP 800-63B; minimum decided by the operator, O2).**
+4. **Password rules (NIST SP 800-63B; minimum decided by the operator, O2).**
    - Normalized to NFKC before hashing and checking; never trimmed.
    - Length counted in code points after normalization: **at least 8**, at
      most 256. No composition rules (no "one digit, one symbol"), no forced
@@ -128,82 +139,75 @@ Facts that shape this ADR:
      your email address as your password." The client shows the minimum
      before the person types.
 
-4. **Sign-up: one form, email and password together; the password starts
-   working when the emailed confirm link is clicked** (O1, option 2).
+5. **Sign-up: one form, email and password together; the password starts
+   working when the emailed confirm link is opened in the same browser**
+   (O1, option 2, and O1a).
    - `POST /api/sign-up { email, password, proofEmailsOptIn?, community? }`,
-     Origin-checked, `no-store`, JSON only, per-IP limit (decision 9). Order:
+     Origin-checked, `no-store`, JSON only. Order: per-IP limit (decision 9);
      validate the body; check the password rules (422 with the rule message);
      resolve the community exactly as `POST /api/sign-in` does (422
-     `choose_community` answers **before** any hash, so the picker costs no
-     scrypt); take the hash gate; hash the password; write the pending claim
-     and send the confirm email. Its other answers are `POST /api/sign-in`'s
-     (`sent`, `invalid_email`, `unknown_community`, `link_already_sent`,
-     `send_failed`); `sent` says "Check your email to confirm your account."
-   - **No account exists until the link is clicked.** Until then a password
+     `choose_community`); the outstanding-link cap (429 `link_already_sent`);
+     then the hash gate, the hash, the pending claim and the confirm email.
+     Nothing before the gate costs a hash. Its other answers are
+     `POST /api/sign-in`'s (`sent`, `invalid_email`, `unknown_community`,
+     `send_failed`); `sent` says "Check your email on this device to confirm
+     your account."
+   - **No account exists until the link is confirmed.** Until then a password
      sign-in for that address is the ordinary 401 (decision 6), and votes cast
      in the meantime are this browser's anonymous ballots, confirmed on
-     redeem as today (ADR-0040, ADR-0046). An unconfirmed address cannot vote
-     as an account, because there is none.
-   - **Guard against planting a password on someone else's address.** Without
-     one, an attacker could sign up with a victim's address and a password of
-     their choosing; a victim who clicked the "confirm" email would hand the
-     attacker a lasting way in. The pending password is therefore held
-     server-side, bound to the claim **and** to the browser that filled in the
-     form:
+     confirmation as today (ADR-0040, ADR-0046). An unconfirmed address
+     cannot vote as an account, because there is none.
+   - **The pending password is bound to the claim and to the browser that
+     filled in the form**, so nobody can plant a password on someone else's
+     address:
      - Sign-up sets a `__Host-pulse_signup` cookie (HttpOnly, Secure,
        SameSite=Lax, Path=/, max-age the link's 15-minute life) holding 32
        random bytes. The pending claim stores the password's scrypt hash and
        the SHA-256 of that cookie value (decision 10). The password itself is
        never stored, mailed or put in the link.
-     - On the "Continue as" click (#681), `POST /api/sign-in/redeem` saves the
-       pending hash as the account's password **only if** the request carries
-       the signup cookie and its SHA-256 matches the claim's (compared in
-       constant time), and the account is not the owner's (decision 12).
-       Otherwise the person is signed in as today and the pending hash is
-       discarded. The cookie is cleared on every redeem.
-     - The attacker's cookie lives only in the attacker's browser, and the
-       link lives only in the victim's mailbox, so the attacker can never
-       present both. A victim who opens such a link gets "Continue as" naming
-       their own address, and the attacker's password is thrown away.
-     - A second sign-up in the same browser replaces the cookie, so only the
-       latest form's password can take effect; an earlier link still signs in.
+   - **The link confirms only in that browser (O1a, operator 2026-11-30).**
+     Both `GET /api/sign-in/redeem` (which reports, and spends nothing) and
+     `POST /api/sign-in/redeem` (the "Continue as" click, #681) compare the
+     request's signup cookie with the claim's binding, by SHA-256 in constant
+     time, **before** `markUsed`:
+     - **Match:** the click confirms. A new account is created with its
+       `email` credential and the pending hash as its password, in one
+       transaction; the session is issued; this browser's ballots are
+       confirmed; the signup cookie is cleared. The person lands signed in
+       with a working password and no further screen.
+     - **No match** (another device or browser, cleared cookies, or a later
+       sign-up in this browser replaced the cookie): 409
+       `open_on_signup_device`, "Open this link on the device and browser you
+       signed up on. If you did not sign up for Pulse, ignore the email."
+       Nothing is signed in and **the claim is not spent**: it stays usable
+       from the right browser until it expires, 15 minutes after sign-up.
+       After that the person signs up again, or uses the fallback link
+       (decision 8). The GET says the same before the click, so the page
+       shows the message instead of "Continue as".
+     - A planted claim (an attacker's sign-up for a victim's address) can
+       therefore never confirm: the attacker's cookie lives only in the
+       attacker's browser and the link only in the victim's mailbox.
      - The pending hash goes with the pending row: `markUsed` deletes the row
        and the hash-only replay marker (migrations 010/012) never copies it;
        expired claims are swept with it.
-   - Redeem's answer gains `password`, present only when the claim carried
-     one: `"saved"`, `"other_browser"` (link opened elsewhere; the client says
-     "Your password was not saved because you opened the link in a different
-     browser or device. Choose one now." and shows "Choose a password", which
-     the fresh session satisfies, decision 7) or `"owner"` (decision 12). Only
-     the mailbox's holder reaches this answer, so it reveals nothing to anyone
-     else.
    - **An address that already has an account**: the form still answers
      "Check your email", and the email says "You already have a Pulse
-     account. This link signs you in and sets the password you just chose."
-     Clicked in the same browser, the password is saved as a change (decision
-     7: generation advanced keeping this session's issue time, notice sent).
-     Proving the mailbox in the browser that chose the password is the same
-     proof the fallback link gives.
-   - The person who confirms in the same browser lands signed in, with a
-     working password, without another screen.
-
-5. **The sign-in page leads with email and password** (O5). Its form is
-   email, password, "Sign in"; beside it, "Create an account" (decision 4).
-   Confirming the email is a required step of sign-up, not a separate choice.
-   The emailed link stays **only as a fallback**: a small "Forgot your
-   password, or never set one?" asks for the address and sends the ordinary
-   sign-in link (decision 8), so existing link-only accounts can get in and
-   set a password. The plain "Email me a link" choice leaves the page.
-   `POST /api/sign-in` itself stays served (existing clients and tests use
-   it); the web client just stops offering it as an equal path.
+     account. Open this link on this device to sign in and set the password
+     you just chose." Confirmed in the same browser, the password is saved as
+     a change (decision 7: generation advanced keeping this session's issue
+     time, notice sent). Opened elsewhere it is refused as above.
+   - **The owner's address**: confirmed in the same browser, the person is
+     signed in and the pending password is discarded; redeem's answer carries
+     `password: "owner"` and the client says "The owner account signs in with
+     an emailed link." (decision 12). Otherwise redeem's answer carries
+     `password: "saved"` whenever the claim held one.
 
 6. **Password sign-in.** `POST /api/sign-in/password { email, password }`,
-   Origin-checked like every sign-in write, `no-store`, JSON only, its own
-   per-IP rate limit (decision 9).
-   - Order: parse the address (400 `invalid_email` as today); take the
-     per-address throttle (decision 9; 429 when paused, **no hash run**);
-     take the hash gate; look up the account and its password; verify (or
-     verify the dummy).
+   Origin-checked like every sign-in write, `no-store`, JSON only.
+   - Order: per-IP limit; parse the address (400 `invalid_email` as today);
+     the per-address throttle on its comparable form (decision 9; 429 when
+     paused, **no hash run**); the hash gate; look up the account and its
+     password; verify the real or the dummy hash (decision 3).
    - Success: clear the address's throttle row, rehash if due, confirm this
      browser's ballots exactly as `POST /api/sign-in/redeem` does, issue the
      session cookie with the current generation and a fresh issue time, answer
@@ -213,7 +217,7 @@ Facts that shape this ADR:
      have just created an account, confirm it from the email we sent first."
      That covers an unknown address, an address awaiting confirmation, an
      account with no password, a wrong password and the owner account
-     (decision 12).
+     (decision 12), each after one hash.
    - Logged as one line with the outcome code (`signed_in`,
      `refused:invalid`, `refused:throttled`, `refused:busy`, `refused:owner`),
      never the address, password, hash or account id. Bodies of
@@ -228,21 +232,24 @@ Facts that shape this ADR:
      session required, **recent sign-in required** (issued in the last 10
      minutes, ADR-0051; else 403 `reauth_required`), 409 `email_required` per
      decision 1, 403 `owner_no_password` per decision 12, 422 with the rule
-     message per decision 3.
-   - `POST /api/me/password/remove` removes it (same checks; 200 whether or
-     not one was set).
+     message per decision 4.
+   - `POST /api/me/password/remove` removes it: Origin-checked, session and
+     recent sign-in required, 200 whether or not one was set. **It has no
+     owner check**, so an owner account holding a stale password can always
+     remove it.
    - The current password is **not** asked for. The recent-sign-in rule is
      what protects these routes, as it protects Connect and Disconnect; asking
      for the current password as well would protect only a session stolen in
      its first 10 minutes, which can already Connect a provider (ADR-0051), and
      it would make the fallback a separate token type.
    - Each set, change or removal, including a change saved by sign-up's
-     redeem (decision 4), **advances the session generation** in the same
-     transaction as the write, so every other session ends; the current
-     session is re-issued under the new generation **keeping its original
-     issue time and expiry** (ADR-0051's Disconnect rule), so changing a
-     password cannot freshen a session. A first password saved at a new
-     account's confirmation advances nothing: there is no other session.
+     confirmation for an existing account (decision 5), **advances the
+     session generation** in the same transaction as the write, so every
+     other session ends; the current session is re-issued under the new
+     generation **keeping its original issue time and expiry** (ADR-0051's
+     Disconnect rule), so changing a password cannot freshen a session. A
+     first password saved when a new account is confirmed advances nothing:
+     there is no other session.
    - Each change to an existing account sends a notice ("A password was set /
      changed / removed on your Pulse account. If this was not you, sign in
      with an emailed link from the sign-in page and remove it.") to every
@@ -252,37 +259,49 @@ Facts that shape this ADR:
    - `GET /api/me` gains `hasPassword: boolean`. Never the hash, never when it
      was set.
 
-8. **Forgotten password, or no password yet: the fallback link.** There is no
-   separate reset token. `POST /api/sign-in` gains an optional
-   `intent: "reset"` (anything else 400), which picks the email's wording
-   ("Use this link to sign in and choose a password") and makes the server's
-   `linkFor` add a non-secret `then=password` hint to the link URL, so the
-   client lands on "Choose a password" after the "Continue as" click on any
-   device. Nothing is stored for the hint and it grants nothing. The fresh
-   session satisfies decision 7. This reuses the link's 256-bit token,
-   15-minute life, single use, the cap of 3 outstanding links per address and
-   the per-IP limit, all audited (2026-11-15). **The fallback and sign-up both
-   depend on Resend delivering to any address, so on verifying
-   `onlinedemocracy.org` in Resend**; until then they reach only the
-   operator's own address. `DEPLOY.md` says so.
+8. **The sign-in page leads with email and password; the emailed link is a
+   fallback** (O5). The page's form is email, password, "Sign in"; beside it,
+   "Create an account" (decision 5). Confirming the email is a required step
+   of sign-up, not a separate choice. A small "Forgot your password, or never
+   set one?" asks for the address and sends the ordinary sign-in link with
+   `intent: "reset"` on `POST /api/sign-in` (anything else 400). The intent
+   picks the email's wording ("Use this link to sign in and choose a
+   password") and makes the server's `linkFor` add a non-secret
+   `then=password` hint, so after the "Continue as" click on any device the
+   client lands on "Choose a password", which the fresh session satisfies
+   (decision 7). This link is today's link, not a sign-up confirmation, so it
+   works on any device. Nothing is stored for the hint and it grants nothing.
+   It reuses the link's 256-bit token, 15-minute life, single use, the cap of
+   3 outstanding links per address and the per-IP limit, all audited
+   (2026-11-15). The plain "Email me a link" choice leaves the page;
+   `POST /api/sign-in` itself stays served (existing clients and tests use
+   it). **Sign-up and the fallback both depend on Resend delivering to any
+   address, so on verifying `onlinedemocracy.org` in Resend**; until then
+   they reach only the operator's own address. `DEPLOY.md` says so.
 
-9. **Guessing limits** (O4, option 1).
-   - **Per address, shared across instances** (in Postgres, decision 10):
-     every password sign-in attempt is counted **before** hashing, in one
-     atomic upsert; a success clears the row. After 5 attempts in 15 minutes
-     without a success, password sign-in for that address is paused for 15
-     minutes; after 20 in 24 hours, until the 24 hours pass. Refusal is 429
-     `too_many_attempts`, "Too many tries. Use 'Forgot your password?' to get
-     an emailed link, or try again later." **No email is sent** about the
-     pause. The key is the address, **whether or not an account holds it**,
-     so the pause is no oracle. It pauses only password sign-in: the fallback
-     link always works, so the pause cannot lock anyone out of their account.
-   - The row key is `HMAC-SHA256(key, canonical address)` under a key derived
-     from `PULSE_SESSION_SECRET` with its own label, so the table holds no
-     address. Rotating the secret resets the counters, which is harmless.
-     Rows older than 24 hours are deleted opportunistically on write.
-   - **Per IP**, in memory per instance (the existing limiter): 20 attempts
-     per 15 minutes on `POST /api/sign-in/password`; 10 per hour on
+9. **Guessing limits.** The per-address pause is O4's option 1, chosen by the
+   operator; its numbers (5 tries in 15 minutes, 20 in 24 hours) are the
+   orchestrator's default (2026-11-30), not an operator decision, and may be
+   tuned without an ADR amendment.
+   - **Per address, shared across instances** (in Postgres, decision 10),
+     keyed on `comparableAddress` (decision 2): every password sign-in
+     attempt is counted **before** hashing, in one atomic upsert; a success
+     clears the row. After 5 attempts in 15 minutes without a success,
+     password sign-in for that address is paused for 15 minutes; after 20 in
+     24 hours, until the 24 hours pass. Refusal is 429 `too_many_attempts`,
+     "Too many tries. Use 'Forgot your password?' to get an emailed link, or
+     try again later." **No email is sent** about the pause. The key is the
+     address, **whether or not an account holds it**, so the pause is no
+     oracle. It pauses only password sign-in: the fallback link always works,
+     so the pause cannot lock anyone out of their account.
+   - The row key is `HMAC-SHA256(key, comparableAddress(address))` under a key
+     derived from `PULSE_SESSION_SECRET` with its own label, so the table holds
+     no address. Rotating the secret resets the counters, which is harmless.
+     Rows older than 24 hours are deleted opportunistically on write. When
+     ADR-0051 step 4 changes `comparableAddress`, existing rows simply stop
+     matching and age out.
+   - **Per IP**, in memory per instance (the existing limiter), checked first:
+     20 attempts per 15 minutes on `POST /api/sign-in/password`; 10 per hour on
      `POST /api/sign-up` (it hashes and sends mail) and on the set and remove
      routes. The live caution applies: N replicas, N times the allowance.
 
@@ -314,10 +333,10 @@ Facts that shape this ADR:
 
 11. **Account enumeration.** No route answers differently for an address with
     or without an account: sign-up and the fallback always say "Check your
-    email" (and sign-up always hashes); password sign-in has one 401 and equal
-    hashing work; the throttle keys on the address. The email itself differs
-    (an existing account's sign-up email says so), because only the mailbox's
-    holder reads it. The existing `link_already_sent` 429 reveals an
+    email" (and sign-up always hashes); password sign-in has one 401 and one
+    hash on every path; the throttle keys on the address. The email itself
+    differs (an existing account's sign-up email says so), because only the
+    mailbox's holder reads it. The existing `link_already_sent` 429 reveals an
     outstanding link, not an account (audit 2026-11-15, accepted).
 
 12. **The owner account signs in with the emailed link only, for now** (O3).
@@ -327,35 +346,54 @@ Facts that shape this ADR:
     posting rights. So: `POST /api/me/password` refuses with 403
     `owner_no_password` ("The owner account signs in with an emailed link.");
     a sign-up for the owner's address discards the pending password at
-    redeem (`password: "owner"`, same sentence); and an account that becomes
-    the owner while holding a password (the variable changed) cannot sign in
-    with it (decision 6's single 401, logged `refused:owner`) and removes it
-    from Account. For the owner, the fallback link on the sign-in page is the
-    way in. A password plus a second step may come later, in its own ADR.
-    #680 (owner re-sign-in) is unchanged.
+    confirmation (decision 5); an account that becomes the owner while holding
+    a password (the variable changed) cannot sign in with it (decision 6's
+    single 401, after hashing, logged `refused:owner`) and removes it from
+    Account, since removal has no owner check (decision 7). For the owner, the
+    fallback link on the sign-in page is the way in. A password plus a second
+    step may come later, in its own ADR. #680 (owner re-sign-in) is unchanged.
 
 13. **Off until switched on.** `PULSE_PASSWORD_SIGN_IN=on` enables
-    `/api/sign-up`, `/api/sign-in/password` and the set routes; otherwise they
-    answer 404, and redeem ignores any pending password. ADR-0051's
-    `GET /api/sign-in/providers` is built here first, answering
+    `POST /api/sign-up`, `POST /api/sign-in/password` and
+    `POST /api/me/password`; otherwise they answer 404. With it off:
+    - `POST /api/me/password/remove` and `hasPassword` on `/api/me` **stay
+      on**, so a password set while it was on can always be removed;
+    - `intent: "reset"` is accepted and sends the ordinary sign-in link
+      without the `then=password` hint, so a client that sends it still works;
+    - a pending claim that holds a password is redeemed as an ordinary link
+      (no binding check, password discarded): it was mailed to the mailbox,
+      so it proves what any link proves.
+
+    ADR-0051's `GET /api/sign-in/providers` is built here first, answering
     `{ password: boolean }` so the client knows whether to show the password
     form or today's link page; ADR-0051 step 4 adds Google to the same route
     rather than a second one. Declared in turbo `env`. Production turns it on
-    after the security audit (build step 7).
+    after the security audit (build step 8).
 
 14. **Tests the server steps owe** (no real mail; fake clock), beyond each
-    route's ordinary answers: a password planted by sign-up for someone
-    else's address and redeemed in a browser without the signup cookie is
-    discarded and does not sign in; a wrong or stale signup cookie is
-    refused; a second sign-up in one browser leaves only the latest password
-    effective; the replay marker holds no password hash; password sign-in
-    before confirmation is the ordinary 401; sign-up for an existing account
-    in the same browser changes the password, ends other sessions, keeps this
-    session's issue time and sends a notice; the owner rules; the throttle at
-    5 and 20, keyed the same for unknown addresses, refusing before hashing;
-    the hash gate's 503; the unknown-address path runs the dummy hash; rehash
-    on sign-in; setting a password does not freshen a session; no password,
-    hash or address in any log line.
+    route's ordinary answers, each in the step that adds its route:
+    - _Store (4a):_ conformance for password, pending password and throttle
+      on both stores; throttle concurrency against Postgres; `detach` of the
+      last `email` drops the password; the lookup and the throttle key go
+      through `comparableAddress` (case variants share one counter today).
+    - _Sign-up and confirm (4b):_ a confirm link opened without the signup
+      cookie, or with another one, answers 409 `open_on_signup_device` on GET
+      and POST and **leaves the claim live**; the same link then confirms from
+      the signing-up browser; it no longer confirms after 15 minutes; a second
+      sign-up in one browser makes the first link refuse there; a planted
+      claim never signs anyone in; the replay marker holds no password hash;
+      the owner's address is signed in with the password discarded; an
+      existing account's password is changed, other sessions end, this
+      session's issue time is kept and a notice is sent; nothing before the
+      gate hashes.
+    - _Sign-in (4c):_ unconfirmed address is the ordinary 401; the throttle
+      at 5 and 20, keyed the same for unknown addresses, refusing before
+      hashing; the gate's 503, reached only after the limits; every 401 path
+      (unknown, no password, wrong, owner) runs exactly one hash; rehash on
+      sign-in; no password, hash or address in any log line.
+    - _Set, change, remove, fallback (4d):_ recent sign-in enforced; setting
+      does not freshen a session; the owner cannot set but can remove; remove
+      works with the switch off; `intent: "reset"` with the switch on and off.
 
 ## Operator decisions (answered 2026-11-30)
 
@@ -363,59 +401,74 @@ Kept as the record.
 
 - **O1. When does a new account's password start working?** Decided: option
   2, one form with email and password together; the password starts working
-  once the emailed confirm link is clicked, in that browser (decision 4). Not
-  chosen: confirm first and choose the password on the next screen; the
-  password works at once, confirmed later.
+  once the emailed confirm link is confirmed (decision 5). Not chosen: confirm
+  first and choose the password on the next screen; the password works at
+  once, confirmed later.
+- **O1a. A confirm link opened on another device or browser.** Decided by the
+  operator (2026-11-30), replacing this ADR's earlier "signed in, password
+  thrown away" rule: the link completes a password sign-up only on the device
+  and browser that signed up; elsewhere it does not confirm and says to open
+  it there (decision 5).
 - **O2. Minimum password length.** Decided: 8 characters, common and breached
-  passwords still refused (decision 3). Not chosen: 12; 15.
+  passwords still refused (decision 4). Not chosen: 12; 15.
 - **O3. May the owner account use a password?** Decided: no, the emailed link
   only for now; admin accounts need a second factor, which Pulse lacks, and a
   password plus a second step may come later (decision 12). Not chosen: yes
   with a 15-character minimum; yes like everyone.
 - **O4. After too many wrong passwords for one address.** Decided: option 1,
-  pause password sign-in for that address (15 minutes after 5 in 15 minutes,
-  a day after 20), the link still works, no email (decision 9). Not chosen:
-  the pause plus an email; no per-address pause.
+  pause password sign-in for that address, the link still works, no email
+  (decision 9). The numbers are the orchestrator's default, not the
+  operator's. Not chosen: the pause plus an email; no per-address pause.
 - **O5. What the sign-in page leads with.** Decided: email and password;
   confirming the email is a required step of sign-up, not an equal choice;
   the emailed link stays only as a small "Forgot your password, or never set
-  one?" fallback (decisions 5 and 8). Not chosen: password and link as equal
+  one?" fallback (decision 8). Not chosen: password and link as equal
   choices; the link first.
 
-**Left open by the answers** (for the step 5 mockup, not blocking the
-server): whether "Choose a password" after a fallback link offers "Not now"
-(the build assumes it does, so a link-only person is never trapped), and the
-exact wording of the fallback line.
+**Left open by the answers** (for the mockup, not blocking the server):
+whether "Choose a password" after a fallback link offers "Not now" (the build
+assumes it does, so a link-only person is never trapped), and the exact
+wording of the fallback line and of the "open it on the device you signed up
+on" page.
 
-## Build order (each its own small PR)
+## Build order (each its own small PR, under `odc-pipeline`'s size target)
 
 1. This ADR (answers recorded).
-2. ADR-0051 step 2 as pushed in `2836d77`: finish its full `@odc/pulse` run,
-   its `docs/plans/pulse.md` note, review, merge. No password code.
-3. Server, no routes: `src/identity/password.ts` (scrypt hash, PHC encoding,
-   verify, needs-rehash, NFKC rules, bundled common-password list, hash gate,
-   dummy hash), migration 021, store methods on both stores (password,
-   pending password on the claim, throttle) with conformance tests, `detach`
-   dropping the password with the last `email`.
-4. Server routes: `POST /api/sign-up` with the signup cookie and binding,
-   redeem saving or discarding the pending password (`password` in its
-   answer), `POST /api/sign-in/password`, `POST /api/me/password`,
-   `POST /api/me/password/remove`, the throttle, `hasPassword` on `/api/me`,
-   the shared 10-minute recent-sign-in check (ADR-0051 step 5 reuses it),
-   generation advance keeping issue time, notices, `intent: "reset"` with the
-   `then=password` hint, the owner rules, `PULSE_PASSWORD_SIGN_IN`,
-   `GET /api/sign-in/providers`; the decision 14 tests; `API.md`,
-   `DEPLOY.md`. If review finds this too big for one PR, split sign-up and
-   redeem (4a) from sign-in, set and remove (4b).
+2. ADR-0051 step 2. **Done:** merged in #757 (`0045745`).
+3. Server, no storage and no routes: `src/identity/password.ts` (scrypt hash,
+   PHC encoding, verify, needs-rehash, NFKC rules, the common-password list,
+   hash gate, dummy hash) and `comparableAddress`. The 100,000-line list is a
+   data file, reviewed by its source and checksum rather than line by line.
+4. Server, one PR each, each with its tests from decision 14 and its own
+   `API.md` section (planned routes stay under API.md's planned heading
+   until the switch is on in production):
+   - **4a.** Migration 021 and both stores (password, pending password on the
+     claim, throttle), `detach` dropping the password with the last `email`.
+     No routes.
+   - **4b.** `POST /api/sign-up`, the signup cookie and binding, GET and POST
+     redeem's same-browser check and `open_on_signup_device`, confirmation
+     creating the account with its password (or changing an existing one),
+     the owner discard, `PULSE_PASSWORD_SIGN_IN`,
+     `GET /api/sign-in/providers`. `DEPLOY.md`: the switch and the Resend
+     dependency.
+   - **4c.** `POST /api/sign-in/password` with the throttle, the gate order
+     and equal work. `DEPLOY.md`: the measured hash time.
+   - **4d.** `POST /api/me/password`, `POST /api/me/password/remove`, the
+     shared 10-minute recent-sign-in check (ADR-0051 step 5 reuses it),
+     generation advance keeping issue time, notices, `hasPassword`,
+     `intent: "reset"` with the `then=password` hint. `DEPLOY.md`: backup
+     care.
 5. Mockup: the sign-in page (email and password, "Create an account", the
-   small fallback line), "Check your email to confirm", "Choose a password"
-   (after the fallback, or after `other_browser`), Account's password row
-   (odc-design), for the operator.
-6. Web: those screens and the copy changes below; UI review.
-7. Security audit (`odc-security-auditor`) of steps 3–6, then production on,
+   small fallback line), "Check your email on this device", "Open this link
+   on the device you signed up on", "Choose a password", Account's password
+   row (odc-design), for the operator.
+6. Web: sign-in and sign-up screens; UI review.
+7. Web: the fallback, "Choose a password" and Account's password row, and the
+   copy changes below; UI review.
+8. Security audit (`odc-security-auditor`) of steps 3–7, then production on,
    once `onlinedemocracy.org` is verified in Resend (sign-up and the fallback
    need it).
-8. Resume ADR-0051 at its step 3.
+9. Resume ADR-0051 at its step 3.
 
 ## Consequences
 
@@ -423,9 +476,11 @@ exact wording of the fallback line.
   email; after that they sign in with email and password and no trip to their
   inbox. The emailed link survives only as the fallback, which is what makes
   the per-address pause safe and lets link-only accounts move to a password.
-- A confirm link opened on another device signs the person in but does not
-  save the password; they choose it again there. That is the price of the
-  guard against planted passwords.
+- **Someone who signs up on a laptop and opens the email on their phone
+  cannot confirm there.** They must open it on the laptop within 15 minutes,
+  or sign up again. In-app mail browsers (a mail app's own web view) count as
+  another browser. This is the operator's trade (O1a) for a confirm link that
+  can never be used by anyone but the person who filled in the form.
 - Sign-up needs mail, so before Resend's domain is verified only the operator
   can create an account; the operator chose this over unconfirmed accounts.
 - An account is only as strong as the weaker of its password and its
@@ -437,8 +492,12 @@ exact wording of the fallback line.
 - The owner keeps using the emailed link, so the owner's mailbox stays the
   only key to owner rights until a second factor exists.
 - scrypt at these settings costs about a third of a second of one core and
-  32 MiB per attempt; the hash gate and per-IP limits cap the load, and a
-  burst beyond the gate is refused, not queued without bound.
+  32 MiB per attempt. **Accepted risk:** an attacker spread across many IP
+  addresses and many target addresses passes every limit and can keep the
+  hash gate full, so honest password sign-ins and sign-ups get 503 `busy`
+  while it lasts. Memory and the thread pool stay bounded, and the fallback
+  link, which hashes nothing, keeps working. A shared limiter or a challenge
+  is the remedy if it happens.
 - No migration is needed to strengthen the hash or move to Argon2id later.
 - Pulse now holds secrets worth stealing: a database copy gives slow-hashed
   passwords that people may reuse elsewhere, and pending hashes for 15
@@ -459,22 +518,22 @@ Owed by later PRs (the brief limits this one to the ADR):
 - **ADR-0051** decision 6: "No route other than a completed sign-in (link
   redeem or provider callback)" now includes password sign-in. Not edited.
 - **`apps/pulse/API.md`** line 73 ("Identity is an email address and nothing
-  stronger. There are no passwords."), the new routes, redeem's `password`
-  field, `hasPassword` (step 4).
+  stronger. There are no passwords."), the new routes, redeem's
+  `open_on_signup_device` and `password` field, `hasPassword` (steps 4b–4d).
 - **`apps/pulse/src/identity/claim.ts`** docstring "There is no password,
-  because there is nothing here worth protecting with one" (step 4).
+  because there is nothing here worth protecting with one" (step 4b).
 - **`apps/pulse-web/src/screens/SignIn.tsx`** copy "There is no password to…"
   and the page's layout (step 6), and `/trust` if it says sign-in is email
-  only.
+  only (step 7).
 - **`apps/pulse/DEPLOY.md`**: `PULSE_PASSWORD_SIGN_IN`, the measured hash
   time, the Resend dependency for sign-up and the fallback, backup care
-  (step 4).
+  (steps 4b–4d).
 - **`apps/pulse/README.md`**, **`apps/pulse/CLAUDE.md`** ("email magic-link
-  identity" pillar, `src/identity/` layout) (step 4).
+  identity" pillar, `src/identity/` layout) (step 4b).
 - **`memory/pulse.md`**: "no passwords exist" (twice) and the build order; at
   merge, on master.
 - **`docs/audits/pulse-auth-2026-11-15.md`**: a dated record, not edited; its
-  "no passwords" finding is superseded by the step 7 audit.
+  "no passwords" finding is superseded by the step 8 audit.
 
 ## Charter check
 
