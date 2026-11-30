@@ -1,10 +1,18 @@
 import type { Pool, PoolClient } from "pg";
 import { inTransaction } from "../db/transaction.js";
 import type { AllowedDomain, AllowedDomainSource } from "./allowlist.js";
-import { parseAssurance, type CredentialKind } from "./assurance.js";
 import {
+  assuranceOfAll,
+  parseAssurance,
+  parseCredentialKind,
+  type CredentialKind,
+} from "./assurance.js";
+import {
+  CredentialNotHeldError,
   CredentialTakenError,
-  emailOf,
+  LastCredentialError,
+  emailOfAll,
+  firstCredentials,
   voterWith,
   type ClaimStore,
   type Credential,
@@ -30,14 +38,15 @@ const VOTER_ROW_COLUMNS =
   " sessions_valid_from, session_generation";
 
 /**
- * A voter's address, read from their `email` credential. One today; were there
- * ever several, the first proved is the one shown, so the answer never depends
- * on the order rows happen to come back in. Null for a voter with none.
+ * A voter's address, read from their `email` credential. With several, the
+ * first proved is the one shown (ties in byte order, as `emailOfAll` breaks
+ * them), so the answer never depends on the order rows happen to come back
+ * in. Null for a voter with none.
  */
 const EMAIL_OF_VOTER =
   "(select c.value from voter_credential c" +
   " where c.voter_id = voter.id and c.kind = 'email'" +
-  " order by c.verified_at, c.value limit 1) as email";
+  ' order by c.verified_at, c.value collate "C" limit 1) as email';
 
 const VOTER_COLUMNS = `${VOTER_ROW_COLUMNS}, ${EMAIL_OF_VOTER}`;
 
@@ -64,11 +73,22 @@ export class PostgresVoterStore implements VoterStore {
     return this.#one(`select ${VOTER_COLUMNS} from voter where id = $1`, [id]);
   }
 
-  async create(voter: NewVoter, credential: Credential): Promise<Voter> {
+  async credentials(voterId: string): Promise<readonly Credential[]> {
+    return heldBy(this.#pool, voterId);
+  }
+
+  async create(
+    voter: NewVoter,
+    credentials: Credential | readonly Credential[],
+  ): Promise<Voter> {
+    const list = firstCredentials(credentials);
+    // The stated level is not stored: it comes from the credentials.
+    const assurance = assuranceOfAll(list.map((c) => c.kind));
     try {
-      // One transaction: a voter whose credential is refused is never left
-      // behind as a voter with none. Nothing creates one of those on purpose
-      // yet (ADR-0033), so one appearing here would be this method's fault.
+      // One transaction: a voter whose credentials are refused is never left
+      // behind as a voter with none or with some of them. Nothing creates a
+      // voter with none on purpose yet (ADR-0033), so one appearing here
+      // would be this method's fault.
       await inTransaction(this.#pool, async (client) => {
         await registerCommunity(client, voter.community);
         await client.query(
@@ -77,43 +97,91 @@ export class PostgresVoterStore implements VoterStore {
           [
             voter.id,
             voter.community,
-            voter.assurance,
+            assurance,
             voter.claimedAt,
             voter.proofEmailsOptIn,
             voter.sessionsValidFrom ?? null,
             voter.sessionGeneration ?? 0,
           ],
         );
-        await client.query(
-          "insert into voter_credential" +
-            " (kind, value, voter_id, params, verified_at)" +
-            " values ($1, $2, $3, $4, $5)",
-          [
-            credential.kind,
-            credential.value,
-            voter.id,
-            JSON.stringify(credential.params ?? {}),
-            credential.verifiedAt,
-          ],
-        );
+        for (const credential of list)
+          await insertCredential(client, voter.id, credential);
       });
     } catch (error) {
-      // "This person already has a voter" is decided by the credential,
+      // "This person already has a voter" is decided by the credentials,
       // whichever key the database happened to check first — the voter row is
       // written first, so a repeat of both id and credential reports the id.
       // A clash on the id alone is a different fault and is not dressed up as
       // that. Two creates racing for one credential: the loser waits on the
       // winner's uncommitted key and fails on it once the winner commits, so
       // by the time this reads, the winner's credential is there to find.
-      if (
-        isUniqueViolation(error) &&
-        (await this.byCredential(credential.kind, credential.value))
-      ) {
-        throw new CredentialTakenError(credential.kind);
+      if (isUniqueViolation(error)) {
+        for (const credential of list) {
+          if (await this.byCredential(credential.kind, credential.value))
+            throw new CredentialTakenError(credential.kind);
+        }
       }
       throw error;
     }
-    return voterWith(voter, emailOf(credential));
+    return voterWith({ ...voter, assurance }, emailOfAll(list));
+  }
+
+  async attach(
+    voterId: string,
+    credential: Credential,
+  ): Promise<Voter | undefined> {
+    parseCredentialKind(credential.kind);
+    return inTransaction(this.#pool, async (client) => {
+      // The voter's row lock serializes every attach and detach for this
+      // voter, so the level written below is computed from what it holds.
+      if (!(await lockVoter(client, voterId))) return undefined;
+      // `do nothing` rather than catching the violation: a caught error would
+      // leave the transaction aborted. A competing attach of the same pair
+      // holds its key uncommitted; this insert waits on it, and once that one
+      // commits, finds the conflict and inserts nothing.
+      const inserted = await insertCredential(
+        client,
+        voterId,
+        credential,
+        " on conflict (kind, value) do nothing",
+      );
+      if (!inserted) {
+        const { rows } = await client.query<{ voter_id: string }>(
+          "select voter_id from voter_credential where kind = $1 and value = $2",
+          [credential.kind, credential.value],
+        );
+        const holder = rows[0]?.voter_id;
+        // Held by this voter already: nothing to change (idempotent).
+        if (holder === voterId) return readVoter(client, voterId);
+        if (holder !== undefined)
+          throw new CredentialTakenError(credential.kind);
+        // The conflicting row was removed between the insert and the read.
+        throw new Error("the credential changed while it was being attached");
+      }
+      return recompute(client, voterId);
+    });
+  }
+
+  async detach(
+    voterId: string,
+    kind: CredentialKind,
+    value: string,
+  ): Promise<Voter | undefined> {
+    return inTransaction(this.#pool, async (client) => {
+      // Locked first, so two detaches of a voter's last two credentials run
+      // one after the other and the second sees only one left.
+      if (!(await lockVoter(client, voterId))) return undefined;
+      const held = await heldBy(client, voterId);
+      if (!held.some((c) => c.kind === kind && c.value === value))
+        throw new CredentialNotHeldError(kind);
+      if (held.length <= 1) throw new LastCredentialError(kind);
+      await client.query(
+        "delete from voter_credential" +
+          " where kind = $1 and value = $2 and voter_id = $3",
+        [kind, value, voterId],
+      );
+      return recompute(client, voterId);
+    });
   }
 
   async setProofEmails(id: string, optIn: boolean): Promise<Voter | undefined> {
@@ -312,6 +380,94 @@ export async function allowDomain(
   });
 }
 
+/** Lock a voter's row for the rest of the transaction; false if there is none. */
+async function lockVoter(
+  client: PoolClient,
+  voterId: string,
+): Promise<boolean> {
+  const { rowCount } = await client.query(
+    "select 1 from voter where id = $1 for update",
+    [voterId],
+  );
+  return rowCount === 1;
+}
+
+/** Write one credential for a voter; false if `onConflict` skipped it. */
+async function insertCredential(
+  client: PoolClient,
+  voterId: string,
+  credential: Credential,
+  onConflict = "",
+): Promise<boolean> {
+  const { rowCount } = await client.query(
+    "insert into voter_credential" +
+      " (kind, value, voter_id, params, verified_at)" +
+      ` values ($1, $2, $3, $4, $5)${onConflict}`,
+    [
+      credential.kind,
+      credential.value,
+      voterId,
+      JSON.stringify(credential.params ?? {}),
+      credential.verifiedAt,
+    ],
+  );
+  return rowCount === 1;
+}
+
+/**
+ * A voter's credentials in `VoterStore.credentials` order. `collate "C"` is
+ * byte order, the order the in-memory store breaks ties in.
+ */
+async function heldBy(
+  db: Pool | PoolClient,
+  voterId: string,
+): Promise<readonly Credential[]> {
+  const { rows } = await db.query<{
+    kind: string;
+    value: string;
+    params: Record<string, unknown>;
+    verified_at: Date;
+  }>(
+    "select kind, value, params, verified_at from voter_credential" +
+      " where voter_id = $1" +
+      ' order by verified_at, kind collate "C", value collate "C"',
+    [voterId],
+  );
+  return rows.map((row) => ({
+    kind: parseCredentialKind(row.kind),
+    value: row.value,
+    verifiedAt: row.verified_at,
+    params: row.params,
+  }));
+}
+
+/**
+ * Write the voter's level as the highest its credentials confer (ADR-0051
+ * decision 4), in the caller's transaction, and read the voter back.
+ */
+async function recompute(
+  client: PoolClient,
+  voterId: string,
+): Promise<Voter | undefined> {
+  const held = await heldBy(client, voterId);
+  const { rows } = await client.query<VoterRow>(
+    `update voter set assurance = $2 where id = $1 returning ${VOTER_COLUMNS}`,
+    [voterId, assuranceOfAll(held.map((c) => c.kind))],
+  );
+  return rows[0] ? toVoter(rows[0]) : undefined;
+}
+
+async function readVoter(
+  client: PoolClient,
+  voterId: string,
+): Promise<Voter | undefined> {
+  const { rows } = await client.query<VoterRow>(
+    `select ${VOTER_COLUMNS} from voter where id = $1`,
+    [voterId],
+  );
+  return rows[0] ? toVoter(rows[0]) : undefined;
+}
+
 /** Register a legacy label with its write, preserving an existing display name. */
 async function registerCommunity(
   client: PoolClient,
@@ -378,7 +534,7 @@ function toVoter(row: VoterRow): Voter {
 function toClaim(row: ClaimRow): PendingClaim {
   const claim: PendingClaim = {
     tokenHash: row.token_hash,
-    kind: credentialKind(row.kind),
+    kind: linkKind(row.kind),
     subject: row.subject,
     community: row.community,
     proofEmailsOptIn: row.proof_emails_opt_in,
@@ -388,8 +544,11 @@ function toClaim(row: ClaimRow): PendingClaim {
   return row.used_at ? { ...claim, usedAt: row.used_at } : claim;
 }
 
-/** A stored kind this build does not know is refused, not guessed at. */
-function credentialKind(word: string): CredentialKind {
+/**
+ * A pending link proves only an address: a stored kind other than `email` is
+ * refused, not guessed at. Provider credentials never pass through a link.
+ */
+function linkKind(word: string): CredentialKind {
   if (word !== "email") {
     throw new Error(`unknown credential kind: ${JSON.stringify(word)}`);
   }
