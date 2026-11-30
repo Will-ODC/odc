@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pulse List Thumbnails</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<!--
+  Pulse list thumbnails, #427. APPROVED by the operator as drawn, 2026-11-29
+  (64 px desktop, 48 px phone, top-aligned; a failed picture shows the
+  letter tile, option A).
+
+  Operator decision 2026-11-29, "Pictures first": this step only adds a
+  picture beside every item in the Home/Explore list. The two-line context
+  excerpt is a later, separate change and is deliberately not drawn here.
+
+  Rules it shows, and where they come from:
+  - one row design for polls and contributions (ADR-0049 section 4);
+  - the picture is the server's 256 px square centre crop, `image.thumbUrl`
+    (ADR-0047 section 3, D3); the client never crops, it only sizes;
+  - with `{ kind: "tile" }` the generated letter tile: first letter of the
+    community label on --tile-1/2/3, chosen by the same stable hash of the
+    community ID as CommunityTile in apps/pulse-web/src/components/
+    ItemPicture.tsx (ADR-0047 section 6); drawn in list rows only (ADR-0050);
+  - decorative to screen readers: the picture is alt="" and the tile is
+    aria-hidden (ADR-0047 section 5); the row is still read as tag, title,
+    state;
+  - a failed picture never hides the title, the open/closed state or the
+    link, and leaves no empty slot (ADR-0049 section 4, plan P12 step 3);
+  - one listing request per page still supplies every picture (ADR-0049).
+
+  Everything else is today's list, copied from apps/pulse-web/src/screens/
+  Browse.css and styles/tokens.css: one bordered list with hairline dividers,
+  16 px row padding, 600-weight title, the green contribution tag, the muted
+  state line, the whole row as the link. The top bar and both rails are
+  drawn only for context and are unchanged.
+
+  Style: the light look of record (pulse-light-v1.html, #482). Like
+  pulse-picture-field-v1.html, the page commits to the approved light look in
+  both host themes. No server needed: open the file directly. All questions,
+  contributions and pictures are illustrative; the pictures are drawn shapes
+  embedded in this file.
+-->
+<style>
+  :root {
+    color-scheme: light;
+    /* Values from apps/pulse-web/src/styles/tokens.css */
+    --page: #ffffff;
+    --surface: #ffffff;
+    --hover: #f6f7f6;
+    --chip: #eef1ef;
+    --line: #dfe3e1;
+    --line-strong: #8a918d;
+    --ink: #1b1f1d;
+    --ink-soft: #3f4642;
+    --muted: #5f6763;
+    --green: #188038;
+    --green-hover: #137333;
+    --green-wash: #e6f4ea;
+    --on-accent: #ffffff;
+    --focus: var(--green);
+    --tile-1: #e6f4ea;
+    --tile-2: #eef1ef;
+    --tile-3: #f6f7f6;
+    --r-card: 12px;
+    --r-control: 8px;
+    --step: 8px;
+    --rail: 248px;
+    --font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--hover);
+    color: var(--ink);
+    font: 15px/1.5 var(--font);
+    -webkit-font-smoothing: antialiased;
+    padding-block: 32px 64px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .doc { max-width: 1282px; margin: 0 auto; display: grid; gap: 40px; }
+  .doc > header { display: grid; gap: 8px; max-width: 76ch; }
+  .doc h1 { font-size: 26px; line-height: 1.2; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+  .doc header p { margin: 0; color: var(--ink-soft); }
+  .kicker { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .status-pill { justify-self: start; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #fff4e5; color: #7a4b00; border: 1px solid #f0d3a6; }
+  section.group { display: grid; gap: 16px; min-width: 0; }
+  section.group > h2 { font-size: 18px; margin: 0; }
+  section.group > p.lede { margin: -8px 0 0; color: var(--ink-soft); max-width: 76ch; font-size: 14px; }
+  figure { margin: 0; display: grid; gap: 8px; min-width: 0; max-width: 100%; align-content: start; }
+  figcaption { font-size: 13px; color: var(--muted); max-width: 76ch; }
+  figcaption b { color: var(--ink); font-weight: 600; }
+  .scroll { overflow-x: auto; max-width: 100%; border-radius: var(--r-card); }
+  .boards { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; }
+
+  /* ---------- The app frame: a desktop window and a phone ---------- */
+  .app { background: var(--page); border: 1px solid var(--line); border-radius: var(--r-card); overflow: hidden; color: var(--ink); }
+  .app.desk {
+    width: 1280px;
+    --t-body: 15px; --t-small: 13px; --t-eyebrow: 11px; --gutter: 24px;
+    /* Approved: the thumbnail on desktop, 64 px (8 steps). */
+    --list-thumb: calc(var(--step) * 8);
+    --list-thumb-letter: 24px;
+  }
+  .app.phone {
+    width: 375px;
+    --t-body: 16px; --t-small: 14px; --t-eyebrow: 11px; --gutter: 16px;
+    /* Approved: the thumbnail on a phone, 48 px (6 steps, today's
+       --item-picture-tile-size). */
+    --list-thumb: calc(var(--step) * 6);
+    --list-thumb-letter: 20px;
+  }
+
+  /* Top bar, from components/TopBanner.css (unchanged; context only) */
+  .banner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--step) var(--gutter); min-height: 52px; padding: var(--step) var(--gutter); border-bottom: 1px solid var(--line); background: var(--surface); }
+  .banner__brand { display: flex; align-items: center; gap: var(--step); font-size: 16px; font-weight: 700; letter-spacing: -0.01em; color: var(--ink); text-decoration: none; }
+  .banner__brand i { width: var(--step); height: var(--step); border-radius: 999px; background: var(--green); }
+  .banner__nav { display: flex; align-items: center; gap: 4px; }
+  .banner__nav a, .banner__actions a { color: var(--ink-soft); font-size: var(--t-small); font-weight: 500; text-decoration: none; white-space: nowrap; padding: 6px 10px; border-radius: var(--r-control); }
+  .banner__nav a[aria-current="page"] { background: var(--green-wash); color: var(--green-hover); font-weight: 600; }
+  .banner__actions { grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 12px; }
+  .banner__actions .post { background: var(--green); color: var(--on-accent); font-weight: 600; }
+  .banner__actions .sign-in { border: 1px solid var(--line); color: var(--ink); font-weight: 600; }
+  .phone .banner { padding: 0 var(--gutter); row-gap: 0; display: flex; flex-wrap: wrap; justify-content: space-between; }
+  .phone .banner__nav { order: 3; flex: 0 0 calc(100% + var(--gutter) * 2); }
+  .phone .banner__brand, .phone .banner__actions { min-height: 52px; }
+  .phone .banner__nav { grid-column: 1 / -1; grid-row: 2; margin-inline: calc(var(--gutter) * -1); padding-inline: var(--step); border-top: 1px solid var(--line); gap: 0; }
+  .phone .banner__nav a { flex: 1; min-height: 44px; display: flex; align-items: center; justify-content: center; padding: 0 var(--step); border-radius: 0; border-bottom: 2px solid transparent; font-size: var(--t-body); }
+  .phone .banner__nav a[aria-current="page"] { background: none; color: var(--green); border-bottom-color: var(--green); }
+  .phone .banner__actions a { min-height: 44px; display: inline-flex; align-items: center; padding-block: 0; }
+
+  /* Layout: rails at 1100 px and up (unchanged; context only) */
+  .layout { display: block; }
+  .desk .layout { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr) var(--rail); min-height: 860px; }
+  .rail { padding: calc(var(--step) * 2); }
+  .rail--start { border-right: 1px solid var(--line); }
+  .rail--end { border-left: 1px solid var(--line); }
+  .rail h2 { font-size: var(--t-eyebrow); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 var(--step); }
+  .rail--start h2 a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .rail--end h2 { margin-top: calc(var(--step) * 2); }
+  .rail p { font-size: var(--t-small); color: var(--muted); line-height: 1.5; margin: 0; }
+  .rail ul { list-style: none; padding: 0; margin: 0; }
+  .rail li + li { border-top: 1px solid var(--line); }
+  .rail li a { display: block; padding-block: var(--step); font-size: var(--t-small); line-height: 1.5; color: var(--ink); text-decoration: none; }
+
+  /* Explore column, from screens/Browse.css (unchanged) */
+  .main { padding: calc(var(--step) * 3) var(--gutter); min-width: 0; }
+  .main h1 { font-size: 28px; line-height: 1.1; letter-spacing: -0.03em; margin: 0 0 var(--step); }
+  .note { color: var(--ink-soft); font-size: var(--t-small); line-height: 1.5; margin: 0; }
+  .filters { display: flex; gap: var(--step) var(--gutter); margin-top: calc(var(--step) * 2); font-size: var(--t-small); }
+  .filters a { display: inline-flex; align-items: center; min-height: 24px; color: var(--green-hover); }
+  .phone .filters a { min-height: 44px; }
+
+  /* ---------- The list ---------- */
+  .browse__list { list-style: none; padding: 0; margin: calc(var(--step) * 2) 0 0; display: grid; gap: 0; }
+  .browse__list li {
+    position: relative;
+    padding: calc(var(--step) * 2);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    /* NEW (#427): the picture, then the text column. */
+    display: grid;
+    grid-template-columns: var(--list-thumb) minmax(0, 1fr);
+    column-gap: calc(var(--step) * 2);
+    align-items: start;
+  }
+  .phone .browse__list li { min-height: calc(44px + var(--step) * 1.5); column-gap: calc(var(--step) * 1.5); }
+  .browse__list li + li { border-top: none; }
+  .browse__list li:first-child { border-radius: var(--r-card) var(--r-card) 0 0; }
+  .browse__list li:last-child { border-radius: 0 0 var(--r-card) var(--r-card); }
+  .browse__list li.is-hover { background: var(--hover); }
+  .browse__list a { display: block; color: var(--ink); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; font-size: var(--t-body); line-height: 1.5; }
+  .browse__list li.is-hover a { color: var(--green-hover); text-decoration: underline; }
+  /* The whole row opens the item, picture included: the link's overlay
+     covers the picture too. */
+  .browse__list a::after { content: ""; position: absolute; inset: 0; }
+  .browse__status { display: block; margin-top: calc(var(--step) / 2); color: var(--muted); font-size: var(--t-small); }
+  .browse__tag { display: inline-block; margin-bottom: calc(var(--step) / 2); padding: calc(var(--step) / 2) var(--step); border-radius: var(--r-control); background: var(--green-wash); color: var(--green-hover); font-size: var(--t-small); line-height: 1.5; }
+  .browse__text { min-width: 0; }
+
+  /* NEW (#427): the thumbnail. A fixed square, so a picture loading or
+     failing never moves the title. The picture is the server's square crop,
+     shown at the token size; object-fit only guards an odd file. */
+  .list-thumb {
+    display: block;
+    inline-size: var(--list-thumb);
+    block-size: var(--list-thumb);
+    border-radius: var(--r-control);
+    border: 1px solid var(--line);
+    background: var(--hover);
+    object-fit: cover;
+    overflow: hidden;
+  }
+  span.list-thumb {
+    display: grid;
+    place-items: center;
+    color: var(--ink);
+    font-weight: 600;
+    font-size: var(--list-thumb-letter);
+    line-height: 1;
+  }
+
+  /* ---------- Mockup-only annotations (not part of the design) ---------- */
+  .pin { position: absolute; top: 4px; left: 4px; z-index: 1; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: #1f4bb8; color: #fff; font: 700 11px/20px var(--font); text-align: center; pointer-events: none; }
+  .key { display: grid; gap: 6px; max-width: 86ch; font-size: 14px; color: var(--ink-soft); background: var(--page); border: 1px solid var(--line); border-radius: var(--r-card); padding: 16px 20px; margin: 0; }
+  .key li { padding-left: 4px; }
+  .key b { color: var(--ink); }
+  .notes { display: grid; gap: 10px; max-width: 86ch; font-size: 14px; color: var(--ink-soft); background: var(--page); border: 1px solid var(--line); border-radius: var(--r-card); padding: 16px 20px; }
+  .notes h3 { margin: 4px 0 0; font-size: 15px; color: var(--ink); }
+  .notes ul, .notes ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+  .notes p { margin: 0; }
+  table.sizes { border-collapse: collapse; width: 100%; font-size: 14px; }
+  table.sizes th, table.sizes td { text-align: left; vertical-align: top; padding: 8px 12px; border-top: 1px solid var(--line); }
+  table.sizes thead th { border-top: 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+
+  /* The crop explainer */
+  .crop { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-end; }
+  .crop-step { display: grid; gap: 6px; justify-items: start; font-size: 13px; color: var(--muted); }
+  .crop-src { position: relative; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--page); }
+  .crop-src img { display: block; }
+  .crop-src::after { content: ""; position: absolute; border: 2px dashed #1f4bb8; box-shadow: 0 0 0 999px rgba(255, 255, 255, 0.55); }
+  .crop-src.land::after { top: 0; bottom: 0; left: calc(50% - 45px); width: 90px; }
+  .crop-src.port::after { left: 0; right: 0; top: calc(50% - 45px); height: 90px; }
+  .arrow { font-size: 20px; color: var(--muted); padding-bottom: 20px; }
+  .compare { display: flex; flex-wrap: wrap; gap: 24px; }
+  .compare figure { width: 375px; max-width: 100%; }
+  .compare .browse__list { margin: 0; }
+
+  @media (max-width: 699px) {
+    body { padding-block: 20px 40px; }
+    .doc { gap: 28px; }
+  }
+</style>
+</head>
+<body>
+<div class="doc">
+  <header>
+    <span class="kicker">Pulse · #427 · list thumbnails</span>
+    <h1>Pictures in the Home and Explore list</h1>
+    <span class="status-pill">Approved by the operator, 2026-11-29</span>
+    <p>Every row of the main list, poll or contribution, gets one small square picture beside its title: the poster's picture, cropped to a square by the server, or the community's letter tile when there is none. Nothing else in the list changes. The two-line context excerpt comes later in a separate change and is not shown here.</p>
+    <p>All questions, contributions and pictures on this page are made up.</p>
+  </header>
+
+  <section class="group" aria-labelledby="s-desk">
+    <h2 id="s-desk">Desktop, 1280 px wide</h2>
+    <p class="lede">The Explore column between today's two rails. The blue numbered pins are notes for this page and are not part of the design; the key is below the phone.</p>
+    <div class="scroll" id="desk-frame"></div>
+  </section>
+
+  <section class="group" aria-labelledby="s-phone">
+    <h2 id="s-phone">Phone, 375 px wide</h2>
+    <p class="lede">The same rows and the same markup, with phone type sizes and a smaller picture. The rails are hidden below 1100 px, as today.</p>
+    <div class="boards" id="phone-frame"></div>
+    <ol class="key" id="key"></ol>
+  </section>
+
+  <section class="group" aria-labelledby="s-crop">
+    <h2 id="s-crop">How a picture becomes a square</h2>
+    <p class="lede">The server already stores a 256 px square cut from the middle of every upload (ADR-0047, D3). The list only shows that square at a smaller size; the browser never crops anything itself.</p>
+    <div class="crop" id="crop"></div>
+  </section>
+
+  <section class="group" aria-labelledby="s-fail">
+    <h2 id="s-fail">When a picture fails to load: option A chosen</h2>
+    <p class="lede">Either way the title, the open or closed state and the link stay. The page above draws option A.</p>
+    <div class="compare" id="compare"></div>
+  </section>
+
+  <section class="group" aria-labelledby="s-how">
+    <h2 id="s-how">Sizes and behaviour</h2>
+    <div class="notes">
+      <h3>Approved sizes</h3>
+      <table class="sizes">
+        <thead><tr><th>Width</th><th>Picture</th><th>Gap to text</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr><td>Desktop (700 px and up)</td><td>64 × 64 px</td><td>16 px</td><td>About the height of a contribution row's tag, title and state, so most rows do not grow; a poll row grows by about 18 px. It is a quarter of the 256 px stored square, so it stays sharp on 2× and 3× screens.</td></tr>
+          <tr><td>Phone (under 700 px)</td><td>48 × 48 px</td><td>12 px</td><td>The size of today's tile token (<code>--item-picture-tile-size</code>). It fits inside the phone's 56 px minimum row, and leaves about 250 px for the title on a 375 px screen, enough for five or six words a line.</td></tr>
+        </tbody>
+      </table>
+      <h3>Behaviour</h3>
+      <ul>
+        <li><b>Every row has a square.</b> A poster's picture, or the letter tile. There is never an empty box. While a picture loads, its square shows the light row-hover gray, then the picture; the title never moves, because the square's size is fixed.</li>
+        <li><b>The tile</b> is today's <code>CommunityTile</code>: the community label's first letter, on one of the three quiet tile colours picked from the community ID. Every Home item is in General, so every tile there is a green-tinted "G".</li>
+        <li><b>Screen readers skip the picture.</b> The picture has empty alt text and the tile is hidden, so each row still reads as tag, title, state, exactly as today. The picture's description is read on the item's own page instead.</li>
+        <li><b>The whole row is still the link</b>, picture included. Hover still turns the row light gray and underlines the title.</li>
+        <li><b>Closed polls</b> keep full-colour pictures. "Closed · View results" already says the state in words, and fading the picture would be the only list change not about pictures.</li>
+        <li><b>Long titles wrap</b> beside the picture, which stays at the top of the row next to the first line.</li>
+        <li><b>No new requests.</b> Each page of the list already carries every row's picture address, so a page of rows is still one listing request (ADR-0049).</li>
+      </ul>
+      <h3>Not in this change</h3>
+      <ul>
+        <li>The two-line context excerpt under the title (later, separate).</li>
+        <li>Pictures on the question or contribution page; ADR-0050 keeps the tile off those pages.</li>
+        <li>Thumbnails in the rails, My votes or profile lists.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+
+<script>
+  /* global document */
+  (function () {
+    // Illustrative pictures, drawn as shapes and embedded so the page needs
+    // no server. Each has a clear middle so the centre crop is visible.
+    function svg(w, h, body) {
+      return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h +
+        '" viewBox="0 0 ' + w + " " + h + '">' + body + "</svg>");
+    }
+    var pictures = {
+      // Landscape 16:9: a river path with a bench in the middle.
+      river: svg(1600, 900,
+        '<rect width="1600" height="900" fill="#cfe6f5"/>' +
+        '<circle cx="1360" cy="170" r="80" fill="#ffe08a"/>' +
+        '<path d="M0 520 Q400 430 800 500 T1600 470 V900 H0Z" fill="#8cc79a"/>' +
+        '<path d="M0 760 Q500 620 800 650 T1600 600 V900 H0Z" fill="#5fa877"/>' +
+        '<path d="M520 900 Q780 640 1020 900Z" fill="#e8dcc0"/>' +
+        '<rect x="660" y="560" width="280" height="26" rx="6" fill="#7a5233"/>' +
+        '<rect x="660" y="520" width="280" height="22" rx="6" fill="#8d6240"/>' +
+        '<rect x="680" y="586" width="20" height="70" fill="#5c3d26"/>' +
+        '<rect x="900" y="586" width="20" height="70" fill="#5c3d26"/>' +
+        '<circle cx="180" cy="430" r="110" fill="#4c9663"/><rect x="170" y="500" width="22" height="90" fill="#6b4a2f"/>'),
+      // Portrait 9:16: a water tower, tall, in the middle.
+      tower: svg(900, 1600,
+        '<rect width="900" height="1600" fill="#dfeaf2"/>' +
+        '<rect y="1250" width="900" height="350" fill="#9cc7a4"/>' +
+        '<rect x="380" y="820" width="30" height="460" fill="#6d6f73"/>' +
+        '<rect x="490" y="820" width="30" height="460" fill="#6d6f73"/>' +
+        '<path d="M395 1000 L505 1120 M505 1000 L395 1120" stroke="#6d6f73" stroke-width="12"/>' +
+        '<rect x="300" y="560" width="300" height="270" rx="20" fill="#b8572f"/>' +
+        '<path d="M290 560 L450 450 L610 560Z" fill="#8f3f20"/>' +
+        '<rect x="300" y="650" width="300" height="18" fill="#93461f"/>' +
+        '<circle cx="200" cy="260" r="60" fill="#fff" opacity=".8"/><circle cx="260" cy="250" r="70" fill="#fff" opacity=".8"/>'),
+      // Landscape 4:3: tools on a repair-café table.
+      repair: svg(1200, 900,
+        '<rect width="1200" height="900" fill="#f3ead9"/>' +
+        '<rect y="560" width="1200" height="340" fill="#c79a6b"/>' +
+        '<circle cx="600" cy="470" r="150" fill="none" stroke="#3b5f8a" stroke-width="34"/>' +
+        '<circle cx="600" cy="470" r="22" fill="#3b5f8a"/>' +
+        '<path d="M600 470 L600 330 M600 470 L720 540 M600 470 L480 540" stroke="#3b5f8a" stroke-width="14"/>' +
+        '<rect x="160" y="600" width="260" height="40" rx="12" fill="#d24c3f" transform="rotate(-12 290 620)"/>' +
+        '<rect x="820" y="620" width="230" height="30" rx="10" fill="#555" transform="rotate(8 935 635)"/>'),
+      // Landscape 3:2, the long-title poll: a crossing by a school.
+      crossing: svg(1500, 1000,
+        '<rect width="1500" height="1000" fill="#d9e4ec"/>' +
+        '<rect y="600" width="1500" height="400" fill="#585d63"/>' +
+        '<g fill="#fff"><rect x="560" y="640" width="60" height="330"/><rect x="660" y="640" width="60" height="330"/><rect x="760" y="640" width="60" height="330"/><rect x="860" y="640" width="60" height="330"/></g>' +
+        '<rect x="1060" y="300" width="340" height="300" fill="#e2b86b"/><path d="M1040 300 L1230 180 L1420 300Z" fill="#a65a3a"/>' +
+        '<rect x="460" y="360" width="14" height="250" fill="#333"/><circle cx="467" cy="350" r="34" fill="#f0a020"/>'),
+      // Landscape: an orchard, for the closed poll.
+      orchard: svg(1600, 1000,
+        '<rect width="1600" height="1000" fill="#e7f1f7"/>' +
+        '<rect y="640" width="1600" height="360" fill="#9ccf86"/>' +
+        '<g fill="#5b9a4f"><circle cx="380" cy="470" r="150"/><circle cx="800" cy="440" r="170"/><circle cx="1220" cy="470" r="150"/></g>' +
+        '<g fill="#6b4a2f"><rect x="368" y="560" width="24" height="120"/><rect x="788" y="560" width="24" height="120"/><rect x="1208" y="560" width="24" height="120"/></g>' +
+        '<g fill="#d8433b"><circle cx="760" cy="420" r="20"/><circle cx="850" cy="470" r="20"/><circle cx="800" cy="360" r="20"/><circle cx="420" cy="500" r="18"/><circle cx="1180" cy="430" r="18"/></g>')
+    };
+
+    // CommunityTile's colour choice, copied from ItemPicture.tsx.
+    var tileColors = ["var(--tile-1)", "var(--tile-2)", "var(--tile-3)"];
+    function tileColor(id) {
+      return tileColors[Array.from(id).reduce(function (hash, ch) {
+        return (hash * 31 + (ch.codePointAt(0) || 0)) % tileColors.length;
+      }, 0)];
+    }
+    var general = { id: "pulse-general", label: "General" };
+
+    // Newest first, as browseItems sorts them. `pic` is a picture key,
+    // "tile", or "failed" (an upload whose thumbnail did not load).
+    var rows = [
+      { kind: "poll", title: "Should the riverside path get more benches?", status: "Open", pic: "river",
+        key: "Poll with an uploaded <b>landscape</b> picture: the middle of it, around the bench." },
+      { kind: "contribution", tag: "Contribution · Community project", title: "Repair café at the library, first Saturday of each month", status: "Open", pic: "repair",
+        key: "<b>Contribution</b> with an uploaded picture: the same row design as a poll, tag above the title." },
+      { kind: "poll", title: "Which evening suits the next neighbourhood meeting?", status: "Open", pic: "tile",
+        key: "Poll with <b>no picture</b>: the General letter tile." },
+      { kind: "poll", title: "Keep the old water tower as a landmark?", status: "Open", pic: "tower",
+        key: "Poll with an uploaded <b>portrait</b> picture: the square is cut from its middle, so the tank stays." },
+      { kind: "contribution", tag: "Contribution · Group buy", title: "Bulk order of rain barrels for the east side", status: "In progress", pic: "tile",
+        key: "<b>Contribution</b> with no picture: the letter tile, as for polls." },
+      { kind: "poll", title: "If the council funds only one of the three proposals this year (the skate park resurfacing, the longer library hours, or the new crossing by the primary school), which should come first?", status: "Open", pic: "crossing",
+        key: "<b>Long title</b>: it wraps beside the picture; the picture stays at the top." },
+      { kind: "poll", title: "Should the Saturday market move to the car park over winter?", status: "Open", pic: "failed",
+        key: "The poster's picture <b>failed to load</b>: the row shows the letter tile in its place (option A, below). Title, state and link are untouched." },
+      { kind: "poll", title: "Name for the new community orchard", status: "Closed · View results", pic: "orchard",
+        key: "<b>Closed poll</b>: the picture stays in full colour; the state line says it is closed, as today." }
+    ];
+
+    function tile(community) {
+      return '<span class="list-thumb" aria-hidden="true" style="background-color:' +
+        tileColor(community.id) + '">' + Array.from(community.label)[0].toUpperCase() + "</span>";
+    }
+    function thumb(row) {
+      if (row.pic === "tile" || row.pic === "failed") return tile(general);
+      return '<img class="list-thumb" alt="" width="256" height="256" src="' + pictures[row.pic] + '">';
+    }
+    function rowHtml(row, i, opts) {
+      var id = (opts.prefix || "r") + i;
+      var tag = row.tag ? '<span id="' + id + '-tag" class="browse__tag">' + row.tag + "</span>" : "";
+      return '<li' + (opts.hover === i ? ' class="is-hover"' : "") + ">" +
+        (opts.pins ? '<span class="pin" aria-hidden="true">' + (i + 1) + "</span>" : "") +
+        thumb(row) +
+        '<div class="browse__text">' + tag +
+        '<a href="#"' + (row.tag ? ' aria-describedby="' + id + '-tag"' : "") + ">" + row.title + "</a>" +
+        '<span class="browse__status">' + row.status + "</span></div></li>";
+    }
+    function list(items, opts) {
+      return '<ul class="browse__list">' + items.map(function (r, i) { return rowHtml(r, i, opts); }).join("") + "</ul>";
+    }
+    function banner(phone) {
+      return '<div class="banner"><a class="banner__brand" href="#"><i aria-hidden="true"></i>pulse</a>' +
+        '<nav class="banner__nav" aria-label="Main navigation"><a href="#" aria-current="page">Home</a><a href="#">About</a><a href="#">My votes</a></nav>' +
+        '<span class="banner__actions"><a class="post" href="#">Post' + (phone ? "" : " a question") + '</a><a class="sign-in" href="#">Sign in</a></span></div>';
+    }
+    function explore(prefix, pins) {
+      return '<div class="main"><h1>Explore</h1><p class="note">General · Newest first</p>' +
+        '<div class="filters"><a href="#">Contributions only</a></div>' +
+        list(rows, { prefix: prefix, pins: pins, hover: 2 }) + "</div>";
+    }
+
+    var suggested = [rows[0], rows[2], rows[3]].map(function (r) { return '<li><a href="#">' + r.title + "</a></li>"; }).join("");
+    document.getElementById("desk-frame").innerHTML =
+      '<div class="app desk" id="desk">' + banner(false) +
+      '<div class="layout">' +
+      '<aside class="rail rail--start"><h2><a href="#">My votes</a></h2><p>No votes saved in this browser yet.</p></aside>' +
+      explore("d", true) +
+      '<aside class="rail rail--end"><h2>Suggested votes</h2><ul>' + suggested + "</ul></aside>" +
+      "</div></div>";
+
+    document.getElementById("phone-frame").innerHTML =
+      '<div class="app phone" id="phone">' + banner(true) + '<div class="layout">' + explore("p", true) + "</div></div>";
+
+    document.getElementById("key").innerHTML = rows.map(function (r) { return "<li>" + r.key + "</li>"; }).join("") +
+      "<li style=\"list-style:none;margin-left:-20px;color:var(--muted);font-size:13px\">Row 3 is drawn in its hover state.</li>";
+
+    document.getElementById("crop").innerHTML =
+      '<div class="crop-step"><div class="crop-src land"><img alt="" width="160" height="90" src="' + pictures.river + '"></div>Landscape upload</div>' +
+      '<div class="arrow" aria-hidden="true">→</div>' +
+      '<div class="crop-step"><div class="app desk" style="width:auto;border:0;background:none"><img class="list-thumb" alt="" width="256" height="256" src="' + pictures.river + '"></div>64 px in the list</div>' +
+      '<div class="crop-step" style="margin-left:24px"><div class="crop-src port"><img alt="" width="90" height="160" src="' + pictures.tower + '"></div>Portrait upload</div>' +
+      '<div class="arrow" aria-hidden="true">→</div>' +
+      '<div class="crop-step"><div class="app desk" style="width:auto;border:0;background:none"><img class="list-thumb" alt="" width="256" height="256" src="' + pictures.tower + '"></div>64 px in the list</div>';
+
+    var failed = rows[6];
+    var noPic = rows[6];
+    document.getElementById("compare").innerHTML =
+      '<figure><figcaption><b>A. Show the letter tile instead (recommended).</b> Every row keeps a square, so titles stay in line, and the row looks like a poll without a picture. Nothing tells the reader a picture was meant to be there.</figcaption>' +
+      '<div class="app phone">' + list([rows[5], failed, rows[7]], { prefix: "ca" }) + "</div></figure>" +
+      '<figure><figcaption><b>B. Drop the square for that row.</b> The text moves left to the row edge, as on the item page, where a failed picture leaves no frame. Simpler, but that one title sits out of line with its neighbours.</figcaption>' +
+      '<div class="app phone">' + list([rows[5], noPic, rows[7]], { prefix: "cb", nopic: 1 }) + "</div></figure>";
+    // Option B: remove the square from the middle row and let text span.
+    var b = document.querySelectorAll("#compare figure:last-child li")[1];
+    b.removeChild(b.querySelector(".list-thumb"));
+    b.style.gridTemplateColumns = "minmax(0, 1fr)";
+    document.querySelectorAll("#compare .browse__list").forEach(function (ul) { ul.style.padding = "0"; });
+  })();
+</script>
+</body>
+</html>

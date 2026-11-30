@@ -204,6 +204,11 @@ export interface PollSummary {
   createdAt: string;
   closesAt: string | null;
   open: boolean;
+  /**
+   * The row's picture (ADR-0049 section 4), for the list thumbnail (#427).
+   * Older API responses omit it; the row then draws the letter tile.
+   */
+  image?: PublicImage;
 }
 export interface PollPage {
   polls: PollSummary[];

@@ -1,0 +1,22 @@
+/* A fixed square, so a picture loading or failing never moves the title.
+   The light hover gray shows while a picture loads (#427). */
+.list-thumb {
+  box-sizing: border-box;
+  display: block;
+  inline-size: var(--list-thumb-size);
+  block-size: var(--list-thumb-size);
+  overflow: hidden;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--hover);
+  font-size: var(--list-thumb-letter);
+}
+
+/* The server's square crop shown at the token size; `cover` only guards an
+   odd file. */
+.list-thumb__picture {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}

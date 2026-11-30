@@ -207,7 +207,12 @@ questions link to the existing vote page; opening a question never casts a
 vote. Load more uses the API cursor and keeps existing questions on a failed
 request. The wide list shares the Home, About, posting and community
 navigation; email-confirmed membership supplies the Your communities menu.
-Thumbnails/context previews remain future work. Missing communities show an
+Every row, question or contribution, shows a square thumbnail beside its title
+(#427): the item's `image.thumbUrl` from the listing (no request per item), or
+its community's letter tile when there is no picture, the address is missing or
+malformed, or the picture fails to load. The picture is decorative (`alt=""`,
+tile hidden), so a row still reads as tag, title, state. Context previews
+remain future work. Missing communities show an
 empty state with links to the starting questions and posting form.
 
 ## Settings
