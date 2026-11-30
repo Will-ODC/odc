@@ -208,11 +208,6 @@ export interface ClaimStore {
   purgeExpired(now: Date, usedBefore: Date): Promise<void>;
 }
 
-/** The address a credential gives its voter: only an `email` one gives one. */
-export function emailOf(credential: Credential): string | null {
-  return credential.kind === "email" ? credential.value : null;
-}
-
 /**
  * The address a voter with these credentials shows: the earliest-proved
  * `email` one, ties by value, so the answer never depends on row order. The

@@ -237,7 +237,10 @@ export function voterStoreConformance(
         // and as a provider subject by another is two credentials.
         const store = await fresh(t);
         await store.create(voter(), email("same-value"));
-        assert.equal(await store.byCredential("google", "same-value"), undefined);
+        assert.equal(
+          await store.byCredential("google", "same-value"),
+          undefined,
+        );
         await store.create(voter({ id: "voter-2" }), google("same-value"));
         assert.equal(
           (await store.byCredential("email", "same-value"))?.id,

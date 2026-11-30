@@ -381,7 +381,10 @@ export async function allowDomain(
 }
 
 /** Lock a voter's row for the rest of the transaction; false if there is none. */
-async function lockVoter(client: PoolClient, voterId: string): Promise<boolean> {
+async function lockVoter(
+  client: PoolClient,
+  voterId: string,
+): Promise<boolean> {
   const { rowCount } = await client.query(
     "select 1 from voter where id = $1 for update",
     [voterId],

@@ -44,7 +44,8 @@ test("a_stored_word_is_read_back_only_if_this_build_knows_it", () => {
 
 test("a_stored_credential_kind_is_read_back_only_if_this_build_knows_it", () => {
   assert.deepEqual(CREDENTIAL_KINDS, ["email", "google", "facebook"]);
-  for (const kind of CREDENTIAL_KINDS) assert.equal(parseCredentialKind(kind), kind);
+  for (const kind of CREDENTIAL_KINDS)
+    assert.equal(parseCredentialKind(kind), kind);
   // A level is not a kind, and case matters.
   for (const word of ["provider", "none", "link", "Google", "apple", ""])
     assert.throws(() => parseCredentialKind(word), /unknown credential kind/);

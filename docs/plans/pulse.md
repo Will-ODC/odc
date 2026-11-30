@@ -314,7 +314,9 @@ operator to confirm):
   (ADR-0051 D8, amending ADR-0033 decision 2). The store gains
   `create(voter, credentials[])`, `attach`, `detach` and `credentials()`, and
   recomputes `assurance` after each change; detaching a credential the voter
-  does not hold throws `CredentialNotHeldError`. Both stores pass the shared
+  does not hold throws `CredentialNotHeldError`, and detaching the last one
+  is refused with `LastCredentialError`. Which level each kind gives is now
+  ADR-0051 decision 4's table, replacing ADR-0033 decision 3. Both stores pass the shared
   conformance tests. No routes yet; sign-in with a provider is ADR-0051
   step 4.
 
