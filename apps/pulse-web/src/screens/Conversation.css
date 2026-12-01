@@ -32,11 +32,22 @@
   );
   padding-bottom: var(--conversation-dock-clearance);
 }
-.conversation__question {
+/* Focused only when the notice closes before its question has loaded. */
+.conversation__main:focus {
+  outline: none;
+}
+/* One page for the question whatever its state: "Loading…", a send still
+   out, or the answerable question (.conversation__question). */
+.conversation__page {
   display: flex;
   flex: 1;
   min-height: 0;
   flex-direction: column;
+}
+/* The phone's Voting drawer is drawn in here; it lays out as the page's own
+   child. */
+.conversation__dock-slot {
+  display: contents;
 }
 .conversation__column {
   width: 100%;
@@ -72,7 +83,7 @@
   overflow-wrap: anywhere;
 }
 /* "Loading…" sits a step clear of what follows it. */
-.conversation__column > .viewstate {
+.conversation__arrive > .viewstate {
   margin-bottom: var(--gutter);
 }
 /* Stands where the card would, while a send left behind is still out. */
@@ -182,7 +193,7 @@
   background: var(--hover);
 }
 /* Try again under a question that could not load, centred under its message. */
-.conversation__column > button {
+.conversation__arrive > button {
   display: block;
   margin: var(--step) auto 0;
 }
@@ -223,14 +234,15 @@
    */
   overflow-x: hidden;
 }
-.conversation__question .conversation__scroll > .conversation__column {
+/*
+ * The question moves, not the posted notice over it (#500): the notice sits
+ * in the column before `.conversation__arrive`, already on screen.
+ */
+.conversation__question .conversation__arrive {
   animation: question-arrive var(--motion-quick) ease-out;
 }
 /* Reached with Back, it fades in only: it is not the next one along. */
-.conversation__main--back
-  .conversation__question
-  .conversation__scroll
-  > .conversation__column {
+.conversation__main--back .conversation__question .conversation__arrive {
   animation-name: question-return;
 }
 @keyframes question-return {
@@ -252,11 +264,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .conversation__question .conversation__scroll > .conversation__column,
-  .conversation__main--back
-    .conversation__question
-    .conversation__scroll
-    > .conversation__column {
+  .conversation__question .conversation__arrive,
+  .conversation__main--back .conversation__question .conversation__arrive {
     animation: none;
   }
 }

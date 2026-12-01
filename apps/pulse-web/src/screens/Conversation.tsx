@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "../components/Button.js";
 import { useSuggestedVotes } from "../hooks/use-suggested-votes.js";
 import type {
@@ -415,16 +416,6 @@ export function Conversation({
         className={`conversation__main${cameBack ? " conversation__main--back" : ""}`}
         ref={main}
       >
-        {posted && at === pollId ? (
-          <PostedBanner
-            url={posted.url}
-            onDismiss={() => {
-              // The line is gone; the question it sat over takes focus.
-              main.current?.querySelector<HTMLElement>("h1")?.focus();
-              posted.onDismiss();
-            }}
-          />
-        ) : null}
         {/* Mounted empty, so the status region exists before its words do
             and a screen reader announces them when they arrive. */}
         <div role="status">
@@ -460,8 +451,21 @@ export function Conversation({
           onSent={sent}
           onGo={go}
           myVotesPlace={place}
-          // The posting banner already offers Copy link; one is enough.
-          shareable={!(posted && at === pollId)}
+          // Accepted: the notice starts afresh when Question's key changes
+          // (sign-out, Forget) or LoadedQuestion's does (Try again).
+          postedNotice={
+            posted && at === pollId ? (
+              <PostedBanner
+                url={posted.url}
+                onDismiss={() => {
+                  // The line is gone; the question it sat over takes focus,
+                  // or the page itself while the question has not loaded.
+                  focusQuestionOrPage(main.current);
+                  posted.onDismiss();
+                }}
+              />
+            ) : null
+          }
         />
       </main>
       <SuggestedVotesRail
@@ -473,6 +477,27 @@ export function Conversation({
     </div>
   );
 }
+/**
+ * Focus for after the posted notice closes: the question's heading, or, while
+ * the question is loading or could not load, the page's main region.
+ */
+function focusQuestionOrPage(main: HTMLElement | null) {
+  if (!main) return;
+  const heading = main.querySelector<HTMLElement>("h1");
+  if (heading) {
+    // Scrolled out of sight under the notice, it comes back into view.
+    heading.scrollIntoView?.({ block: "nearest" });
+    heading.focus();
+    return;
+  }
+  // Focusable for this one move only, so clicks on the page do not land here.
+  main.tabIndex = -1;
+  main.addEventListener("blur", () => main.removeAttribute("tabindex"), {
+    once: true,
+  });
+  main.focus();
+}
+
 function Question({
   api,
   pollId,
@@ -486,7 +511,7 @@ function Question({
   onSent,
   onGo,
   myVotesPlace,
-  shareable,
+  postedNotice,
 }: {
   api: PulseApi;
   pollId: string;
@@ -504,7 +529,8 @@ function Question({
   onSent: Sent;
   onGo: (id: string) => void;
   myVotesPlace: MyVotesPlace;
-  shareable: boolean;
+  /** "Your question is live", over a question just posted from here. */
+  postedNotice: ReactNode;
 }) {
   const [attempt, setAttempt] = useState(0);
   // Retrying remounts the loader so usePoll's request cleanup discards stale results.
@@ -523,7 +549,7 @@ function Question({
       onSent={onSent}
       onGo={onGo}
       myVotesPlace={myVotesPlace}
-      shareable={shareable}
+      postedNotice={postedNotice}
       onRetry={() => setAttempt((one) => one + 1)}
     />
   );
@@ -542,7 +568,7 @@ function LoadedQuestion({
   onSent,
   onGo,
   myVotesPlace,
-  shareable,
+  postedNotice,
   onRetry,
 }: {
   api: PulseApi;
@@ -562,8 +588,7 @@ function LoadedQuestion({
   onSent: Sent;
   onGo: (id: string) => void;
   myVotesPlace: MyVotesPlace;
-  /** Whether to offer Copy link under the question. */
-  shareable: boolean;
+  postedNotice: ReactNode;
   onRetry: () => void;
 }) {
   const fetched = usePoll(api, pollId);
@@ -608,10 +633,11 @@ function LoadedQuestion({
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     // Forget remounts this question to clear its saved answer. Loading it
-    // again must not take focus from Sign in (or another header control).
+    // again must not take focus from Sign in (or another header control),
+    // nor from the posted notice's Copy link pressed while it loaded.
     if (
       loaded.status === "ready" &&
-      !document.activeElement?.closest(".banner")
+      !document.activeElement?.closest(".banner, .posted")
     )
       heading.current?.focus();
   }, [loaded.status]);
@@ -619,6 +645,13 @@ function LoadedQuestion({
   // it is the sheet along the bottom edge.
   const wide = useWide();
   const { scrollRef, dockRef } = useDockSpace();
+  // The answerable question; "Loading…" and a send still out are not.
+  const live = loaded.status === "ready" && restored !== "stillSending";
+  // Set by the live card while it has a next question to swipe to (#554).
+  const swipeTo = useRef<(() => void) | null>(null);
+  const swipe = useSwipeLeft(() => swipeTo.current?.());
+  // Where the phone's Voting drawer is drawn, beside the scroll area.
+  const [dockSlot, setDockSlot] = useState<HTMLDivElement | null>(null);
   const renderPage = (
     standing: ReactNode,
     vote: ReactNode,
@@ -626,127 +659,151 @@ function LoadedQuestion({
   ) => {
     return (
       <>
-        <div className="conversation__scroll" ref={scrollRef}>
-          <div className="conversation__column">
-            <ViewState data={loaded} onRetry={onRetry}>
-              {(poll) => {
-                const note = closingNote(
-                  { ...poll, open: poll.open && !pollClosed },
-                  poll.votePrivacy !== "public" ||
-                    session.status === "signedIn",
-                );
-                const image = updatedImage ?? poll.image;
-                return (
-                  // One heading node while the card opens and closes, so focus
-                  // on it survives; it is drawn afresh once the poll loads.
-                  <section className="conversation__hero">
-                    {note ? <p>{note}</p> : null}
-                    <h1 ref={heading} tabIndex={-1}>
-                      {poll.question}
-                    </h1>
-                    <ItemPicture
-                      image={image?.kind === "tile" ? undefined : image}
-                    />
-                    {poll.context ? (
-                      <p className="conversation__context">{poll.context}</p>
-                    ) : null}
-                    {byline(poll.attribution) ? (
-                      <p className="conversation__byline">
-                        {byline(poll.attribution)}
-                      </p>
-                    ) : null}
-                    {shareable ? (
-                      <CopyLink
-                        url={
-                          new URL(
-                            pathOf({ kind: "conversation", pollId: poll.id }),
-                            window.location.href,
-                          ).href
-                        }
-                        question={poll.question}
-                      />
-                    ) : null}
-                    {pictureManagerId !== null ? (
-                      <PollPictureForm
-                        key={pictureManagerId}
-                        api={api}
-                        id={poll.id}
-                        accountId={pictureManagerId}
-                        image={image}
-                        checkingAccount={checkingPictureAccount}
-                        removalConflict={removalConflict}
-                        onPictureChanged={setUpdatedImage}
-                        revokeAccess={revokePictureAccess}
-                      />
-                    ) : null}
-                  </section>
-                );
-              }}
-            </ViewState>
-            {loaded.status === "empty" ? (
-              <Button
-                variant="secondary"
-                size="small"
-                type="button"
-                onClick={onRetry}
-              >
-                Try again
-              </Button>
-            ) : null}
-            {wide && vote ? (
-              <div className="conversation__vote conversation__vote--page">
-                {vote}
-              </div>
-            ) : null}
-            {standing ? (
-              <div className="conversation__standing">{standing}</div>
-            ) : null}
-            {/*
+        <ViewState data={loaded} onRetry={onRetry}>
+          {(poll) => {
+            const note = closingNote(
+              { ...poll, open: poll.open && !pollClosed },
+              poll.votePrivacy !== "public" || session.status === "signedIn",
+            );
+            const image = updatedImage ?? poll.image;
+            return (
+              // One heading node while the card opens and closes, so focus
+              // on it survives; it is drawn afresh once the poll loads.
+              <section className="conversation__hero">
+                {note ? <p>{note}</p> : null}
+                <h1 ref={heading} tabIndex={-1}>
+                  {poll.question}
+                </h1>
+                <ItemPicture
+                  image={image?.kind === "tile" ? undefined : image}
+                />
+                {poll.context ? (
+                  <p className="conversation__context">{poll.context}</p>
+                ) : null}
+                {byline(poll.attribution) ? (
+                  <p className="conversation__byline">
+                    {byline(poll.attribution)}
+                  </p>
+                ) : null}
+                {/* The posted notice already offers Copy link; one is enough. */}
+                {!postedNotice ? (
+                  <CopyLink
+                    url={
+                      new URL(
+                        pathOf({ kind: "conversation", pollId: poll.id }),
+                        window.location.href,
+                      ).href
+                    }
+                    question={poll.question}
+                  />
+                ) : null}
+                {pictureManagerId !== null ? (
+                  <PollPictureForm
+                    key={pictureManagerId}
+                    api={api}
+                    id={poll.id}
+                    accountId={pictureManagerId}
+                    image={image}
+                    checkingAccount={checkingPictureAccount}
+                    removalConflict={removalConflict}
+                    onPictureChanged={setUpdatedImage}
+                    revokeAccess={revokePictureAccess}
+                  />
+                ) : null}
+              </section>
+            );
+          }}
+        </ViewState>
+        {loaded.status === "empty" ? (
+          <Button
+            variant="secondary"
+            size="small"
+            type="button"
+            onClick={onRetry}
+          >
+            Try again
+          </Button>
+        ) : null}
+        {wide && vote ? (
+          <div className="conversation__vote conversation__vote--page">
+            {vote}
+          </div>
+        ) : null}
+        {standing ? (
+          <div className="conversation__standing">{standing}</div>
+        ) : null}
+        {/*
               No list of earlier answers under the results (#478, operator
               2026-11-07): the Answered rail and the My votes tab carry them.
             */}
-          </div>
-        </div>
-        {vote && !wide ? (
-          <aside
-            className="conversation__dock"
-            aria-label="Voting"
-            ref={dockRef}
-          >
-            <div className="conversation__column">
-              <div className="conversation__vote">{vote}</div>
-            </div>
-          </aside>
-        ) : null}
+        {vote && !wide && dockSlot
+          ? createPortal(
+              <aside
+                className="conversation__dock"
+                aria-label="Voting"
+                ref={dockRef}
+              >
+                <div className="conversation__column">
+                  <div className="conversation__vote">{vote}</div>
+                </div>
+              </aside>,
+              dockSlot,
+            )
+          : null}
       </>
     );
   };
-  if (loaded.status === "ready" && restored === "stillSending")
-    // The question, but no card to answer it with: a second send would race
-    // the one still out. The page draws it afresh once that one settles.
-    return renderPage(
-      null,
-      <p className="conversation__pending" role="status">
-        Your answer is still being sent.
-      </p>,
-    );
-  return loaded.status === "ready" ? (
-    <LiveCard
-      key={ballotOwner || loaded.value.id}
-      api={api}
-      poll={loaded.value}
-      {...(visibleSaved ? { saved: visibleSaved } : {})}
-      identity={identity}
-      onRemembered={onRemembered}
-      onReadBack={onReadBack}
-      onSent={onSent}
-      onGo={onGo}
-      myVotesPlace={myVotesPlace}
-      wide={wide}
-      renderPage={renderPage}
-    />
-  ) : (
-    renderPage(null, null)
+  const page =
+    loaded.status !== "ready"
+      ? renderPage(null, null)
+      : restored === "stillSending"
+        ? // The question, but no card to answer it with: a second send would
+          // race the one still out. The page draws it afresh once that one
+          // settles.
+          renderPage(
+            null,
+            <p className="conversation__pending" role="status">
+              Your answer is still being sent.
+            </p>,
+          )
+        : null;
+  // One scroll area and column whatever the question's state, so what sits
+  // above the question (the posted notice) is never redrawn as it loads,
+  // and scrolls with it.
+  return (
+    <div
+      className={`conversation__page${live ? " conversation__question" : ""}`}
+      {...(live ? swipe : {})}
+    >
+      <div className="conversation__scroll" ref={scrollRef}>
+        <div className="conversation__column">
+          {postedNotice}
+          {/* The question, which slides in when it arrives; the notice
+              above it stays put. */}
+          <div className="conversation__arrive">
+            {page}
+            {live ? (
+              <LiveCard
+                key={ballotOwner || loaded.value.id}
+                api={api}
+                poll={loaded.value}
+                {...(visibleSaved ? { saved: visibleSaved } : {})}
+                identity={identity}
+                onRemembered={onRemembered}
+                onReadBack={onReadBack}
+                onSent={onSent}
+                onGo={onGo}
+                myVotesPlace={myVotesPlace}
+                wide={wide}
+                renderPage={renderPage}
+                swipeTo={swipeTo}
+              />
+            ) : null}
+          </div>
+        </div>
+      </div>
+      <div className="conversation__dock-slot" ref={setDockSlot} />
+    </div>
   );
 }
 
@@ -960,6 +1017,7 @@ function LiveCard({
   myVotesPlace,
   wide,
   renderPage,
+  swipeTo,
 }: {
   api: PulseApi;
   poll: Poll;
@@ -981,6 +1039,8 @@ function LiveCard({
     vote: ReactNode,
     pollClosed?: boolean,
   ) => ReactNode;
+  /** Where the page looks for what a left swipe does. */
+  swipeTo: { current: (() => void) | null };
 }) {
   const publicPoll = poll.votePrivacy === "public";
   const { session, recheck, onAccountChanged } = identity;
@@ -1491,11 +1551,11 @@ function LiveCard({
       : card;
   // On a phone or tablet, a left swipe over an answered question does what
   // "Next question" does (#554); the button stays for everyone else.
-  const swipeable = next !== null;
-  const swipe = useSwipeLeft(swipeable ? () => onGo(next) : undefined);
-  return (
-    <div className="conversation__question" {...swipe}>
-      {renderPage(standing, vote, shut)}
-    </div>
-  );
+  useLayoutEffect(() => {
+    swipeTo.current = next !== null ? () => onGo(next) : null;
+    return () => {
+      swipeTo.current = null;
+    };
+  }, [swipeTo, next, onGo]);
+  return renderPage(standing, vote, shut);
 }

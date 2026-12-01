@@ -1,4 +1,5 @@
 import { useCopyLink } from "../hooks/use-copy-link.js";
+import { CopyButton } from "./CopyButton.js";
 import "./CopyLink.css";
 
 /**
@@ -17,13 +18,11 @@ export function CopyLink({
   const { copy, field, copyLink, status } = useCopyLink(url);
   return (
     <div className="copy-link">
-      <button
-        type="button"
-        aria-label={`Copy link to ${question}`}
+      <CopyButton
+        copied={copy === "copied"}
+        label={`Copy link to ${question}`}
         onClick={copyLink}
-      >
-        Copy link
-      </button>
+      />
       {copy === "manual" ? (
         <input
           ref={field}
@@ -35,7 +34,9 @@ export function CopyLink({
       ) : null}
       {/* Read out politely; a plain live region, so the card's own status
           stays the page's one role="status". */}
-      <span aria-live="polite">{status}</span>
+      <span className="visually-hidden" aria-live="polite">
+        {status}
+      </span>
     </div>
   );
 }

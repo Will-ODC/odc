@@ -167,6 +167,8 @@ it("defines the focus ring once, including choice wrappers and saved-answer focu
     "screens/SignIn.css: .signin__title:focus",
     "screens/NewPoll.css: .post__title:focus",
     "screens/Conversation.css: .conversation__hero h1:focus",
+    // Focused by script when the posted notice closes before the question loads.
+    "screens/Conversation.css: .conversation__main:focus",
     "components/ResultsPanel.css: .results:focus",
     'screens/NewPoll.css: .post__promise input[aria-invalid="true"]:not(:focus-visible)',
     'screens/Contributions.css: .contribution-check input[aria-invalid="true"]:not(:focus-visible)',
