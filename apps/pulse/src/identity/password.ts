@@ -37,7 +37,12 @@ const LONE_SURROGATE = /\p{Cs}/u;
 const CONTROL = /\p{Cc}/u;
 
 export type PasswordRule =
-  "too_short" | "too_long" | "invalid_character" | "too_common" | "is_address";
+  | "too_short"
+  | "too_long"
+  | "invalid_character"
+  | "too_common"
+  | "is_address"
+  | "has_site_name";
 
 /** The one plain line each refusal says (decision 4). */
 export const PASSWORD_RULE_MESSAGES: Readonly<Record<PasswordRule, string>> = {
@@ -47,7 +52,12 @@ export const PASSWORD_RULE_MESSAGES: Readonly<Record<PasswordRule, string>> = {
   // Placeholder until the ADR amendment words it.
   invalid_character: "Use letters, numbers, symbols or spaces only.",
   too_common: "That password is too common. Choose another.",
-  is_address: "Do not use your email address as your password.",
+  // Security audit 2026-11-30, S4: the address is looked for anywhere in the
+  // password, so the line names both parts it looks for.
+  is_address:
+    "Do not include your email address, or the part before the @, in your password.",
+  has_site_name:
+    "Do not include the site's name (Pulse or Online Democracy) in your password.",
 };
 
 /**
@@ -121,14 +131,16 @@ export function checkPassword(
     }
   }
   if (SITE_WORDS.some((word) => context.includes(word))) {
-    return refuse("too_common");
+    return refuse("has_site_name");
   }
   return { ok: true, password: normalized };
 }
 
 /**
- * The site's own names. A password containing one is refused as too common:
- * they are the first words a guesser against this site tries.
+ * The site's own names, as folded for matching. A password containing one is
+ * refused: they are the first words a guesser against this site tries. Found
+ * inside longer words too ("impulse"); the refusal names the rule, so the
+ * person can see why.
  */
 export const SITE_WORDS: readonly string[] = Object.freeze([
   "pulse",
@@ -142,13 +154,19 @@ export const SITE_WORDS: readonly string[] = Object.freeze([
  */
 export const MIN_CONTEXT_LOCAL_PART = 4;
 
+/** Invisible characters: zero-width spaces and joiners, soft hyphens. */
+const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
+
 /**
- * NFKC, lower case, NFKC again: lowering can undo a composition, and NFKC
- * already folds compatibility forms such as full-width letters and the long
- * s, so "ＰＵＬＳＥ" and "pulſe" both contain "pulse".
+ * For matching only, never for hashing: NFKC, lower case, NFKC again
+ * (lowering can undo a composition; NFKC folds compatibility forms such as
+ * full-width letters and the long s), with invisible characters dropped. So
+ * "ＰＵＬＳＥ", "pulſe" and "pul" + U+200B + "se" all contain "pulse".
  */
 function foldForContext(text: string): string {
-  return normalizePassword(normalizePassword(text).toLowerCase());
+  return normalizePassword(
+    normalizePassword(text).toLowerCase().replace(DEFAULT_IGNORABLE, ""),
+  );
 }
 
 function refuse(rule: PasswordRule): PasswordCheck {
@@ -269,6 +287,15 @@ export const SCRYPT_CEILING: ScryptParams = Object.freeze({
  * needs a little over that, so the limit sits above it.
  */
 export const SCRYPT_MAXMEM = 96 * 1024 * 1024;
+
+// A build whose floor, current cost and ceiling are out of order would refuse
+// its own hashes or lower the floor; it must not start.
+if (
+  !atMost(SCRYPT_FLOOR, SCRYPT_PARAMS) ||
+  !atMost(SCRYPT_PARAMS, SCRYPT_CEILING)
+) {
+  throw new Error("scrypt costs must satisfy floor <= current <= ceiling");
+}
 
 /**
  * Verified against when there is no real hash to verify (decision 3: equal
@@ -525,10 +552,11 @@ export interface PasswordHasher {
 }
 
 /**
- * `params` and `floor` are for tests. `floor` defaults to `SCRYPT_FLOOR`,
- * lowered to `params` wherever `params` is cheaper (only a test passes a
- * cheaper `params`), so a hasher always verifies its own hashes. A `floor`
- * above `params` is refused for the same reason.
+ * `params` and `floor` are for tests. Without either, the floor is exactly
+ * `SCRYPT_FLOOR`. A test that passes `params` and no `floor` gets
+ * `SCRYPT_FLOOR` lowered to `params` wherever `params` is cheaper, so a
+ * hasher always verifies its own hashes. A `floor` above `params` is refused
+ * for the same reason.
  */
 export function createPasswordHasher(
   options: {
@@ -539,11 +567,17 @@ export function createPasswordHasher(
 ): PasswordHasher {
   const gate = options.gate ?? new HashGate();
   const params = options.params ?? SCRYPT_PARAMS;
-  const floor = options.floor ?? {
-    ln: Math.min(SCRYPT_FLOOR.ln, params.ln),
-    r: Math.min(SCRYPT_FLOOR.r, params.r),
-    p: Math.min(SCRYPT_FLOOR.p, params.p),
-  };
+  // Production passes neither and gets SCRYPT_FLOOR exactly; only a test's
+  // own `params` is clamped.
+  const floor =
+    options.floor ??
+    (options.params === undefined
+      ? SCRYPT_FLOOR
+      : {
+          ln: Math.min(SCRYPT_FLOOR.ln, params.ln),
+          r: Math.min(SCRYPT_FLOOR.r, params.r),
+          p: Math.min(SCRYPT_FLOOR.p, params.p),
+        });
   if (!atMost(floor, params)) {
     throw new RangeError("scrypt floor must not exceed the current cost");
   }

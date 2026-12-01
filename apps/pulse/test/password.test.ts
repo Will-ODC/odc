@@ -13,9 +13,9 @@ import {
   MAX_CONCURRENT_HASHES,
   MAX_PASSWORD_INPUT_BYTES,
   MAX_QUEUED_HASHES,
+  MIN_CONTEXT_LOCAL_PART,
   PASSWORD_RULE_MESSAGES,
   SALT_BYTES,
-  MIN_CONTEXT_LOCAL_PART,
   SCRYPT_CEILING,
   SCRYPT_FLOOR,
   SCRYPT_MAXMEM,
@@ -128,7 +128,8 @@ test("own_address_or_local_part_is_refused", () => {
     assert.deepEqual(result, {
       ok: false,
       rule: "is_address",
-      message: "Do not use your email address as your password.",
+      message:
+        "Do not include your email address, or the part before the @, in your password.",
     });
   }
   // Without the address the same string is fine.
@@ -156,13 +157,18 @@ test("local_part_shorter_than_four_characters_is_not_looked_for", () => {
   const whole = checkPassword("my kim@example.org!", { address });
   assert.equal(!whole.ok && whole.rule, "is_address");
   // Four characters is enough.
-  const four = checkPassword("anna lamp tree", {
+  const four = checkPassword("savannah lamps", {
     address: parseEmail("anna@example.org"),
   });
-  assert.equal(!four.ok && four.rule, "is_address");
+  // Inside a longer word too; the message says what was looked for.
+  assert.deepEqual(four, {
+    ok: false,
+    rule: "is_address",
+    message: PASSWORD_RULE_MESSAGES.is_address,
+  });
 });
 
-test("password_containing_a_site_name_is_refused_as_too_common", () => {
+test("password_containing_a_site_name_is_refused_naming_that_rule", () => {
   assert.deepEqual(SITE_WORDS, ["pulse", "onlinedemocracy"]);
   for (const attempt of [
     "mypulse2026",
@@ -172,19 +178,36 @@ test("password_containing_a_site_name_is_refused_as_too_common", () => {
     "ｐｕｌｓｅharbour",
     "pulſeharbour",
     "go onlinedemocracy go",
+    "impulse buying habit",
   ]) {
     const result = checkPassword(attempt);
     assert.deepEqual(
       result,
       {
         ok: false,
-        rule: "too_common",
-        message: PASSWORD_RULE_MESSAGES.too_common,
+        rule: "has_site_name",
+        message:
+          "Do not include the site's name (Pulse or Online Democracy) in your password.",
       },
       attempt,
     );
   }
   assert.equal(checkPassword("pul se harbour").ok, true);
+});
+
+test("invisible_characters_do_not_hide_a_context_word", () => {
+  for (const attempt of [
+    "pul\u200Bse harbour", // zero-width space
+    "pul\u00ADse harbour", // soft hyphen
+    "online\u200Ddemocracy", // zero-width joiner
+    "pulse\uFEFF harbour", // zero-width no-break space
+  ]) {
+    const result = checkPassword(attempt);
+    assert.equal(!result.ok && result.rule, "has_site_name", attempt);
+  }
+  const address = parseEmail("harbour@example.org");
+  const hidden = checkPassword("har\u00ADbour lamp", { address });
+  assert.equal(!hidden.ok && hidden.rule, "is_address");
 });
 
 test("accepted_password_comes_back_in_nfkc_form", () => {
@@ -295,8 +318,30 @@ test("hash_at_the_ceiling_cost_verifies_under_the_real_cost", async () => {
   assert.equal(current.needsRehash(encoded), true);
 });
 
-test("floor_is_today_the_current_cost_and_never_above_it", () => {
-  assert.deepEqual(SCRYPT_FLOOR, SCRYPT_PARAMS);
+test("costs_are_ordered_floor_then_current_then_ceiling", () => {
+  // Holds after any raise; the module also refuses to load without it.
+  for (const key of ["ln", "r", "p"] as const) {
+    assert.ok(SCRYPT_FLOOR[key] <= SCRYPT_PARAMS[key], key);
+    assert.ok(SCRYPT_PARAMS[key] <= SCRYPT_CEILING[key], key);
+  }
+  // The production hasher's floor is SCRYPT_FLOOR exactly: a hash at it
+  // verifies, and one a step below it in any of ln, r or p does not.
+  const hasher = createPasswordHasher();
+  const at = encodeHash(SCRYPT_FLOOR, Buffer.alloc(16, 7), Buffer.alloc(32, 9));
+  assert.equal(hasher.supports(at), true);
+  for (const key of ["ln", "r", "p"] as const) {
+    const below = { ...SCRYPT_FLOOR, [key]: SCRYPT_FLOOR[key] - 1 };
+    assert.equal(
+      hasher.supports(
+        encodeHash(below, Buffer.alloc(16, 7), Buffer.alloc(32, 9)),
+      ),
+      false,
+      key,
+    );
+  }
+});
+
+test("a_floor_above_the_current_cost_is_refused", () => {
   assert.throws(
     () => createPasswordHasher({ params: FAST, floor: SCRYPT_FLOOR }),
     RangeError,
