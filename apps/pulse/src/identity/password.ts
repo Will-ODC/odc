@@ -80,8 +80,8 @@ export function normalizePassword(password: string): string {
 
 /**
  * Whether `password` may be set. No composition rules and no network check:
- * the length, the common-password list and the account's own address are the
- * whole of it. `address` is the account's address, when there is one.
+ * the length, the common-password list, the site's names and the account's
+ * own address are the whole of it. `address` is the account's address, when there is one.
  */
 export function checkPassword(
   password: string,
@@ -107,12 +107,48 @@ export function checkPassword(
   const folded = normalized.toLowerCase();
   if (isCommonPassword(folded)) return refuse("too_common");
 
+  // Context-specific words (NIST SP 800-63B rev 4, 3.1.1.2): refused when the
+  // password contains them anywhere, not only when it is exactly them.
+  const context = foldForContext(normalized);
   if (options.address !== undefined) {
-    const value = options.address.value.toLowerCase();
+    const value = foldForContext(options.address.value);
     const local = value.slice(0, value.lastIndexOf("@"));
-    if (folded === value || folded === local) return refuse("is_address");
+    if (
+      context.includes(value) ||
+      ([...local].length >= MIN_CONTEXT_LOCAL_PART && context.includes(local))
+    ) {
+      return refuse("is_address");
+    }
+  }
+  if (SITE_WORDS.some((word) => context.includes(word))) {
+    return refuse("too_common");
   }
   return { ok: true, password: normalized };
+}
+
+/**
+ * The site's own names. A password containing one is refused as too common:
+ * they are the first words a guesser against this site tries.
+ */
+export const SITE_WORDS: readonly string[] = Object.freeze([
+  "pulse",
+  "onlinedemocracy",
+]);
+/**
+ * A local part shorter than this is not looked for inside a password: "al"
+ * or "kim" would refuse too many unrelated passwords. The whole address is
+ * looked for whatever its local part's length. (A local part this short could
+ * never be a whole password: the minimum is 8.)
+ */
+export const MIN_CONTEXT_LOCAL_PART = 4;
+
+/**
+ * NFKC, lower case, NFKC again: lowering can undo a composition, and NFKC
+ * already folds compatibility forms such as full-width letters and the long
+ * s, so "ＰＵＬＳＥ" and "pulſe" both contain "pulse".
+ */
+function foldForContext(text: string): string {
+  return normalizePassword(normalizePassword(text).toLowerCase());
 }
 
 function refuse(rule: PasswordRule): PasswordCheck {
@@ -187,7 +223,8 @@ export function isCommonPassword(password: string): boolean {
 /**
  * scrypt cost, as stored: `ln` is log2 of N. ADR-0052 decision 3: N = 2^15,
  * r = 8, p = 3 (one of OWASP's equivalent settings, 32 MiB per hash).
- * Lowering it needs an ADR amendment.
+ * Lowering it needs an ADR amendment. Raising it leaves `SCRYPT_FLOOR` where
+ * it is and needs a new `DUMMY_HASH` (a test pins both).
  */
 export interface ScryptParams {
   readonly ln: number;
@@ -200,11 +237,26 @@ export const SCRYPT_PARAMS: ScryptParams = Object.freeze({
   r: 8,
   p: 3,
 });
+/**
+ * The cheapest stored cost verify will run (ADR-0052 decision 3). It is kept
+ * apart from `SCRYPT_PARAMS` on purpose: the PR that raises the current cost
+ * leaves this where it was, so every hash made at the old cost still verifies
+ * and is rehashed on its next sign-in. Were the floor the current cost,
+ * raising it would make every older hash unsupported and lock out every
+ * password holder (security audit 2026-11-30, S1). Raise the floor only once
+ * no stored hash sits below the new value. It must never exceed the current
+ * cost; a test pins that.
+ */
+export const SCRYPT_FLOOR: ScryptParams = Object.freeze({
+  ln: 15,
+  r: 8,
+  p: 3,
+});
 export const SALT_BYTES = 16;
 export const KEY_BYTES = 32;
 /**
  * The dearest stored cost verify will run (ADR-0052): one step of N above the
- * current cost, same r and p, 64 MiB per hash. Anything dearer is refused
+ * cost of ADR-0052's first setting, same r and p, 64 MiB per hash. Anything dearer is refused
  * unverified, so a stored string cannot hold a gate slot for long.
  */
 export const SCRYPT_CEILING: ScryptParams = Object.freeze({
@@ -306,22 +358,28 @@ function sameParams(a: ScryptParams, b: ScryptParams): boolean {
   return a.ln === b.ln && a.r === b.r && a.p === b.p;
 }
 
+/** Whether each of ln, r and p in `a` is at most the same one in `b`. */
+function atMost(a: ScryptParams, b: ScryptParams): boolean {
+  return a.ln <= b.ln && a.r <= b.r && a.p <= b.p;
+}
+
 /**
  * Whether a stored cost may be verified against. The stored string is not
  * trusted to name its own cost: a cheaper one would check a guess quickly
- * (lowering the cost needs an ADR amendment, so no real hash is cheaper), and
- * a dearer one would hold a gate slot as long as it liked. So each of ln, r
- * and p must lie between the current cost's and `SCRYPT_CEILING`'s.
+ * (no real hash is below the floor), and a dearer one would hold a gate slot
+ * as long as it liked. So each of ln, r and p must lie between the floor's
+ * (`SCRYPT_FLOOR` in production) and `SCRYPT_CEILING`'s.
+ *
+ * Equal work is approximate across costs (security audit 2026-11-30, N2): a
+ * refusal costs one hash at the current cost (the dummy), while a real hash
+ * at another allowed cost costs its own. A hash dearer than the current cost
+ * takes longer than the dummy, and after the current cost is raised the
+ * hashes left at the old cost take less, so for a while a timing difference
+ * can tell such an account from an unknown address. It is short-lived: each
+ * such hash is replaced at the current cost on its next sign-in.
  */
-function costAllowed(stored: ScryptParams, current: ScryptParams): boolean {
-  return (
-    stored.ln >= current.ln &&
-    stored.ln <= SCRYPT_CEILING.ln &&
-    stored.r >= current.r &&
-    stored.r <= SCRYPT_CEILING.r &&
-    stored.p >= current.p &&
-    stored.p <= SCRYPT_CEILING.p
-  );
+function costAllowed(stored: ScryptParams, floor: ScryptParams): boolean {
+  return atMost(floor, stored) && atMost(stored, SCRYPT_CEILING);
 }
 
 function derive(
@@ -454,7 +512,7 @@ export interface PasswordHasher {
   verify(password: string, stored: string | null): Promise<boolean>;
   /**
    * Whether `verify` would really check against `stored`: a well-formed
-   * scrypt string whose cost lies between the current one and
+   * scrypt string whose cost lies between `SCRYPT_FLOOR` and
    * `SCRYPT_CEILING`. For a caller that must log an unreadable hash (by
    * class, never the hash) or replace it; `verify` answers false either way.
    */
@@ -466,15 +524,33 @@ export interface PasswordHasher {
   needsRehash(stored: string): boolean;
 }
 
+/**
+ * `params` and `floor` are for tests. `floor` defaults to `SCRYPT_FLOOR`,
+ * lowered to `params` wherever `params` is cheaper (only a test passes a
+ * cheaper `params`), so a hasher always verifies its own hashes. A `floor`
+ * above `params` is refused for the same reason.
+ */
 export function createPasswordHasher(
-  options: { gate?: HashGate; params?: ScryptParams } = {},
+  options: {
+    gate?: HashGate;
+    params?: ScryptParams;
+    floor?: ScryptParams;
+  } = {},
 ): PasswordHasher {
   const gate = options.gate ?? new HashGate();
   const params = options.params ?? SCRYPT_PARAMS;
+  const floor = options.floor ?? {
+    ln: Math.min(SCRYPT_FLOOR.ln, params.ln),
+    r: Math.min(SCRYPT_FLOOR.r, params.r),
+    p: Math.min(SCRYPT_FLOOR.p, params.p),
+  };
+  if (!atMost(floor, params)) {
+    throw new RangeError("scrypt floor must not exceed the current cost");
+  }
 
   const readable = (stored: string): ParsedHash | undefined => {
     const parsed = parseHash(stored);
-    return parsed !== undefined && costAllowed(parsed.params, params)
+    return parsed !== undefined && costAllowed(parsed.params, floor)
       ? parsed
       : undefined;
   };

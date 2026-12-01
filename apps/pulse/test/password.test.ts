@@ -15,9 +15,12 @@ import {
   MAX_QUEUED_HASHES,
   PASSWORD_RULE_MESSAGES,
   SALT_BYTES,
+  MIN_CONTEXT_LOCAL_PART,
   SCRYPT_CEILING,
+  SCRYPT_FLOOR,
   SCRYPT_MAXMEM,
   SCRYPT_PARAMS,
+  SITE_WORDS,
   UnsupportedPasswordHashError,
   UnusablePasswordInputError,
   checkPassword,
@@ -132,6 +135,58 @@ test("own_address_or_local_part_is_refused", () => {
   assert.equal(checkPassword("harbour.lamp").ok, true);
 });
 
+test("password_containing_the_local_part_is_refused", () => {
+  const address = parseEmail("Harbour@example.org");
+  for (const attempt of [
+    "harbour123",
+    "myHARBOURlamp",
+    "ｈａｒｂｏｕｒ-lamp-99",
+    "x harbour@example.org y",
+  ]) {
+    const result = checkPassword(attempt, { address });
+    assert.equal(!result.ok && result.rule, "is_address", attempt);
+  }
+});
+
+test("local_part_shorter_than_four_characters_is_not_looked_for", () => {
+  assert.equal(MIN_CONTEXT_LOCAL_PART, 4);
+  const address = parseEmail("kim@example.org");
+  assert.equal(checkPassword("kimberley lamp", { address }).ok, true);
+  // The whole address is still refused inside a password.
+  const whole = checkPassword("my kim@example.org!", { address });
+  assert.equal(!whole.ok && whole.rule, "is_address");
+  // Four characters is enough.
+  const four = checkPassword("anna lamp tree", {
+    address: parseEmail("anna@example.org"),
+  });
+  assert.equal(!four.ok && four.rule, "is_address");
+});
+
+test("password_containing_a_site_name_is_refused_as_too_common", () => {
+  assert.deepEqual(SITE_WORDS, ["pulse", "onlinedemocracy"]);
+  for (const attempt of [
+    "mypulse2026",
+    "PULSEharbour",
+    "harbour Pulse lamp",
+    "OnlineDemocracy!",
+    "ｐｕｌｓｅharbour",
+    "pulſeharbour",
+    "go onlinedemocracy go",
+  ]) {
+    const result = checkPassword(attempt);
+    assert.deepEqual(
+      result,
+      {
+        ok: false,
+        rule: "too_common",
+        message: PASSWORD_RULE_MESSAGES.too_common,
+      },
+      attempt,
+    );
+  }
+  assert.equal(checkPassword("pul se harbour").ok, true);
+});
+
 test("accepted_password_comes_back_in_nfkc_form", () => {
   const composed = "café au lait";
   const decomposed = "café au lait";
@@ -238,6 +293,55 @@ test("hash_at_the_ceiling_cost_verifies_under_the_real_cost", async () => {
   assert.equal(current.supports(encoded), true);
   assert.equal(await current.verify("quiet harbour lamp", encoded), true);
   assert.equal(current.needsRehash(encoded), true);
+});
+
+test("floor_is_today_the_current_cost_and_never_above_it", () => {
+  assert.deepEqual(SCRYPT_FLOOR, SCRYPT_PARAMS);
+  assert.throws(
+    () => createPasswordHasher({ params: FAST, floor: SCRYPT_FLOOR }),
+    RangeError,
+  );
+});
+
+test("raising_the_cost_keeps_hashes_at_the_floor_verifying_and_due_a_rehash", async () => {
+  // Security audit 2026-11-30, S1: a later PR raising the current cost must
+  // not lock out everyone whose hash was made at the old one.
+  const atFloor = await fast().hash("quiet harbour lamp");
+  const raised = createPasswordHasher({
+    params: { ln: 11, r: 8, p: 2 },
+    floor: FAST,
+  });
+  assert.equal(raised.supports(atFloor), true);
+  assert.equal(await raised.verify("quiet harbour lamp", atFloor), true);
+  assert.equal(await raised.verify("wrong harbour lamp", atFloor), false);
+  assert.equal(raised.needsRehash(atFloor), true);
+});
+
+test("raising_the_real_cost_keeps_todays_hashes_verifying", async () => {
+  // As production would run after SCRYPT_PARAMS rises to ln=16 and the floor
+  // stays put.
+  const today = await createPasswordHasher().hash("quiet harbour lamp");
+  const raised = createPasswordHasher({ params: SCRYPT_CEILING });
+  assert.equal(raised.supports(today), true);
+  assert.equal(await raised.verify("quiet harbour lamp", today), true);
+  assert.equal(raised.needsRehash(today), true);
+});
+
+test("hash_below_the_floor_is_refused_with_equal_work_after_a_raise", async () => {
+  const gate = new HashGate({ maxConcurrent: 1, maxQueued: 0 });
+  const raised = createPasswordHasher({
+    gate,
+    params: { ln: 11, r: 8, p: 2 },
+    floor: { ln: 10, r: 8, p: 2 },
+  });
+  // ln=10, p=1 is below this floor's p.
+  const below = await fast().hash("quiet harbour lamp");
+  assert.equal(raised.supports(below), false);
+  const pending = raised.verify("quiet harbour lamp", below);
+  // It still costs a hash through the gate: the dummy at the current cost.
+  assert.equal(gate.active, 1);
+  assert.equal(await pending, false);
+  assert.equal(raised.needsRehash(below), true);
 });
 
 /** A stored string at this cost, with a well-formed salt and key. */
