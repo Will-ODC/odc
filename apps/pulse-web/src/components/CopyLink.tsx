@@ -1,4 +1,5 @@
 import { useCopyLink } from "../hooks/use-copy-link.js";
+import { CopyButton } from "./CopyButton.js";
 import "./CopyLink.css";
 
 /**
@@ -17,17 +18,11 @@ export function CopyLink({
   const { copy, field, copyLink, status } = useCopyLink(url);
   return (
     <div className="copy-link">
-      <button
-        type="button"
-        aria-label={copy === "copied" ? undefined : `Copy link to ${question}`}
-        className="copy-link__button"
+      <CopyButton
+        copied={copy === "copied"}
+        label={`Copy link to ${question}`}
         onClick={copyLink}
-      >
-        <span aria-hidden={copy === "copied"}>Copy link</span>
-        <span aria-hidden={copy !== "copied"}>
-          <span aria-hidden="true">✓ </span>Copied
-        </span>
-      </button>
+      />
       {copy === "manual" ? (
         <input
           ref={field}

@@ -32,6 +32,22 @@
   );
   padding-bottom: var(--conversation-dock-clearance);
 }
+/*
+ * The posted notice (#500) sits in the column over the question's scroll
+ * area, not in it, so loading the question never redraws it. It takes the
+ * scroll area's top padding; the notice's own margin spaces the question.
+ */
+.conversation__posted {
+  flex: none;
+  padding: var(--gutter) var(--gutter) 0;
+}
+.conversation__main:has(> .conversation__posted) .conversation__scroll {
+  padding-top: 0;
+}
+/* Focused only when the notice closes before its question has loaded. */
+.conversation__main:focus {
+  outline: none;
+}
 .conversation__question {
   display: flex;
   flex: 1;
@@ -321,6 +337,9 @@
 @media (min-width: 700px) {
   .conversation__scroll {
     padding-block: calc(var(--gutter) * 2);
+  }
+  .conversation__posted {
+    padding-top: calc(var(--gutter) * 2);
   }
   .conversation__hero {
     display: grid;

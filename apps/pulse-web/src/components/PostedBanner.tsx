@@ -1,5 +1,5 @@
 import { useCopyLink } from "../hooks/use-copy-link.js";
-import "./CopyLink.css";
+import { CopyButton } from "./CopyButton.js";
 import "./PostedBanner.css";
 
 /**
@@ -27,16 +27,11 @@ export function PostedBanner({
         ✓
       </span>
       <span className="posted__message">Your question is live</span>
-      <button
-        type="button"
-        className="posted__copy copy-link__button"
+      <CopyButton
+        copied={copy === "copied"}
+        className="posted__copy"
         onClick={copyLink}
-      >
-        <span aria-hidden={copy === "copied"}>Copy link</span>
-        <span aria-hidden={copy !== "copied"}>
-          <span aria-hidden="true">✓ </span>Copied
-        </span>
-      </button>
+      />
       <button
         type="button"
         className="posted__dismiss"

@@ -38,16 +38,10 @@
   border: var(--hairline) solid var(--line-strong);
   border-radius: var(--r-control);
 }
-
-/* Both labels size the same button, so the feedback does not shift the layout. */
-.copy-link__button {
-  display: inline-grid;
-  place-items: center;
-  white-space: nowrap;
-}
-.copy-link__button > span {
-  grid-area: 1 / 1;
-}
-.copy-link__button > [aria-hidden="true"] {
-  visibility: hidden;
+/* A 16px field on a phone, so the phone does not zoom in. */
+@media (max-width: 699px) {
+  .copy-link input {
+    font-size: var(--t-body);
+    min-height: var(--touch);
+  }
 }

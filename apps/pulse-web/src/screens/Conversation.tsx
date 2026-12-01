@@ -415,6 +415,24 @@ export function Conversation({
         className={`conversation__main${cameBack ? " conversation__main--back" : ""}`}
         ref={main}
       >
+        {/* Above the question's scroll area, not in it, so loading the
+            question never redraws the notice: a press made while the
+            question loads, and focus on it, survive. */}
+        {posted && at === pollId ? (
+          <div className="conversation__posted">
+            <div className="conversation__column">
+              <PostedBanner
+                url={posted.url}
+                onDismiss={() => {
+                  // The line is gone; the question it sat over takes focus,
+                  // or the page itself while the question has not loaded.
+                  focusQuestionOrPage(main.current);
+                  posted.onDismiss();
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
         {/* Mounted empty, so the status region exists before its words do
             and a screen reader announces them when they arrive. */}
         <div role="status">
@@ -450,17 +468,8 @@ export function Conversation({
           onSent={sent}
           onGo={go}
           myVotesPlace={place}
-          postedNotice={
-            posted && at === pollId ? (
-              <PostedBanner
-                url={posted.url}
-                onDismiss={() => {
-                  main.current?.querySelector<HTMLElement>("h1")?.focus();
-                  posted.onDismiss();
-                }}
-              />
-            ) : null
-          }
+          // The posted notice already offers Copy link; one is enough.
+          shareable={!(posted && at === pollId)}
         />
       </main>
       <SuggestedVotesRail
@@ -472,6 +481,25 @@ export function Conversation({
     </div>
   );
 }
+/**
+ * Focus for after the posted notice closes: the question's heading, or, while
+ * the question is loading or could not load, the page's main region.
+ */
+function focusQuestionOrPage(main: HTMLElement | null) {
+  if (!main) return;
+  const heading = main.querySelector<HTMLElement>("h1");
+  if (heading) {
+    heading.focus();
+    return;
+  }
+  // Focusable for this one move only, so clicks on the page do not land here.
+  main.tabIndex = -1;
+  main.addEventListener("blur", () => main.removeAttribute("tabindex"), {
+    once: true,
+  });
+  main.focus();
+}
+
 function Question({
   api,
   pollId,
@@ -485,7 +513,7 @@ function Question({
   onSent,
   onGo,
   myVotesPlace,
-  postedNotice,
+  shareable,
 }: {
   api: PulseApi;
   pollId: string;
@@ -503,7 +531,7 @@ function Question({
   onSent: Sent;
   onGo: (id: string) => void;
   myVotesPlace: MyVotesPlace;
-  postedNotice: ReactNode;
+  shareable: boolean;
 }) {
   const [attempt, setAttempt] = useState(0);
   // Retrying remounts the loader so usePoll's request cleanup discards stale results.
@@ -522,7 +550,7 @@ function Question({
       onSent={onSent}
       onGo={onGo}
       myVotesPlace={myVotesPlace}
-      postedNotice={postedNotice}
+      shareable={shareable}
       onRetry={() => setAttempt((one) => one + 1)}
     />
   );
@@ -541,7 +569,7 @@ function LoadedQuestion({
   onSent,
   onGo,
   myVotesPlace,
-  postedNotice,
+  shareable,
   onRetry,
 }: {
   api: PulseApi;
@@ -561,7 +589,8 @@ function LoadedQuestion({
   onSent: Sent;
   onGo: (id: string) => void;
   myVotesPlace: MyVotesPlace;
-  postedNotice: ReactNode;
+  /** Whether to offer Copy link under the question. */
+  shareable: boolean;
   onRetry: () => void;
 }) {
   const fetched = usePoll(api, pollId);
@@ -606,10 +635,11 @@ function LoadedQuestion({
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     // Forget remounts this question to clear its saved answer. Loading it
-    // again must not take focus from Sign in (or another header control).
+    // again must not take focus from Sign in (or another header control),
+    // nor from the posted notice's Copy link pressed while it loaded.
     if (
       loaded.status === "ready" &&
-      !document.activeElement?.closest(".banner")
+      !document.activeElement?.closest(".banner, .posted")
     )
       heading.current?.focus();
   }, [loaded.status]);
@@ -626,7 +656,6 @@ function LoadedQuestion({
       <>
         <div className="conversation__scroll" ref={scrollRef}>
           <div className="conversation__column">
-            {postedNotice}
             <ViewState data={loaded} onRetry={onRetry}>
               {(poll) => {
                 const note = closingNote(
@@ -654,7 +683,7 @@ function LoadedQuestion({
                         {byline(poll.attribution)}
                       </p>
                     ) : null}
-                    {!postedNotice ? (
+                    {shareable ? (
                       <CopyLink
                         url={
                           new URL(

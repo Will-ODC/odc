@@ -1,0 +1,12 @@
+/* Both labels size the same button, so the feedback does not shift the layout. */
+.copy-button {
+  display: inline-grid;
+  place-items: center;
+  white-space: nowrap;
+}
+.copy-button > span {
+  grid-area: 1 / 1;
+}
+.copy-button > [aria-hidden="true"] {
+  visibility: hidden;
+}
