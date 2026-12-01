@@ -550,7 +550,9 @@ describe("a question just posted", () => {
     expect(writeText).toHaveBeenCalledWith(
       `${globalThis.location.origin}/?poll=garden`,
     );
-    const notice = within(screen.getByRole("group", { name: "Posted notice" }));
+    const notice = within(
+      screen.getByRole("group", { name: "Question posted" }),
+    );
     expect(await notice.findByRole("button", { name: "Copied" })).toBeTruthy();
     expect(notice.getByRole("status").textContent).toBe("Copied");
 

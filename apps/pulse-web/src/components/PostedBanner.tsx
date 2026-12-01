@@ -22,7 +22,7 @@ export function PostedBanner({
   const { copy, field, copyLink, status } = useCopyLink(url);
 
   return (
-    <div className="posted" role="group" aria-label="Posted notice">
+    <div className="posted" role="group" aria-label="Question posted">
       <span className="posted__check" aria-hidden="true">
         ✓
       </span>

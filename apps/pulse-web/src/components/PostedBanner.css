@@ -94,5 +94,9 @@
   .posted__field {
     font-size: var(--t-body);
     min-height: var(--touch);
+    /* As far from the notice's right and bottom edges as from its left, so
+       the field's focus ring clears the border. */
+    margin-inline-end: calc(var(--step) / 2);
+    margin-block-end: calc(var(--step) / 2);
   }
 }
