@@ -15,9 +15,11 @@ import {
   LastCredentialError,
   type Credential,
   type NewVoter,
+  type PendingClaim,
 } from "../src/identity/store.js";
 import { claimStoreConformance } from "./conformance/claim-store.js";
 import { voterStoreConformance } from "./conformance/voter-store.js";
+import { atBarrier } from "./support/barrier.js";
 import {
   databaseSkip,
   migratedSchema,
@@ -39,6 +41,60 @@ claimStoreConformance(
 // What only a database store can get wrong.
 
 const AT = new Date("2026-09-11T12:00:00.123Z");
+
+for (const cap of ["link", "signup"] as const) {
+  test(
+    `overlapping_postgres_${cap}_claims_respect_the_live_cap`,
+    { skip: databaseSkip },
+    async (t) => {
+      const pool = await migratedSchema(t);
+      const store = new PostgresClaimStore(pool);
+      const maxLive = 2;
+      const contenders = 6;
+      const claim: PendingClaim = {
+        tokenHash: "hash-1",
+        kind: "email",
+        subject: "ada@student.ubc.ca",
+        community: null,
+        proofEmailsOptIn: false,
+        createdAt: AT,
+        expiresAt: new Date(AT.getTime() + 15 * 60_000),
+      };
+      if (cap === "signup")
+        claim.pendingPassword = {
+          hash: "password-hash",
+          binding: "cookie-hash",
+        };
+      const key = JSON.stringify([
+        "pending_claim",
+        claim.kind,
+        claim.subject,
+        cap,
+      ]);
+      const results = await atBarrier(
+        pool,
+        "select pg_advisory_xact_lock(hashtextextended($1, 0))",
+        [key],
+        contenders,
+        () =>
+          Promise.all(
+            Array.from({ length: contenders }, (_, i) =>
+              store.putIfBelowCap(
+                { ...claim, tokenHash: `hash-${i}` },
+                maxLive,
+              ),
+            ),
+          ),
+        /select pg_advisory_xact_lock/,
+      );
+      assert.equal(results.filter(Boolean).length, maxLive);
+      assert.equal(
+        (await store.liveFor(claim.kind, claim.subject, AT, cap)).length,
+        maxLive,
+      );
+    },
+  );
+}
 
 test(
   "eight_spends_of_one_link_at_once_are_one_spend",

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { hkdfSync } from "node:crypto";
 import { describe, test, type TestContext } from "node:test";
+import { parseEmail } from "../src/identity/email.js";
 import {
   PostgresPasswordThrottleStore,
   PostgresVoterStore,
@@ -17,9 +18,10 @@ import { atBarrier } from "./support/barrier.js";
 import { databaseSkip, migratedSchema } from "./support/database.js";
 
 const SECRET = "session-secret-for-throttle-tests";
-const ADDRESS = "ada@example.test";
-const VARIANT = " ADA@EXAMPLE.TEST ";
-const OTHER = "other@example.test";
+const ADDRESS = parseEmail("ada@example.test");
+const RAW_VARIANT = " ADA@EXAMPLE.TEST ";
+const VARIANT = parseEmail(RAW_VARIANT);
+const OTHER = parseEmail("other@example.test");
 const NOW = Date.parse("2026-11-30T12:00:00.123Z");
 const MINUTE = 60_000;
 const WINDOW = 15 * MINUTE;
@@ -96,9 +98,12 @@ for (const postgres of [false, true]) {
             claimedAt: at(),
             proofEmailsOptIn: false,
           },
-          { kind: "email", value: ADDRESS, verifiedAt: at() },
+          { kind: "email", value: ADDRESS.value, verifiedAt: at() },
         );
-        assert.deepEqual(await voters.byCredential("email", VARIANT), voter);
+        assert.deepEqual(
+          await voters.byCredential("email", RAW_VARIANT),
+          voter,
+        );
         await admit(4);
         await admit(1, WINDOW - 1, VARIANT);
         assert.deepEqual(await record(WINDOW), pausedUntil(2 * WINDOW - 1));
@@ -139,19 +144,29 @@ for (const postgres of [false, true]) {
         assert.deepEqual(await record(), pausedUntil(WINDOW));
         for (const reservation of reservations)
           await store.refund(VARIANT, reservation);
-        await store.refund(ADDRESS, reservations[0]!);
         await admit(5);
+        assert.deepEqual(await record(), pausedUntil(WINDOW));
+      });
+
+      test("a_reservation_can_only_be_refunded_once", async (t) => {
+        const { store, admit, record } = await fresh(t);
+        const [reservation] = await admit(5);
+        await Promise.all([
+          store.refund(ADDRESS, reservation!),
+          store.refund(ADDRESS, reservation!),
+        ]);
+        await admit(1);
         assert.deepEqual(await record(), pausedUntil(WINDOW));
       });
 
       test("a_refund_ignores_a_missing_or_replaced_row", async (t) => {
         const { pool, store, admit, record } = await fresh(t);
-        const [reservation] = await admit(1);
+        const [missing, replaced] = await admit(2);
         await store.clearOnSuccess(ADDRESS, at());
-        await store.refund(ADDRESS, reservation!);
+        await store.refund(ADDRESS, missing!);
         if (pool) assert.deepEqual(await throttleKeys(pool), []);
         await admit(5);
-        await store.refund(ADDRESS, reservation!);
+        await store.refund(ADDRESS, replaced!);
         assert.deepEqual(await record(), pausedUntil(WINDOW));
       });
 

@@ -124,16 +124,13 @@ export type PasswordAttempt =
 
 export interface PasswordThrottleStore {
   /** Reserve an attempt before hashing. Paused requests cannot extend a pause. */
-  recordAttempt(
-    address: string | EmailAddress,
-    now: Date,
-  ): Promise<PasswordAttempt>;
-  /** Refund an admitted reservation once if hashing was refused. */
+  recordAttempt(address: EmailAddress, now: Date): Promise<PasswordAttempt>;
+  /** Refund an admitted reservation once on the store that issued it. */
   refund(
-    address: string | EmailAddress,
+    address: EmailAddress,
     reservation: PasswordReservation,
   ): Promise<void>;
-  clearOnSuccess(address: string | EmailAddress, now: Date): Promise<void>;
+  clearOnSuccess(address: EmailAddress, now: Date): Promise<void>;
 }
 
 export const PASSWORD_WINDOW_MS = 15 * 60_000;
@@ -149,7 +146,7 @@ export function derivePasswordThrottleKey(sessionSecret: string): Buffer {
 
 export function passwordThrottleKey(sessionSecret: string) {
   const key = derivePasswordThrottleKey(sessionSecret);
-  return (address: string | EmailAddress): string =>
+  return (address: EmailAddress): string =>
     createHmac("sha256", key).update(comparableAddress(address)).digest("hex");
 }
 
@@ -520,8 +517,9 @@ export class InMemoryVoterStore implements VoterStore {
     password: VoterPassword,
   ): Promise<boolean> {
     return this.exclusive(async () => {
-      if (this.#passwords.get(voterId)?.hash !== verifiedHash) return false;
-      this.#passwords.set(voterId, structuredClone(password));
+      const current = this.#passwords.get(voterId);
+      if (!current || current.hash !== verifiedHash) return false;
+      this.#passwords.set(voterId, { ...current, hash: password.hash });
       return true;
     });
   }
@@ -685,6 +683,7 @@ interface ThrottleRow {
 
 export class InMemoryPasswordThrottleStore implements PasswordThrottleStore {
   readonly #rows = new Map<string, ThrottleRow>();
+  readonly #refundable = new WeakMap<PasswordReservation, string>();
   readonly #key: ReturnType<typeof passwordThrottleKey>;
 
   constructor(sessionSecret: string) {
@@ -692,7 +691,7 @@ export class InMemoryPasswordThrottleStore implements PasswordThrottleStore {
   }
 
   async recordAttempt(
-    address: string | EmailAddress,
+    address: EmailAddress,
     at: Date,
   ): Promise<PasswordAttempt> {
     const key = this.#key(address);
@@ -729,21 +728,23 @@ export class InMemoryPasswordThrottleStore implements PasswordThrottleStore {
         ? now + PASSWORD_WINDOW_MS
         : -Infinity;
     this.#rows.set(key, row);
-    return {
-      allowed: true,
-      reservation: {
-        rowId: row.rowId,
-        windowStartedAt: new Date(row.windowStartedAt),
-        dayStartedAt: new Date(row.dayStartedAt),
-      },
+    const reservation = {
+      rowId: row.rowId,
+      windowStartedAt: new Date(row.windowStartedAt),
+      dayStartedAt: new Date(row.dayStartedAt),
     };
+    this.#refundable.set(reservation, key);
+    return { allowed: true, reservation };
   }
 
   async refund(
-    address: string | EmailAddress,
+    address: EmailAddress,
     reservation: PasswordReservation,
   ): Promise<void> {
-    const row = this.#rows.get(this.#key(address));
+    const key = this.#key(address);
+    if (this.#refundable.get(reservation) !== key) return;
+    this.#refundable.delete(reservation);
+    const row = this.#rows.get(key);
     if (!row || row.rowId !== reservation.rowId) return;
     if (row.dayStartedAt === reservation.dayStartedAt.getTime())
       row.dayAttempts = Math.max(0, row.dayAttempts - 1);
@@ -753,10 +754,7 @@ export class InMemoryPasswordThrottleStore implements PasswordThrottleStore {
     }
   }
 
-  async clearOnSuccess(
-    address: string | EmailAddress,
-    at: Date,
-  ): Promise<void> {
+  async clearOnSuccess(address: EmailAddress, at: Date): Promise<void> {
     this.#rows.delete(this.#key(address));
     this.#sweep(at.getTime());
   }

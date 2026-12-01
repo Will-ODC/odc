@@ -265,8 +265,8 @@ export class PostgresVoterStore implements VoterStore {
     password: VoterPassword,
   ): Promise<boolean> {
     const { rowCount } = await this.#pool.query(
-      "update voter_password set hash = $3, set_at = $4 where voter_id = $1 and hash = $2",
-      [voterId, verifiedHash, password.hash, password.setAt],
+      "update voter_password set hash = $3 where voter_id = $1 and hash = $2",
+      [voterId, verifiedHash, password.hash],
     );
     return rowCount === 1;
   }
@@ -443,21 +443,21 @@ export class PostgresClaimStore implements ClaimStore {
 }
 
 export class PostgresPasswordThrottleStore implements PasswordThrottleStore {
+  readonly #pool: Pool;
   readonly #key: ReturnType<typeof passwordThrottleKey>;
+  readonly #refundable = new WeakMap<PasswordReservation, string>();
 
-  constructor(
-    private readonly pool: Pool,
-    sessionSecret: string,
-  ) {
+  constructor(pool: Pool, sessionSecret: string) {
+    this.#pool = pool;
     this.#key = passwordThrottleKey(sessionSecret);
   }
 
   async recordAttempt(
-    address: string | EmailAddress,
+    address: EmailAddress,
     now: Date,
   ): Promise<PasswordAttempt> {
     const key = this.#key(address);
-    return inTransaction(this.pool, async (client) => {
+    return inTransaction(this.#pool, async (client) => {
       // The conflict update reads the latest locked row and reserves the
       // attempt before the caller hashes. The fifth and twentieth attempts
       // themselves are admitted. Only subsequent attempts see the pause.
@@ -495,7 +495,10 @@ export class PostgresPasswordThrottleStore implements PasswordThrottleStore {
       );
       await sweepThrottle(client, now);
       const reservation = result.rows[0];
-      if (reservation) return { allowed: true, reservation };
+      if (reservation) {
+        this.#refundable.set(reservation, key);
+        return { allowed: true, reservation };
+      }
       // ON CONFLICT holds the row lock even when its WHERE skips the update.
       const { rows } = await client.query<{ blocked_until: Date }>(
         `select greatest(blocked_until,
@@ -508,12 +511,16 @@ export class PostgresPasswordThrottleStore implements PasswordThrottleStore {
   }
 
   async refund(
-    address: string | EmailAddress,
+    address: EmailAddress,
     reservation: PasswordReservation,
   ): Promise<void> {
+    const key = this.#key(address);
+    if (this.#refundable.get(reservation) !== key) return;
+    // Consume the reservation before yielding so concurrent refunds cannot reuse it.
+    this.#refundable.delete(reservation);
     // The daily deadline is derived from day_attempts. blocked_until stores
     // the short pause so it can survive a refund against only the daily count.
-    await this.pool.query(
+    await this.#pool.query(
       `update password_throttle set
          day_attempts = greatest(0, day_attempts - (day_started_at = $3)::int),
          attempts = greatest(0, attempts - (window_started_at = $4)::int),
@@ -521,7 +528,7 @@ export class PostgresPasswordThrottleStore implements PasswordThrottleStore {
            then null else blocked_until end
        where address_key = $1 and row_id = $2`,
       [
-        this.#key(address),
+        key,
         reservation.rowId,
         reservation.dayStartedAt,
         reservation.windowStartedAt,
@@ -530,12 +537,9 @@ export class PostgresPasswordThrottleStore implements PasswordThrottleStore {
     );
   }
 
-  async clearOnSuccess(
-    address: string | EmailAddress,
-    now: Date,
-  ): Promise<void> {
+  async clearOnSuccess(address: EmailAddress, now: Date): Promise<void> {
     const key = this.#key(address);
-    await inTransaction(this.pool, async (client) => {
+    await inTransaction(this.#pool, async (client) => {
       await client.query(
         "delete from password_throttle where address_key = $1",
         [key],

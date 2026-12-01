@@ -74,6 +74,7 @@ export function parseEmail(input: string): EmailAddress {
  * an address that does not parse.
  */
 export function comparableAddress(address: string | EmailAddress): string {
+  // Changes require a credential backfill because create/attach store values as given and byCredential uses this form.
   return typeof address === "string"
     ? parseEmail(address).value
     : address.value;
