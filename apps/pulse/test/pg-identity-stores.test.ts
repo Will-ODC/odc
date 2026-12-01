@@ -667,6 +667,8 @@ test(
       rows.map((row) => `${row.table_name}.${row.column_name}`),
       [
         "pending_claim.community",
+        "pending_claim.pending_password_binding",
+        "pending_claim.pending_password_hash",
         "pending_claim.used_at",
         "voter.community",
         "voter.sessions_valid_from",
@@ -728,7 +730,7 @@ test(
 );
 
 test(
-  "spending_a_link_deletes_the_database_row_and_keeps_a_hash_only_marker",
+  "spending_a_signup_link_deletes_the_database_row_and_keeps_a_hash_only_marker",
   { skip: databaseSkip },
   async (t) => {
     const pool = await migratedSchema(t);
@@ -737,11 +739,21 @@ test(
       tokenHash: "hash-private-address",
       kind: "email",
       subject: "private@example.test",
+      pendingPassword: { hash: "password-hash", binding: "cookie-hash" },
       community: null,
       proofEmailsOptIn: true,
       createdAt: AT,
       expiresAt: new Date(AT.getTime() + 15 * 60_000),
     });
+    for (const column of [
+      "pending_password_hash",
+      "pending_password_binding",
+    ]) {
+      await assert.rejects(
+        pool.query(`update pending_claim set ${column} = null`),
+        { code: "23514", constraint: "pending_claim_password_pair" },
+      );
+    }
     assert.equal(await store.markUsed("hash-private-address", AT), true);
     assert.deepEqual(
       (await pool.query("select * from pending_claim")).rows,

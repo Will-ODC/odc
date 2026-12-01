@@ -47,6 +47,43 @@ export function claimStoreConformance(
         assert.equal(await store.byTokenHash("hash-2"), undefined);
       });
 
+      test("round_trips_a_pending_password_and_caps_each_claim_kind_separately", async (t) => {
+        const store = await fresh(t);
+        const signup = claim({
+          tokenHash: "signup",
+          pendingPassword: { hash: "password-hash", binding: "cookie-hash" },
+        });
+        const link = claim();
+        assert.deepEqual(
+          await Promise.all([
+            store.putIfBelowCap(link, 1),
+            store.putIfBelowCap(signup, 1),
+          ]),
+          [true, true],
+        );
+        assert.deepEqual(await store.byTokenHash("signup"), signup);
+        assert.equal(
+          await store.putIfBelowCap({ ...signup, tokenHash: "signup-2" }, 1),
+          false,
+        );
+        assert.equal(
+          await store.putIfBelowCap({ ...link, tokenHash: "link-2" }, 1),
+          false,
+        );
+        const variant = link.subject.toUpperCase();
+        assert.deepEqual(await store.liveFor("email", variant, AT), [link]);
+        assert.deepEqual(await store.liveFor("email", variant, AT, "signup"), [
+          signup,
+        ]);
+        assert.equal(await store.markUsed("signup", AT), true);
+        assert.equal(await store.byTokenHash("signup"), undefined);
+        assert.equal(await store.wasUsed("signup"), true);
+        assert.deepEqual(
+          await store.liveFor("email", variant, AT, "signup"),
+          [],
+        );
+      });
+
       test("a_discarded_claim_neither_reads_back_nor_counts", async (t) => {
         // P4a: a link whose email the provider refused never left pulse, so
         // it must stop counting against the address's live-link cap.
