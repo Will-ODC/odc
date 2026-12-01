@@ -262,11 +262,11 @@ export class PostgresVoterStore implements VoterStore {
   async rehashPassword(
     voterId: string,
     verifiedHash: string,
-    password: VoterPassword,
+    newHash: string,
   ): Promise<boolean> {
     const { rowCount } = await this.#pool.query(
       "update voter_password set hash = $3 where voter_id = $1 and hash = $2",
-      [voterId, verifiedHash, password.hash],
+      [voterId, verifiedHash, newHash],
     );
     return rowCount === 1;
   }
@@ -309,32 +309,22 @@ export class PostgresClaimStore implements ClaimStore {
     this.#pool = pool;
   }
 
-  async put(claim: PendingClaim): Promise<void> {
-    await this.#put(claim);
-  }
-
   async putIfBelowCap(claim: PendingClaim, maxLive: number): Promise<boolean> {
-    return this.#put(claim, maxLive);
-  }
-
-  async #put(claim: PendingClaim, maxLive?: number): Promise<boolean> {
     const subject =
       claim.kind === "email" ? comparableAddress(claim.subject) : claim.subject;
     return inTransaction(this.#pool, async (client) => {
-      if (maxLive !== undefined) {
-        const cap = claimCap(claim);
-        // There may be no pending row yet to lock. Serialize capped writes for
-        // this subject and cap before counting, including across processes.
-        await client.query(
-          "select pg_advisory_xact_lock(hashtextextended($1, 0))",
-          [JSON.stringify(["pending_claim", claim.kind, subject, cap])],
-        );
-        const { rows } = await client.query<{ count: number }>(
-          `select count(*)::int as count from pending_claim where ${LIVE_CLAIMS}`,
-          [claim.kind, subject, claim.createdAt, cap === "signup"],
-        );
-        if ((rows[0]?.count ?? 0) >= maxLive) return false;
-      }
+      const cap = claimCap(claim);
+      // There may be no pending row yet to lock. Serialize capped writes for
+      // this subject and cap before counting, including across processes.
+      await client.query(
+        "select pg_advisory_xact_lock(hashtextextended($1, 0))",
+        [JSON.stringify(["pending_claim", claim.kind, subject, cap])],
+      );
+      const { rows } = await client.query<{ count: number }>(
+        `select count(*)::int as count from pending_claim where ${LIVE_CLAIMS}`,
+        [claim.kind, subject, claim.createdAt, cap === "signup"],
+      );
+      if ((rows[0]?.count ?? 0) >= maxLive) return false;
       // No server-clock dependency: this write supplies the same clock used
       // to decide whether a sign-in link is live.
       await client.query("delete from pending_claim where expires_at <= $1", [

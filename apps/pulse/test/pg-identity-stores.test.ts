@@ -106,15 +106,18 @@ test(
     // spends in one step answers true exactly once.
     const pool = await migratedSchema(t);
     const store = new PostgresClaimStore(pool);
-    await store.put({
-      tokenHash: "hash-1",
-      kind: "email",
-      subject: "ada@student.ubc.ca",
-      community: "ubc-students",
-      proofEmailsOptIn: false,
-      createdAt: AT,
-      expiresAt: new Date(AT.getTime() + 15 * 60_000),
-    });
+    await store.putIfBelowCap(
+      {
+        tokenHash: "hash-1",
+        kind: "email",
+        subject: "ada@student.ubc.ca",
+        community: "ubc-students",
+        proofEmailsOptIn: false,
+        createdAt: AT,
+        expiresAt: new Date(AT.getTime() + 15 * 60_000),
+      },
+      1,
+    );
 
     const hold = await pool.connect();
     try {
@@ -749,9 +752,9 @@ test(
       createdAt: AT,
       expiresAt,
     };
-    await store.put(claim);
+    assert.equal(await store.putIfBelowCap(claim, 1), true);
     const hold = await pool.connect();
-    let sweep: Promise<void> | undefined;
+    let sweep: Promise<boolean> | undefined;
     let spend: Promise<boolean> | undefined;
     try {
       await hold.query("begin");
@@ -761,18 +764,21 @@ test(
       const holdPid = await backendPid(hold);
       // Queue the sweep first, then a redeem that read the link earlier. The
       // lock waits prove the intended ordering instead of relying on sleeps.
-      sweep = store.put({
-        ...claim,
-        tokenHash: "new-link",
-        subject: "sam@student.ubc.ca",
-        createdAt: expiresAt,
-        expiresAt: new Date(expiresAt.getTime() + 15 * 60_000),
-      });
+      sweep = store.putIfBelowCap(
+        {
+          ...claim,
+          tokenHash: "new-link",
+          subject: "sam@student.ubc.ca",
+          createdAt: expiresAt,
+          expiresAt: new Date(expiresAt.getTime() + 15 * 60_000),
+        },
+        1,
+      );
       await until(async () => (await blockedBy(pool, holdPid)) >= 1);
       spend = store.markUsed("expired-link", AT);
       await until(async () => (await blockedBy(pool, holdPid)) >= 2);
       await hold.query("commit");
-      await sweep;
+      assert.equal(await sweep, true);
       assert.equal(await spend, false);
       assert.equal(await store.byTokenHash("expired-link"), undefined);
       assert.equal(await store.wasUsed("expired-link"), false);
@@ -791,16 +797,19 @@ test(
   async (t) => {
     const pool = await migratedSchema(t);
     const store = new PostgresClaimStore(pool);
-    await store.put({
-      tokenHash: "hash-private-address",
-      kind: "email",
-      subject: "private@example.test",
-      pendingPassword: { hash: "password-hash", binding: "cookie-hash" },
-      community: null,
-      proofEmailsOptIn: true,
-      createdAt: AT,
-      expiresAt: new Date(AT.getTime() + 15 * 60_000),
-    });
+    await store.putIfBelowCap(
+      {
+        tokenHash: "hash-private-address",
+        kind: "email",
+        subject: "private@example.test",
+        pendingPassword: { hash: "password-hash", binding: "cookie-hash" },
+        community: null,
+        proofEmailsOptIn: true,
+        createdAt: AT,
+        expiresAt: new Date(AT.getTime() + 15 * 60_000),
+      },
+      1,
+    );
     for (const column of [
       "pending_password_hash",
       "pending_password_binding",

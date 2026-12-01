@@ -20,6 +20,14 @@ function claim(overrides: Partial<PendingClaim> = {}): PendingClaim {
   };
 }
 
+// Fixtures in this suite use up to three live links for one subject.
+async function insertClaim(
+  store: ClaimStore,
+  pending: PendingClaim,
+): Promise<void> {
+  assert.equal(await store.putIfBelowCap(pending, 3), true);
+}
+
 /**
  * What every `ClaimStore` must do, whatever keeps its rows.
  *
@@ -42,7 +50,7 @@ export function claimStoreConformance(
         // An unused claim comes back with no `usedAt` key at all.
         const store = await fresh(t);
         const stored = claim({ proofEmailsOptIn: true });
-        await store.put(stored);
+        await insertClaim(store, stored);
         assert.deepEqual(await store.byTokenHash("hash-1"), stored);
         assert.equal(await store.byTokenHash("hash-2"), undefined);
       });
@@ -88,8 +96,8 @@ export function claimStoreConformance(
         // P4a: a link whose email the provider refused never left pulse, so
         // it must stop counting against the address's live-link cap.
         const store = await fresh(t);
-        await store.put(claim());
-        await store.put(claim({ tokenHash: "hash-2" }));
+        await insertClaim(store, claim());
+        await insertClaim(store, claim({ tokenHash: "hash-2" }));
         await store.discard("hash-1");
         assert.equal(await store.byTokenHash("hash-1"), undefined);
         const live = await store.liveFor("email", "ada@student.ubc.ca", AT);
@@ -101,14 +109,14 @@ export function claimStoreConformance(
 
       test("discarding_a_claim_that_is_not_there_changes_nothing", async (t) => {
         const store = await fresh(t);
-        await store.put(claim());
+        await insertClaim(store, claim());
         await store.discard("hash-404");
         assert.deepEqual(await store.byTokenHash("hash-1"), claim());
       });
 
       test("discard_keeps_the_hash_only_record_that_a_link_was_used", async (t) => {
         const store = await fresh(t);
-        await store.put(claim());
+        await insertClaim(store, claim());
         assert.equal(await store.markUsed("hash-1", AT), true);
         await store.discard("hash-1");
         assert.equal(await store.byTokenHash("hash-1"), undefined);
@@ -121,7 +129,7 @@ export function claimStoreConformance(
         // the voter. Null, not undefined or "", through every read.
         const store = await fresh(t);
         const stored = claim({ subject: "jo@gmail.com", community: null });
-        await store.put(stored);
+        await insertClaim(store, stored);
         assert.deepEqual(await store.byTokenHash("hash-1"), stored);
 
         const live = await store.liveFor("email", "jo@gmail.com", AT);
@@ -134,7 +142,7 @@ export function claimStoreConformance(
 
       test("spending_a_link_deletes_its_pending_data_and_keeps_only_its_hash", async (t) => {
         const store = await fresh(t);
-        await store.put(claim());
+        await insertClaim(store, claim());
         assert.equal(await store.wasUsed("hash-1"), false);
         assert.equal(await store.markUsed("hash-1", AT), true);
         assert.equal(await store.byTokenHash("hash-1"), undefined);
@@ -144,14 +152,16 @@ export function claimStoreConformance(
 
       test("the_next_write_sweeps_expired_claims_for_all_subjects_at_the_boundary", async (t) => {
         const store = await fresh(t);
-        await store.put(claim({ tokenHash: "expired" }));
-        await store.put(
+        await insertClaim(store, claim({ tokenHash: "expired" }));
+        await insertClaim(
+          store,
           claim({
             tokenHash: "still-live",
             expiresAt: new Date(LATER.getTime() + 1),
           }),
         );
-        await store.put(
+        await insertClaim(
+          store,
           claim({
             tokenHash: "new",
             subject: "other@example.test",
@@ -167,16 +177,17 @@ export function claimStoreConformance(
 
       test("purge_removes_expired_pending_and_old_used_rows_but_keeps_live_rows", async (t) => {
         const store = await fresh(t);
-        await store.put(claim({ tokenHash: "expired" }));
-        await store.put(
+        await insertClaim(store, claim({ tokenHash: "expired" }));
+        await insertClaim(
+          store,
           claim({
             tokenHash: "live",
             expiresAt: new Date(LATER.getTime() + 1),
           }),
         );
-        await store.put(claim({ tokenHash: "old-used" }));
-        await store.put(claim({ tokenHash: "recent-used" }));
+        await insertClaim(store, claim({ tokenHash: "old-used" }));
         assert.equal(await store.markUsed("old-used", AT), true);
+        await insertClaim(store, claim({ tokenHash: "recent-used" }));
         assert.equal(
           await store.markUsed("recent-used", new Date(AT.getTime() + 1)),
           true,
@@ -192,7 +203,7 @@ export function claimStoreConformance(
 
       test("an_expired_claim_cannot_be_spent_even_before_the_next_sweep", async (t) => {
         const store = await fresh(t);
-        await store.put(claim());
+        await insertClaim(store, claim());
         assert.equal(await store.markUsed("hash-1", LATER), false);
         assert.equal(await store.wasUsed("hash-1"), false);
       });
@@ -208,7 +219,7 @@ export function claimStoreConformance(
         // ClaimService relies on this answer, not on a read taken before it —
         // that read is what two simultaneous clicks both get wrong.
         const store = await fresh(t);
-        await store.put(claim());
+        await insertClaim(store, claim());
         const first = new Date(AT.getTime() + 60_000);
         assert.equal(await store.markUsed("hash-1", first), true);
         assert.equal(
@@ -221,13 +232,17 @@ export function claimStoreConformance(
 
       test("live_links_are_the_unused_unexpired_ones_for_that_address", async (t) => {
         const store = await fresh(t);
-        await store.put(claim({ tokenHash: "live" }));
-        await store.put(claim({ tokenHash: "used" }));
+        await insertClaim(store, claim({ tokenHash: "live" }));
+        await insertClaim(store, claim({ tokenHash: "used" }));
         await store.markUsed("used", AT);
         // Expiring exactly now counts as expired: `ClaimService` refuses a link
         // whose `expiresAt <= now`, so calling it live would disagree with it.
-        await store.put(claim({ tokenHash: "expired-now", expiresAt: AT }));
-        await store.put(
+        await insertClaim(
+          store,
+          claim({ tokenHash: "expired-now", expiresAt: AT }),
+        );
+        await insertClaim(
+          store,
           claim({ tokenHash: "other-address", subject: "sam@student.ubc.ca" }),
         );
 
@@ -242,7 +257,7 @@ export function claimStoreConformance(
         // P8 (ADR-0033): a link proves a credential of some kind, and the
         // address it was sent to is that credential's subject.
         const store = await fresh(t);
-        await store.put(claim());
+        await insertClaim(store, claim());
         const stored = await store.byTokenHash("hash-1");
         assert.equal(stored?.kind, "email");
         assert.equal(stored?.subject, "ada@student.ubc.ca");
@@ -253,8 +268,8 @@ export function claimStoreConformance(
         // half is read through the lookup: the same subject under a kind that
         // is not `email` has no live links.
         const store = await fresh(t);
-        await store.put(claim({ tokenHash: "one" }));
-        await store.put(claim({ tokenHash: "two" }));
+        await insertClaim(store, claim({ tokenHash: "one" }));
+        await insertClaim(store, claim({ tokenHash: "two" }));
         assert.deepEqual(
           (await store.liveFor("email", "ada@student.ubc.ca", AT))
             .map((c) => c.tokenHash)

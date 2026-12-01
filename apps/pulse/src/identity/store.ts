@@ -241,7 +241,7 @@ export interface VoterStore {
   rehashPassword(
     voterId: string,
     verifiedHash: string,
-    password: VoterPassword,
+    newHash: string,
   ): Promise<boolean>;
   deletePassword(voterId: string): Promise<void>;
   /** Change the opt-in. The one field about a voter that is theirs to change. */
@@ -251,7 +251,6 @@ export interface VoterStore {
 }
 
 export interface ClaimStore {
-  put(claim: PendingClaim): Promise<void>;
   /** Check the claim's cap and write atomically. False means the cap was full. */
   putIfBelowCap(claim: PendingClaim, maxLive: number): Promise<boolean>;
   byTokenHash(tokenHash: string): Promise<PendingClaim | undefined>;
@@ -514,12 +513,12 @@ export class InMemoryVoterStore implements VoterStore {
   async rehashPassword(
     voterId: string,
     verifiedHash: string,
-    password: VoterPassword,
+    newHash: string,
   ): Promise<boolean> {
     return this.exclusive(async () => {
       const current = this.#passwords.get(voterId);
       if (!current || current.hash !== verifiedHash) return false;
-      this.#passwords.set(voterId, { ...current, hash: password.hash });
+      this.#passwords.set(voterId, { ...current, hash: newHash });
       return true;
     });
   }
@@ -589,20 +588,11 @@ export class InMemoryClaimStore implements ClaimStore {
   readonly #claims = new Map<string, PendingClaim>();
   readonly #used = new Map<string, Date>();
 
-  async put(claim: PendingClaim): Promise<void> {
-    this.#put(claim);
-  }
-
   async putIfBelowCap(claim: PendingClaim, maxLive: number): Promise<boolean> {
-    return this.#put(claim, maxLive);
-  }
-
-  #put(claim: PendingClaim, maxLive?: number): boolean {
     claim = structuredClone(claim);
     if (claim.kind === "email")
       claim.subject = comparableAddress(claim.subject);
     if (
-      maxLive !== undefined &&
       this.#liveFor(claim.kind, claim.subject, claim.createdAt, claimCap(claim))
         .length >= maxLive
     )

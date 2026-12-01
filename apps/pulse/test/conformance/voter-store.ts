@@ -109,20 +109,20 @@ export function voterStoreConformance(
       test("rehashes_only_if_the_verified_hash_is_current_and_preserves_set_at", async (t) => {
         const store = await fresh(t);
         await store.create(voter(), email());
-        const rehash = { hash: "rehashed", setAt: new Date(AT.getTime() + 1) };
+        const newHash = "rehashed";
         const changed = { hash: "changed", setAt: AT };
         await store.upsertPassword("voter-1", { hash: "original", setAt: AT });
         assert.equal(
-          await store.rehashPassword("voter-1", "original", rehash),
+          await store.rehashPassword("voter-1", "original", newHash),
           true,
         );
         assert.deepEqual(await store.getPassword("voter-1"), {
-          hash: rehash.hash,
+          hash: newHash,
           setAt: AT,
         });
         await store.upsertPassword("voter-1", changed);
         assert.equal(
-          await store.rehashPassword("voter-1", rehash.hash, rehash),
+          await store.rehashPassword("voter-1", newHash, "stale-rehash"),
           false,
         );
         assert.deepEqual(await store.getPassword("voter-1"), changed);
