@@ -77,6 +77,72 @@ export function voterStoreConformance(
         assert.equal(await store.byId("nobody"), undefined);
       });
 
+      test("upserts_and_deletes_a_password_for_an_email_voter", async (t) => {
+        const store = await fresh(t);
+        await store.create(voter(), email());
+        assert.equal(await store.getPassword("voter-1"), undefined);
+        const first = { hash: "hash-1", setAt: AT };
+        assert.equal(await store.upsertPassword("voter-1", first), true);
+        assert.deepEqual(await store.getPassword("voter-1"), first);
+        const second = { hash: "hash-2", setAt: new Date(AT.getTime() + 1) };
+        assert.equal(await store.upsertPassword("voter-1", second), true);
+        assert.deepEqual(await store.getPassword("voter-1"), second);
+        await store.deletePassword("voter-1");
+        await store.deletePassword("voter-1");
+        assert.equal(await store.getPassword("voter-1"), undefined);
+      });
+
+      test("reads_the_password_with_its_current_session_generation", async (t) => {
+        const store = await fresh(t);
+        await store.create(voter(), email());
+        const password = { hash: "hash-1", setAt: AT };
+        await store.upsertPassword("voter-1", password);
+        const snapshot = await store.getPasswordWithGeneration("voter-1");
+        await store.advanceSessionGeneration("voter-1");
+        assert.deepEqual(snapshot, { ...password, sessionGeneration: 0 });
+        assert.deepEqual(await store.getPasswordWithGeneration("voter-1"), {
+          ...password,
+          sessionGeneration: 1,
+        });
+      });
+
+      test("rehashes_only_if_the_verified_hash_is_current_and_preserves_set_at", async (t) => {
+        const store = await fresh(t);
+        await store.create(voter(), email());
+        const newHash = "rehashed";
+        const changed = { hash: "changed", setAt: AT };
+        await store.upsertPassword("voter-1", { hash: "original", setAt: AT });
+        assert.equal(
+          await store.rehashPassword("voter-1", "original", newHash),
+          true,
+        );
+        assert.deepEqual(await store.getPassword("voter-1"), {
+          hash: newHash,
+          setAt: AT,
+        });
+        await store.upsertPassword("voter-1", changed);
+        assert.equal(
+          await store.rehashPassword("voter-1", newHash, "stale-rehash"),
+          false,
+        );
+        assert.deepEqual(await store.getPassword("voter-1"), changed);
+      });
+
+      test("only_detaching_the_last_email_drops_the_password", async (t) => {
+        const store = await fresh(t);
+        const alternate = email("alternate@example.test");
+        const primary = email();
+        await store.create(voter(), [primary, alternate, google()]);
+        const password = { hash: "hash-1", setAt: AT };
+        await store.upsertPassword("voter-1", password);
+        await store.detach("voter-1", "email", alternate.value);
+        assert.deepEqual(await store.getPassword("voter-1"), password);
+        await store.detach("voter-1", "email", primary.value);
+        assert.equal(await store.getPassword("voter-1"), undefined);
+        assert.equal(await store.upsertPassword("voter-1", password), false);
+        assert.equal(await store.getPassword("voter-1"), undefined);
+      });
+
       test("a_voter_reads_back_its_address_from_its_credential", async (t) => {
         // P8 (ADR-0033): the address is a credential the voter holds, not a
         // column of the voter, and `/api/me` still shows it — so every read

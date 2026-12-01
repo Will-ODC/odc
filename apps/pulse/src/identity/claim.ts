@@ -68,8 +68,7 @@ export const USED_CLAIM_MARGIN_MS = 5 * 60 * 1000;
 
 /**
  * Claiming an identity in pulse: enter an email, click the link it sends, and
- * you can vote. There is no password, because there is nothing here worth
- * protecting with one — the email itself is the whole proof.
+ * you can vote. Holding the mailbox is the proof this link provides.
  *
  * **Anyone with a working address gets in** (ADR-0030). The domain decides
  * only which community, if any, the person is recorded under: a domain that
@@ -159,9 +158,6 @@ export class ClaimService {
     }
 
     const now = this.#clock();
-    const live = await this.#claims.liveFor("email", email.value, now);
-    if (live.length >= this.#maxLive) return { status: "too_many_requests" };
-
     const token = this.#newToken();
     const claim: PendingClaim = {
       tokenHash: hashToken(token),
@@ -172,7 +168,8 @@ export class ClaimService {
       createdAt: now,
       expiresAt: new Date(now.getTime() + this.#ttlMs),
     };
-    await this.#claims.put(claim);
+    if (!(await this.#claims.putIfBelowCap(claim, this.#maxLive)))
+      return { status: "too_many_requests" };
     const link = this.#linkFor(token);
     try {
       await this.#mailer.sendClaimLink(email.value, link);

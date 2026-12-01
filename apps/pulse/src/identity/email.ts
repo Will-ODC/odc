@@ -70,10 +70,15 @@ export function parseEmail(input: string): EmailAddress {
  *
  * Today it is `parseEmail`'s normalized value. When ADR-0051 step 4 lands,
  * the Gmail canonical form (dots and `+tag` removed, `googlemail.com` read as
- * `gmail.com`) changes here and nowhere else. Throws `InvalidEmailError` for
+ * `gmail.com`) becomes the comparison key. Throws `InvalidEmailError` for
  * an address that does not parse.
  */
 export function comparableAddress(address: string | EmailAddress): string {
+  // Changes require a credential backfill because create/attach store values
+  // as given and byCredential uses this form. pending_claim.subject is also
+  // stored in comparableAddress form today. When ADR-0051 step 4 canonicalizes
+  // Gmail addresses here, separate the claim comparison key from the stored
+  // address so redeem can still use the address that received the link.
   return typeof address === "string"
     ? parseEmail(address).value
     : address.value;

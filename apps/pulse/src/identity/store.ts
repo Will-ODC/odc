@@ -3,6 +3,12 @@
  * Postgres versions replace the classes and leave the claim flow untouched.
  */
 
+import { createHmac, hkdfSync, randomUUID } from "node:crypto";
+import {
+  comparableAddress,
+  InvalidEmailError,
+  type EmailAddress,
+} from "./email.js";
 import {
   assuranceOfAll,
   parseCredentialKind,
@@ -87,6 +93,61 @@ export interface PendingClaim {
   expiresAt: Date;
   /** Legacy rows only: upgraded into a hash-only spent-link marker. */
   usedAt?: Date;
+  /** The password hash and SHA-256 of the signup cookie travel together. */
+  pendingPassword?: { hash: string; binding: string };
+}
+
+export type ClaimCap = "link" | "signup";
+
+export function claimCap(claim: PendingClaim): ClaimCap {
+  return claim.pendingPassword === undefined ? "link" : "signup";
+}
+
+export interface VoterPassword {
+  hash: string;
+  setAt: Date;
+}
+
+export interface VoterPasswordSnapshot extends VoterPassword {
+  sessionGeneration: number;
+}
+
+export interface PasswordReservation {
+  rowId: string;
+  windowStartedAt: Date;
+  dayStartedAt: Date;
+}
+
+export type PasswordAttempt =
+  | { allowed: true; reservation: PasswordReservation }
+  | { allowed: false; blockedUntil: Date };
+
+export interface PasswordThrottleStore {
+  /** Reserve an attempt before hashing. Paused requests cannot extend a pause. */
+  recordAttempt(address: EmailAddress, now: Date): Promise<PasswordAttempt>;
+  /** Refund an admitted reservation once on the store that issued it. */
+  refund(
+    address: EmailAddress,
+    reservation: PasswordReservation,
+  ): Promise<void>;
+  clearOnSuccess(address: EmailAddress, now: Date): Promise<void>;
+}
+
+export const PASSWORD_WINDOW_MS = 15 * 60_000;
+export const PASSWORD_DAY_MS = 24 * 60 * 60_000;
+export const PASSWORD_WINDOW_LIMIT = 5;
+export const PASSWORD_DAY_LIMIT = 20;
+
+export function derivePasswordThrottleKey(sessionSecret: string): Buffer {
+  return Buffer.from(
+    hkdfSync("sha256", sessionSecret, "", "pulse/password-throttle/v1", 32),
+  );
+}
+
+export function passwordThrottleKey(sessionSecret: string) {
+  const key = derivePasswordThrottleKey(sessionSecret);
+  return (address: EmailAddress): string =>
+    createHmac("sha256", key).update(comparableAddress(address)).digest("hex");
 }
 
 /**
@@ -170,6 +231,19 @@ export interface VoterStore {
     kind: CredentialKind,
     value: string,
   ): Promise<Voter | undefined>;
+  getPassword(voterId: string): Promise<VoterPassword | undefined>;
+  /** Read before verifying and use this generation when issuing the session. */
+  getPasswordWithGeneration(
+    voterId: string,
+  ): Promise<VoterPasswordSnapshot | undefined>;
+  /** False when the voter has no email credential, including an unknown voter. */
+  upsertPassword(voterId: string, password: VoterPassword): Promise<boolean>;
+  rehashPassword(
+    voterId: string,
+    verifiedHash: string,
+    newHash: string,
+  ): Promise<boolean>;
+  deletePassword(voterId: string): Promise<void>;
   /** Change the opt-in. The one field about a voter that is theirs to change. */
   setProofEmails(id: string, optIn: boolean): Promise<Voter | undefined>;
   /** Atomically revoke every session in the current generation. */
@@ -177,7 +251,8 @@ export interface VoterStore {
 }
 
 export interface ClaimStore {
-  put(claim: PendingClaim): Promise<void>;
+  /** Check the claim's cap and write atomically. False means the cap was full. */
+  putIfBelowCap(claim: PendingClaim, maxLive: number): Promise<boolean>;
   byTokenHash(tokenHash: string): Promise<PendingClaim | undefined>;
   /** Hash-only replay marker: no address or other claim data is retained. */
   wasUsed(tokenHash: string): Promise<boolean>;
@@ -187,11 +262,12 @@ export interface ClaimStore {
    * and remembering the hash are atomic: two clicks cannot both spend it.
    */
   markUsed(tokenHash: string, usedAt: Date): Promise<boolean>;
-  /** Outstanding, unexpired links for one subject — used to throttle requests. */
+  /** Outstanding, unexpired claims in one cap. The default counts ordinary links. */
   liveFor(
     kind: CredentialKind,
     subject: string,
     now: Date,
+    cap?: ClaimCap,
   ): Promise<readonly PendingClaim[]>;
   /**
    * Forget a link nobody can ever hold: its email was refused by the provider,
@@ -283,6 +359,7 @@ function compareBytes(a: string, b: string): number {
 }
 
 export class InMemoryVoterStore implements VoterStore {
+  readonly #passwords = new Map<string, VoterPassword>();
   readonly #byId = new Map<string, NewVoter>();
   /** `kind`, `value` -> voter id: the uniqueness `voter_credential` keys on. */
   readonly #holder = new Map<string, string>();
@@ -303,7 +380,9 @@ export class InMemoryVoterStore implements VoterStore {
     kind: CredentialKind,
     value: string,
   ): Promise<Voter | undefined> {
-    const id = this.#holder.get(credentialKey(kind, value));
+    const id = this.#holder.get(
+      credentialKey(kind, credentialLookupValue(kind, value)),
+    );
     return id === undefined ? undefined : this.#read(id);
   }
 
@@ -385,13 +464,62 @@ export class InMemoryVoterStore implements VoterStore {
         throw new CredentialNotHeldError(kind);
       const held = this.#held.get(voterId) ?? [];
       if (held.length <= 1) throw new LastCredentialError(kind);
-      this.#held.set(
-        voterId,
-        held.filter((c) => !(c.kind === kind && c.value === value)),
+      const remaining = held.filter(
+        (c) => !(c.kind === kind && c.value === value),
       );
+      this.#held.set(voterId, remaining);
+      if (kind === "email" && emailOfAll(remaining) === null)
+        this.#passwords.delete(voterId);
       this.#holder.delete(key);
       this.#recompute(voterId);
       return this.#read(voterId);
+    });
+  }
+
+  async getPassword(voterId: string): Promise<VoterPassword | undefined> {
+    const password = this.#passwords.get(voterId);
+    return password && structuredClone(password);
+  }
+
+  async getPasswordWithGeneration(
+    voterId: string,
+  ): Promise<VoterPasswordSnapshot | undefined> {
+    const password = this.#passwords.get(voterId);
+    const voter = this.#byId.get(voterId);
+    if (!password || !voter) return undefined;
+    return {
+      ...structuredClone(password),
+      sessionGeneration: voter.sessionGeneration ?? 0,
+    };
+  }
+
+  async upsertPassword(
+    voterId: string,
+    password: VoterPassword,
+  ): Promise<boolean> {
+    return this.exclusive(async () => {
+      if (this.#read(voterId)?.email == null) return false;
+      this.#passwords.set(voterId, structuredClone(password));
+      return true;
+    });
+  }
+
+  async deletePassword(voterId: string): Promise<void> {
+    await this.exclusive(async () => {
+      this.#passwords.delete(voterId);
+    });
+  }
+
+  async rehashPassword(
+    voterId: string,
+    verifiedHash: string,
+    newHash: string,
+  ): Promise<boolean> {
+    return this.exclusive(async () => {
+      const current = this.#passwords.get(voterId);
+      if (!current || current.hash !== verifiedHash) return false;
+      this.#passwords.set(voterId, { ...current, hash: newHash });
+      return true;
     });
   }
 
@@ -432,6 +560,20 @@ export class InMemoryVoterStore implements VoterStore {
   }
 }
 
+/** Older callers can supply opaque credential values. Preserve exact lookup for those. */
+export function credentialLookupValue(
+  kind: CredentialKind,
+  value: string,
+): string {
+  if (kind !== "email") return value;
+  try {
+    return comparableAddress(value);
+  } catch (error) {
+    if (error instanceof InvalidEmailError) return value;
+    throw error;
+  }
+}
+
 /** JSON of the pair, so no choice of value can collide with another pair. */
 function credentialKey(kind: CredentialKind, value: string): string {
   return JSON.stringify([kind, value]);
@@ -446,16 +588,26 @@ export class InMemoryClaimStore implements ClaimStore {
   readonly #claims = new Map<string, PendingClaim>();
   readonly #used = new Map<string, Date>();
 
-  async put(claim: PendingClaim): Promise<void> {
+  async putIfBelowCap(claim: PendingClaim, maxLive: number): Promise<boolean> {
+    claim = structuredClone(claim);
+    if (claim.kind === "email")
+      claim.subject = comparableAddress(claim.subject);
+    if (
+      this.#liveFor(claim.kind, claim.subject, claim.createdAt, claimCap(claim))
+        .length >= maxLive
+    )
+      return false;
     // A sign-in-link write sweeps expired rows for every address. The same
     // application clock that dates this link defines the expiry boundary.
     for (const [hash, pending] of this.#claims)
       if (pending.expiresAt <= claim.createdAt) this.#claims.delete(hash);
     this.#claims.set(claim.tokenHash, claim);
+    return true;
   }
 
   async byTokenHash(tokenHash: string): Promise<PendingClaim | undefined> {
-    return this.#claims.get(tokenHash);
+    const claim = this.#claims.get(tokenHash);
+    return claim && structuredClone(claim);
   }
 
   async wasUsed(tokenHash: string): Promise<boolean> {
@@ -490,13 +642,121 @@ export class InMemoryClaimStore implements ClaimStore {
     kind: CredentialKind,
     subject: string,
     now: Date,
+    cap: ClaimCap = "link",
   ): Promise<readonly PendingClaim[]> {
+    return this.#liveFor(kind, subject, now, cap).map((claim) =>
+      structuredClone(claim),
+    );
+  }
+
+  #liveFor(kind: CredentialKind, subject: string, now: Date, cap: ClaimCap) {
+    const comparable = kind === "email" ? comparableAddress(subject) : subject;
     return [...this.#claims.values()].filter(
       (c) =>
         c.kind === kind &&
-        c.subject === subject &&
+        c.subject === comparable &&
+        claimCap(c) === cap &&
         c.usedAt === undefined &&
         c.expiresAt > now,
     );
+  }
+}
+
+interface ThrottleRow {
+  rowId: string;
+  attempts: number;
+  windowStartedAt: number;
+  dayAttempts: number;
+  dayStartedAt: number;
+  blockedUntil: number;
+}
+
+export class InMemoryPasswordThrottleStore implements PasswordThrottleStore {
+  readonly #rows = new Map<string, ThrottleRow>();
+  readonly #refundable = new WeakMap<PasswordReservation, string>();
+  readonly #key: ReturnType<typeof passwordThrottleKey>;
+
+  constructor(sessionSecret: string) {
+    this.#key = passwordThrottleKey(sessionSecret);
+  }
+
+  async recordAttempt(
+    address: EmailAddress,
+    at: Date,
+  ): Promise<PasswordAttempt> {
+    const key = this.#key(address);
+    const now = at.getTime();
+    this.#sweep(now);
+    const row = this.#rows.get(key) ?? {
+      rowId: randomUUID(),
+      attempts: 0,
+      windowStartedAt: now,
+      dayAttempts: 0,
+      dayStartedAt: now,
+      blockedUntil: -Infinity,
+    };
+    const blockedUntil = Math.max(
+      row.blockedUntil,
+      row.dayAttempts >= PASSWORD_DAY_LIMIT
+        ? row.dayStartedAt + PASSWORD_DAY_MS
+        : -Infinity,
+    );
+    if (blockedUntil > now)
+      return { allowed: false, blockedUntil: new Date(blockedUntil) };
+    if (row.windowStartedAt <= now - PASSWORD_WINDOW_MS) {
+      row.windowStartedAt = now;
+      row.attempts = 0;
+    }
+    if (row.dayStartedAt <= now - PASSWORD_DAY_MS) {
+      row.dayStartedAt = now;
+      row.dayAttempts = 0;
+    }
+    row.attempts++;
+    row.dayAttempts++;
+    row.blockedUntil =
+      row.attempts >= PASSWORD_WINDOW_LIMIT
+        ? now + PASSWORD_WINDOW_MS
+        : -Infinity;
+    this.#rows.set(key, row);
+    const reservation = {
+      rowId: row.rowId,
+      windowStartedAt: new Date(row.windowStartedAt),
+      dayStartedAt: new Date(row.dayStartedAt),
+    };
+    this.#refundable.set(reservation, key);
+    return { allowed: true, reservation };
+  }
+
+  async refund(
+    address: EmailAddress,
+    reservation: PasswordReservation,
+  ): Promise<void> {
+    const key = this.#key(address);
+    if (this.#refundable.get(reservation) !== key) return;
+    this.#refundable.delete(reservation);
+    const row = this.#rows.get(key);
+    if (!row || row.rowId !== reservation.rowId) return;
+    if (row.dayStartedAt === reservation.dayStartedAt.getTime())
+      row.dayAttempts = Math.max(0, row.dayAttempts - 1);
+    if (row.windowStartedAt === reservation.windowStartedAt.getTime()) {
+      row.attempts = Math.max(0, row.attempts - 1);
+      if (row.attempts < PASSWORD_WINDOW_LIMIT) row.blockedUntil = -Infinity;
+    }
+  }
+
+  async clearOnSuccess(address: EmailAddress, at: Date): Promise<void> {
+    this.#rows.delete(this.#key(address));
+    this.#sweep(at.getTime());
+  }
+
+  #sweep(now: number): void {
+    for (const [key, row] of this.#rows) {
+      if (
+        row.dayStartedAt < now - PASSWORD_DAY_MS &&
+        row.windowStartedAt <= now - PASSWORD_WINDOW_MS &&
+        row.blockedUntil <= now
+      )
+        this.#rows.delete(key);
+    }
   }
 }
