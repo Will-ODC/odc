@@ -203,6 +203,9 @@ it("scrolls the posted notice with its question, loading and loaded (#500)", asy
   expect(column.firstElementChild).toBe(notice);
   expect(column.contains(heading)).toBe(true);
   expect(column.closest(".conversation__question")).not.toBeNull();
+  // Only the question slides in as it arrives, never the notice over it.
+  expect(heading.closest(".conversation__arrive")).not.toBeNull();
+  expect(notice.closest(".conversation__arrive")).toBeNull();
 });
 
 it("focuses the page when the posted notice closes before its question loads", async () => {

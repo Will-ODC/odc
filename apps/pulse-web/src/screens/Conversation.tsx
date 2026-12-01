@@ -451,6 +451,8 @@ export function Conversation({
           onSent={sent}
           onGo={go}
           myVotesPlace={place}
+          // Accepted: the notice starts afresh when Question's key changes
+          // (sign-out, Forget) or LoadedQuestion's does (Try again).
           postedNotice={
             posted && at === pollId ? (
               <PostedBanner
@@ -776,24 +778,28 @@ function LoadedQuestion({
       <div className="conversation__scroll" ref={scrollRef}>
         <div className="conversation__column">
           {postedNotice}
-          {page}
-          {live ? (
-            <LiveCard
-              key={ballotOwner || loaded.value.id}
-              api={api}
-              poll={loaded.value}
-              {...(visibleSaved ? { saved: visibleSaved } : {})}
-              identity={identity}
-              onRemembered={onRemembered}
-              onReadBack={onReadBack}
-              onSent={onSent}
-              onGo={onGo}
-              myVotesPlace={myVotesPlace}
-              wide={wide}
-              renderPage={renderPage}
-              swipeTo={swipeTo}
-            />
-          ) : null}
+          {/* The question, which slides in when it arrives; the notice
+              above it stays put. */}
+          <div className="conversation__arrive">
+            {page}
+            {live ? (
+              <LiveCard
+                key={ballotOwner || loaded.value.id}
+                api={api}
+                poll={loaded.value}
+                {...(visibleSaved ? { saved: visibleSaved } : {})}
+                identity={identity}
+                onRemembered={onRemembered}
+                onReadBack={onReadBack}
+                onSent={onSent}
+                onGo={onGo}
+                myVotesPlace={myVotesPlace}
+                wide={wide}
+                renderPage={renderPage}
+                swipeTo={swipeTo}
+              />
+            ) : null}
+          </div>
         </div>
       </div>
       <div className="conversation__dock-slot" ref={setDockSlot} />

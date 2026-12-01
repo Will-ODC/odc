@@ -68,6 +68,25 @@ it("a left swipe over an answered question opens the next one, like Next questio
   await waitFor(() => expect(document.activeElement).toBe(next));
 });
 
+it("a left swipe that starts on the closed phone sheet opens the next question too", async () => {
+  // The sheet is drawn beside the scroll area (a portal); the swipe still
+  // reaches the page's handlers.
+  const first = poll({ next: [null, "parks"] });
+  const parks = poll({ id: "parks", question: "More parks?" });
+  history.replaceState(null, "", "/?poll=ads-free");
+  render(<App api={stubApi({ poll: graph([first, parks]), cast: castYes })} />);
+  const user = userEvent.setup();
+  await main().findByRole("heading", { name: first.question, level: 1 });
+  await user.click(main().getByRole("radio", { name: "Yes" }));
+  await user.click(main().getByRole("button", { name: "Submit" }));
+  await main().findByRole("button", { name: "Next question" });
+  // jsdom has no matchMedia: the phone layout, its sheet closed to a button.
+  const sheet = within(screen.getByRole("complementary", { name: "Voting" }));
+  swipeLeft(sheet.getByRole("button", { name: "Change my answer" }));
+  await main().findByRole("heading", { name: parks.question, level: 1 });
+  expect(location.search).toBe("?poll=parks");
+});
+
 it("fades in a question reached with Back, and slides in the next one again after (#560)", async () => {
   const first = poll({ next: [null, "parks"] });
   const parks = poll({ id: "parks", question: "More parks?" });
