@@ -183,9 +183,10 @@ Facts that shape this ADR:
      `is_address`: a password containing the account's whole address, or its
      local part when that is at least 4 code points (a shorter one, such as
      "kim", would refuse too many unrelated passwords). Refused,
-     `has_site_name`: a password containing `pulse` or `onlinedemocracy`,
-     inside longer words too ("impulse"). Matching only, never hashing, uses
-     a folded form: NFKC, lower case, NFKC again, with
+     `has_site_name`: a password containing `pulse`, `onlinedemocracy` or
+     `online democracy`, inside longer words too ("impulse"). Matching only,
+     never hashing, uses a folded form: NFKC (so a no-break space is a
+     space), lower case, NFKC again, with
      `Default_Ignorable_Code_Point` characters (zero-width spaces and
      joiners, soft hyphens) removed, so "ＰＵＬＳＥ", "pulſe" and "pul" +
      U+200B + "se" all contain "pulse".
