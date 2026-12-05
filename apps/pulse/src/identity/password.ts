@@ -47,9 +47,7 @@ export type PasswordRule =
 /** The one plain line each refusal says (decision 4). */
 export const PASSWORD_RULE_MESSAGES: Readonly<Record<PasswordRule, string>> = {
   too_short: `Use at least ${MIN_PASSWORD_LENGTH} characters.`,
-  // Not worded in ADR-0052; it names only the limit.
   too_long: `Use at most ${MAX_PASSWORD_LENGTH} characters.`,
-  // Placeholder until the ADR amendment words it.
   invalid_character: "Use letters, numbers, symbols or spaces only.",
   too_common: "That password is too common. Choose another.",
   // Security audit 2026-11-30, S4: the address is looked for anywhere in the
