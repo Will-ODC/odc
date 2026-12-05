@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PostedBanner } from "../src/components/PostedBanner.js";
@@ -24,9 +31,9 @@ describe("the line over a question just posted", () => {
     expect(screen.getByText(/Your question is live/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Copy link" }));
     expect(writeText).toHaveBeenCalledWith(URL_);
-    expect((await screen.findByText("Copied")).getAttribute("role")).toBe(
-      "status",
-    );
+    const copied = await screen.findByRole("button", { name: "Copied" });
+    expect(document.activeElement).toBe(copied);
+    expect(screen.getByRole("status").textContent).toBe("Copied");
   });
 
   it("says Copied afresh on a second copy", async () => {
@@ -44,11 +51,31 @@ describe("the line over a question just posted", () => {
     await user.click(screen.getByRole("button", { name: "Copy link" }));
     await act(async () => finish());
     expect(status.textContent).toBe("Copied");
-    await user.click(screen.getByRole("button", { name: "Copy link" }));
+    await user.click(screen.getByRole("button", { name: "Copied" }));
     // Emptied while copying, so "Copied" is new text to read out again.
     expect(status.textContent).toBe("");
     await act(async () => finish());
     expect(status.textContent).toBe("Copied");
+  });
+
+  it("restores Copy link after three seconds without moving focus", async () => {
+    vi.useFakeTimers();
+    try {
+      useClipboard({ writeText: () => Promise.resolve() });
+      render(<PostedBanner url={URL_} onDismiss={() => {}} />);
+      const button = screen.getByRole("button", { name: "Copy link" });
+      button.focus();
+      await act(async () => fireEvent.click(button));
+      expect(screen.getByRole("button", { name: "Copied" })).toBe(button);
+      act(() => vi.advanceTimersByTime(2999));
+      expect(screen.getByRole("button", { name: "Copied" })).toBe(button);
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.getByRole("button", { name: "Copy link" })).toBe(button);
+      expect(document.activeElement).toBe(button);
+      expect(screen.getByRole("status").textContent).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("selects the address in a read-only field when there is no clipboard", async () => {
@@ -65,7 +92,7 @@ describe("the line over a question just posted", () => {
       expect(field.selectionStart).toBe(0);
       expect(field.selectionEnd).toBe(URL_.length);
     });
-    expect(screen.queryByText("Copied")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
   });
 
   it("falls back to the field when the clipboard refuses", async () => {
@@ -81,7 +108,7 @@ describe("the line over a question just posted", () => {
   it("can be dismissed", async () => {
     const onDismiss = vi.fn();
     render(<PostedBanner url={URL_} onDismiss={onDismiss} />);
-    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 });

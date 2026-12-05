@@ -1,4 +1,5 @@
 import { useCopyLink } from "../hooks/use-copy-link.js";
+import { CopyButton } from "./CopyButton.js";
 import "./PostedBanner.css";
 
 /**
@@ -21,17 +22,20 @@ export function PostedBanner({
   const { copy, field, copyLink, status } = useCopyLink(url);
 
   return (
-    <div className="posted">
-      <p className="posted__line">
-        Your question is live ·{" "}
-        <button type="button" className="posted__copy" onClick={copyLink}>
-          Copy link
-        </button>
-      </p>
+    <div className="posted" role="group" aria-label="Question posted">
+      <span className="posted__check" aria-hidden="true">
+        ✓
+      </span>
+      <span className="posted__message">Your question is live</span>
+      <CopyButton
+        copied={copy === "copied"}
+        className="posted__copy"
+        onClick={copyLink}
+      />
       <button
         type="button"
         className="posted__dismiss"
-        aria-label="Dismiss"
+        aria-label="Close"
         onClick={onDismiss}
       >
         <span aria-hidden="true">×</span>
@@ -46,9 +50,9 @@ export function PostedBanner({
           onFocus={(event) => event.currentTarget.select()}
         />
       ) : null}
-      <p className="posted__status" role="status">
+      <span className="visually-hidden" role="status">
         {status}
-      </p>
+      </span>
     </div>
   );
 }

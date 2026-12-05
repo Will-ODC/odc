@@ -15,6 +15,12 @@ export function useCopyLink(url: string) {
     if (copy === "manual") field.current?.select();
   }, [copy]);
 
+  useEffect(() => {
+    if (copy !== "copied") return;
+    const timeout = window.setTimeout(() => setCopy("idle"), 3000);
+    return () => window.clearTimeout(timeout);
+  }, [copy]);
+
   function showField() {
     setCopy("manual");
     // Already showing: the state does not change, so the effect will not run.
