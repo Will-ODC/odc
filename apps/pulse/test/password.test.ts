@@ -169,7 +169,11 @@ test("local_part_shorter_than_four_characters_is_not_looked_for", () => {
 });
 
 test("password_containing_a_site_name_is_refused_naming_that_rule", () => {
-  assert.deepEqual(SITE_WORDS, ["pulse", "onlinedemocracy"]);
+  assert.deepEqual(SITE_WORDS, [
+    "pulse",
+    "onlinedemocracy",
+    "online democracy",
+  ]);
   for (const attempt of [
     "mypulse2026",
     "PULSEharbour",
@@ -178,6 +182,8 @@ test("password_containing_a_site_name_is_refused_naming_that_rule", () => {
     "ｐｕｌｓｅharbour",
     "pulſeharbour",
     "go onlinedemocracy go",
+    "Online Democracy rocks",
+    "online\u00A0democracy 2026", // no-break space folds to a space
     "impulse buying habit",
   ]) {
     const result = checkPassword(attempt);
@@ -365,7 +371,11 @@ test("raising_the_cost_keeps_hashes_at_the_floor_verifying_and_due_a_rehash", as
 test("raising_the_real_cost_keeps_todays_hashes_verifying", async () => {
   // As production would run after SCRYPT_PARAMS rises to ln=16 and the floor
   // stays put.
-  const today = await createPasswordHasher().hash("quiet harbour lamp");
+  // Made at the floor itself, so the test still means "an old hash" after
+  // SCRYPT_PARAMS rises.
+  const today = await createPasswordHasher({ params: SCRYPT_FLOOR }).hash(
+    "quiet harbour lamp",
+  );
   const raised = createPasswordHasher({ params: SCRYPT_CEILING });
   assert.equal(raised.supports(today), true);
   assert.equal(await raised.verify("quiet harbour lamp", today), true);

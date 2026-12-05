@@ -145,6 +145,8 @@ export function checkPassword(
 export const SITE_WORDS: readonly string[] = Object.freeze([
   "pulse",
   "onlinedemocracy",
+  // The name as the refusal writes it, so the rule matches its own message.
+  "online democracy",
 ]);
 /**
  * A local part shorter than this is not looked for inside a password: "al"
