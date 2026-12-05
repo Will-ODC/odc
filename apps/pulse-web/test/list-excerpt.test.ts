@@ -3,13 +3,14 @@ import { listExcerpt } from "../src/flow/list-excerpt.js";
 
 const bidi =
   "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
-const invisible = "\u00ad\u034f\u200b\u200c\u200d\u2060\ufeff";
+const invisible = "\u00ad\u034f\u200b\u2060\ufeff";
 
-it("keeps ordinary text and literal markup", () => {
+it("keeps ordinary text, literal markup, joined emoji and ZWNJ words", () => {
   expect(listExcerpt("A park for everyone.")).toBe("A park for everyone.");
   expect(listExcerpt("<b>Park</b> [map](/park)")).toBe(
     "<b>Park</b> [map](/park)",
   );
+  expect(listExcerpt("👩‍🔬 🏳️‍🌈 ❤️ می‌خواهم")).toBe("👩‍🔬 🏳️‍🌈 ❤️ می‌خواهم");
 });
 
 it("collapses line breaks and Unicode whitespace", () => {
@@ -32,15 +33,17 @@ it.each([
   " \r\n\u00a0",
   bidi,
   invisible,
-  " \u200b \u202e ",
+  "\u200c\u200d\ufe0e\ufe0f",
+  " \u200b \u202e \u200d \u200c \ufe0f ",
 ])("omits empty excerpts for %j", (input) => {
   expect(listExcerpt(input)).toBeNull();
 });
 
-it("bounds the cleaned text to 300 code points without splitting emoji", () => {
+it("bounds the cleaned text to 300 grapheme clusters without splitting emoji sequences", () => {
   const prefix = "a".repeat(299);
-  expect(listExcerpt(`${invisible.repeat(300)}${prefix}😀🚲`)).toBe(
-    `${prefix}😀`,
+  expect(listExcerpt(`${invisible.repeat(300)}${prefix}👩‍🔬🇨🇦`)).toBe(
+    `${prefix}👩‍🔬`,
   );
+  expect(listExcerpt(`${prefix}🇨🇦🚲`)).toBe(`${prefix}🇨🇦`);
   expect(listExcerpt(`${prefix} 🚲`)).toBe(prefix);
 });
