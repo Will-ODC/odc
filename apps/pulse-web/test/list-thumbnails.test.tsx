@@ -248,15 +248,14 @@ it("keeps the row's accessible name to its title and description to its tag", as
   expect(document.getElementById(describedBy)?.textContent).toBe(
     "Contribution · Community project",
   );
-  // What a screen reader meets in the row is still tag, title, state: the
-  // picture has empty alt text and the only other text is the hidden tile.
+  // The excerpt is readable on its own. The decorative picture adds no text.
   const readable = (li: HTMLElement) =>
     Array.from(li.children)
       .filter((child) => !child.matches(".list-thumb"))
       .map((child) => child.textContent)
       .join("");
   expect(readable(rowOf("Make the park accessible"))).toBe(
-    "Contribution · Community projectMake the park accessibleOpen",
+    "Contribution · Community projectMake the park accessibleBuild a ramp together.Open",
   );
   expect(readable(rowOf("Question named"))).toBe("Question namedOpen");
   for (const square of document.querySelectorAll(".list-thumb"))
