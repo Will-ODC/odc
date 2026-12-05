@@ -173,6 +173,7 @@ export class PostgresCreationStore implements CreationStore, PollPictureStore {
           choices: input.choices,
           method: input.method,
           closesAt,
+          votePrivacy: input.votePrivacy ?? "anonymous",
         },
         now,
       );
@@ -190,7 +191,6 @@ export class PostgresCreationStore implements CreationStore, PollPictureStore {
           input.attribution.kind === "named" ? input.attribution.name : null,
           pending?.id ?? null,
           poll.context ?? null,
-          // Anonymous until creation takes "public" (ADR-0048 step 4b).
           poll.votePrivacy,
         ],
       );
