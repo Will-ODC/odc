@@ -38,3 +38,10 @@
   border: var(--hairline) solid var(--line-strong);
   border-radius: var(--r-control);
 }
+/* A 16px field on a phone, so the phone does not zoom in. */
+@media (max-width: 699px) {
+  .copy-link input {
+    font-size: var(--t-body);
+    min-height: var(--touch);
+  }
+}
