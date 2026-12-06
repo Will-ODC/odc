@@ -138,6 +138,15 @@ binaries for the Alpine runtime; a libvips advisory means rebuilding the
 image. Picture decoding runs one at a time per instance, and a busy instance
 answers 503 `image_busy` rather than slowing votes.
 
+Give each API instance **at least 512 MiB of RAM** for the pilot. Three
+consecutive 40-megapixel uploads per format passed through `POST /api/poll-images`
+in the Linux amd64 API image with a 512 MiB container limit and swap disabled.
+The highest measured container peak was 376 MiB for an interlaced RGBA PNG.
+The benchmark used generated files, an in-memory store, and no background
+traffic. Check the API's memory on the deployed host with a near-limit upload
+while serving ordinary traffic, and raise the allocation if it approaches the
+limit or the instance restarts.
+
 The web image's nginx allows a request body of 10 MiB on `POST
 /api/poll-images` only; every other location keeps nginx's 1 MiB default. A
 proxy or host edge in front of nginx must allow 10 MiB on that path too.
