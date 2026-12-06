@@ -6,6 +6,7 @@ import { isOpen, type PollMethod, type VotePrivacy } from "./poll.js";
 export interface PollSummary {
   id: string;
   question: string;
+  context?: string;
   method: PollMethod;
   createdAt: Date;
   closesAt?: Date;
@@ -92,6 +93,7 @@ export function pollListPage(
     polls: page.map((p) => ({
       id: p.id,
       question: p.question,
+      context: p.context ?? null,
       method: p.method,
       createdAt: p.createdAt.toISOString(),
       closesAt: p.closesAt?.toISOString() ?? null,

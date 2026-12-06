@@ -53,6 +53,7 @@ const TABLES = [
   "image_bytes",
   "image_upload",
   "member_profile",
+  "password_throttle",
   "pending_claim",
   "poll_choice",
   "poll_creation_replay",
@@ -68,6 +69,7 @@ const TABLES = [
   "vote_choice",
   "voter",
   "voter_credential",
+  "voter_password",
 ];
 
 test("an_empty_database_url_is_unset_rather_than_a_connection_string", () => {
@@ -115,6 +117,7 @@ test("applies_a_fresh_schema", { skip }, async () => {
       "018",
       "019",
       "020",
+      "021",
     ]);
     assert.deepEqual(await tablesIn(pool, schema), TABLES);
   });
@@ -607,6 +610,8 @@ test(
         "image_uploader_idx",
         "member_profile_pkey",
         "member_profile_public_id_key",
+        "password_throttle_day_started_at",
+        "password_throttle_pkey",
         "pending_claim_expiry_idx",
         "pending_claim_kind_subject_idx",
         "pending_claim_pkey",
@@ -641,6 +646,7 @@ test(
         "vote_poll_id_voter_id_key",
         "voter_credential_pkey",
         "voter_credential_voter_id_idx",
+        "voter_password_pkey",
         "voter_pkey",
       ]);
     });
