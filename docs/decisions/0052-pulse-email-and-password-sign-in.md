@@ -403,8 +403,7 @@ Facts that shape this ADR:
      design, and acceptable: the daily cap still bounds total guesses to 20
      per day window whatever the short window does, and a fixed window needs
      one row and one atomic upsert, where a rolling one would need a row per
-     attempt. The window shape, like the numbers, is the orchestrator's to
-     tune. Refusal is 429 `too_many_attempts`,
+     attempt. Refusal is 429 `too_many_attempts`,
      "Too many tries. Use 'Forgot your password?' to get an emailed link, or
      try again later." **No email is sent** about the pause. The key is the
      address, **whether or not an account holds it**, so the pause is no
