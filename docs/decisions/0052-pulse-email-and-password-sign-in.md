@@ -1,6 +1,11 @@
 # ADR-0052: Pulse signs in with an email and a password
 
-- **Status:** accepted (operator decisions O1–O5 and O1a, 2026-11-30)
+- **Status:** accepted (operator decisions O1–O5 and O1a, 2026-11-30);
+  amended 2026-12-05 for the password security audit of 2026-11-30 (S1, S2,
+  S4, S6, S7 and note N2, built in #764 and #765); wording follow-up
+  2026-12-05 matching that code (N2's cost per refusal, decision 4's fold
+  order, S6's refund in decisions 6 and 14, decision 9's fixed windows), no
+  decision changed
 - **Date:** 2026-11-30
 - **Phase:** 0 (pulse workstream, charter-exempt; no ticket, a planned step)
 - **Builds on:** ADR-0051 (credential kinds, levels, recent sign-in, Disconnect,
@@ -102,16 +107,27 @@ Facts that shape this ADR:
      key. On a successful sign-in, a hash whose parameters or algorithm differ
      from the current ones is replaced (rehash on sign-in); a rehash does not
      advance the session generation.
+   - **Rehash is a compare-and-swap** (audit S2, built in #765).
+     `rehashPassword(voterId, verifiedHash, newHash)` replaces the row only
+     if it still holds the hash just verified, and keeps `set_at` (a rehash
+     is not a change). A password set, changed or removed between the read
+     and the rehash wins: the rehash answers false and writes nothing.
    - **Only supported costs are verified** (amendment from the step 3 review,
-     2026-11-30). A stored hash whose cost is below the current parameters,
-     or above a ceiling fixed in code (at most `ln=16`, `r=8`, `p=3`: twice
-     the current cost, 64 MiB), or that does not parse, is unsupported and
-     never verified: verify runs the dummy hash instead and answers false, so
-     the sign-in answers as a wrong password would, after equal work. So a
-     forged row or an old weak hash cannot make guessing cheap, and an
-     oversized one cannot hold the hash gate. Raising the current parameters
-     leaves older hashes below them, so the PR that raises them keeps the
-     old setting on the supported list until those hashes are rehashed.
+     2026-11-30; floor from audit S1, built in #764). A stored hash whose cost
+     is below a floor fixed in code (`SCRYPT_FLOOR`, today equal to the
+     current parameters), or above a ceiling fixed in code (at most `ln=16`,
+     `r=8`, `p=3`: twice the current cost, 64 MiB), or that does not parse,
+     is unsupported and never verified: verify runs the dummy hash instead
+     and answers false, so the sign-in answers as a wrong password would,
+     after equal work. So a forged row or an old weak hash cannot make
+     guessing cheap, and an oversized one cannot hold the hash gate.
+     Production always uses `SCRYPT_FLOOR` (only tests may pass a lower
+     one), and the module refuses to load unless the floor, the current cost
+     and the ceiling are in order, `floor <= current <= ceiling`, in each of
+     `ln`, `r` and `p`. So **raising the current
+     parameters leaves the floor where it is**: older hashes keep verifying
+     and are due a rehash, instead of every holder getting "wrong password".
+     Raising the floor, once no hash below it is left, is its own change.
    - **Why not Argon2id**, OWASP's first choice: Node 22 has none built in, and
      the libraries (`argon2` via node-gyp prebuilds, `@node-rs/argon2` via
      napi) add a native dependency on musl Alpine to the most sensitive code
@@ -132,7 +148,15 @@ Facts that shape this ADR:
      account has no password, password sign-in verifies against a fixed dummy
      hash with the current parameters. When the account is the owner's
      (decision 12), it verifies the real hash and then refuses. Every 401
-     therefore costs one hash and takes the same time.
+     therefore costs exactly one hash, though not always the same time.
+     _Audit N2 (accepted):_ equal work is approximate across costs. Verify
+     runs one hash: at the current cost when it runs the dummy, at the stored
+     cost when it runs a supported real hash, so a real hash at another
+     supported cost costs its own. After the current cost is raised, hashes
+     left at the old cost take less time than the dummy, so for a while
+     timing can tell such an account from an unknown address. It is
+     short-lived: each such hash is replaced at the current cost on its next
+     sign-in.
 
 4. **Password rules (NIST SP 800-63B; minimum decided by the operator, O2).**
    - Normalized to NFKC before hashing and checking; never trimmed.
@@ -154,15 +178,29 @@ Facts that shape this ADR:
        the work stays equal (decision 3).
    - Refused: any password on a bundled list of the 100,000 most common
      breached passwords (from a public list with a compatible licence, cited
-     in the PR), compared case-insensitively; the account's own address or its
-     local part. No network check: no new outbound host, and nothing about the
-     password leaves the server. With an 8-character floor this list and the
-     guessing limits (decision 9) carry the weight that a longer minimum would.
+     in the PR), compared case-insensitively. No network check: no new
+     outbound host, and nothing about the password leaves the server. With an
+     8-character floor this list and the guessing limits (decision 9) carry
+     the weight that a longer minimum would.
+   - **Context words are refused when contained, not only when equal**
+     (audit S4, NIST SP 800-63B rev 4 §3.1.1.2; built in #764). Refused,
+     `is_address`: a password containing the account's whole address, or its
+     local part when that is at least 4 code points (a shorter one, such as
+     "kim", would refuse too many unrelated passwords). Refused,
+     `has_site_name`: a password containing `pulse`, `onlinedemocracy` or
+     `online democracy`, inside longer words too ("impulse"). Matching only,
+     never hashing, uses a folded form: NFKC (so a no-break space is a
+     space), then lower case, then remove `Default_Ignorable_Code_Point`
+     characters (zero-width spaces and joiners, soft hyphens), then NFKC
+     again (lowering can undo a composition), so "ＰＵＬＳＥ", "pulſe" and "pul" +
+     U+200B + "se" all contain "pulse".
    - The refusal says which rule failed, in one plain line: "Use at least 8
-     characters.", "That password is too common. Choose another.", "Do not use
-     your email address as your password.", "Use at most 256 characters.",
-     "Use letters, numbers, symbols or spaces only." The client shows the minimum
-     before the person types.
+     characters.", "That password is too common. Choose another.", "Do not
+     include your email address, or the part before the @, in your
+     password.", "Do not include the site's name (Pulse or Online Democracy)
+     in your password.", "Use at most 256 characters.", "Use letters,
+     numbers, symbols or spaces only." The client shows the minimum before
+     the person types.
 
 5. **Sign-up: one form, email and password together; the password starts
    working when the emailed confirm link is opened in the same browser**
@@ -192,8 +230,11 @@ Facts that shape this ADR:
      cap blocks only new sign-ups for that address for up to 15 minutes; the
      address's holder can still get in with the fallback link and choose a
      password there (decision 8). `ClaimStore.liveFor` takes which cap it
-     counts, in both stores, kept in step (live caution), and both counts
-     are atomic in the same way.
+     counts, in both stores, kept in step (live caution). Writing a claim
+     goes only through `ClaimStore.putIfBelowCap(claim, maxLive)`, which
+     counts the claim's own cap and writes in one atomic step (built in
+     #765): the store interface has no uncapped claim write, so no request
+     path can skip either cap.
    - **No account exists until the link is confirmed.** Until then a password
      sign-in for that address is the ordinary 401 (decision 6), and votes cast
      in the meantime are this browser's anonymous ballots, confirmed on
@@ -251,6 +292,31 @@ Facts that shape this ADR:
      the per-address throttle on its comparable form (decision 9; 429 when
      paused, **no hash run**); the hash gate; look up the account and its
      password; verify the real or the dummy hash (decision 3).
+   - **The hash and the session generation are read together** (audit S2,
+     store built in #765). `getPasswordWithGeneration(voterId)` returns the
+     hash and the voter's current `session_generation` in one read, before
+     verifying, and a success signs the session cookie with that generation.
+     So a password change or "sign out everywhere" that commits while the
+     hash runs advances the generation past the one read, and the cookie
+     issued is already revoked; the sign-in cannot outlive the change.
+   - **A busy refusal does not use up the allowance** (audit S6, store built
+     in #765). The throttle's `recordAttempt` admits an attempt by returning
+     a `PasswordReservation`; when the hash gate then refuses with 503
+     `busy`, the route calls `refund(address, reservation)`, which gives that
+     one attempt back. A reservation is single-use: it refunds at most once,
+     only on the store that issued it, and only on the same row (its
+     `row_id`), so it can never reach a row that was cleared or replaced.
+     On that row each counter is taken down by one only if that counter's
+     window still matches the reservation's: the short count if the short
+     window start is the same, the daily count if the day start is the same.
+     So a reservation from the current short window lowers the short count
+     and lifts a short pause even if a later attempt set it, and one from an
+     older short window changes no short count or pause but still lowers the
+     daily count (and so can lift the 24-hour pause) while the day window
+     matches. A refund never adds to a count, and a pause stays only while
+     its limit of unrefunded attempts (5 in the short window, 20 in the day
+     window) is counted, so a refund never lifts a pause earned by attempts
+     that were hashed.
    - Success: clear the address's throttle row, rehash if due, confirm this
      browser's ballots exactly as `POST /api/sign-in/redeem` does, issue the
      session cookie with the current generation and a fresh issue time, answer
@@ -332,7 +398,15 @@ Facts that shape this ADR:
      attempt is counted **before** hashing, in one atomic upsert; a success
      clears the row. After 5 attempts in 15 minutes without a success,
      password sign-in for that address is paused for 15 minutes; after 20 in
-     24 hours, until the 24 hours pass. Refusal is 429 `too_many_attempts`,
+     24 hours, until the 24 hours pass. **Both windows are fixed, not
+     rolling**: each starts at the first attempt counted in it and resets
+     when its length has passed (the next attempt then starts a new one). So up
+     to 9 attempts can land within about 15 minutes (1 at a short window's
+     start, 3 just before its reset, 5 just after), nearly twice the short
+     limit. That is the design, and acceptable: the daily cap still bounds
+     total guesses to 20 per day window whatever the short window does, and a
+     fixed window needs one row and one atomic upsert, where a rolling one would need to keep
+     each attempt's time. Refusal is 429 `too_many_attempts`,
      "Too many tries. Use 'Forgot your password?' to get an emailed link, or
      try again later." **No email is sent** about the pause. The key is the
      address, **whether or not an account holds it**, so the pause is no
@@ -344,9 +418,11 @@ Facts that shape this ADR:
      does fill its cap is a working link already in the holder's mailbox.
      Three planted sign-ups plus five wrong passwords leave the fallback
      sending a link (a 4b test).
-   - The row key is `HMAC-SHA256(key, comparableAddress(address))` under a key
-     derived from `PULSE_SESSION_SECRET` with its own label, so the table holds
-     no address. Rotating the secret resets the counters, which is harmless.
+   - The row key is `HMAC-SHA256(key, comparableAddress(address))`, so the
+     table holds no address. The key is derived from `PULSE_SESSION_SECRET`
+     with HKDF-SHA256, info `pulse/password-throttle/v1`, 32 bytes (audit
+     S7, built in #765), never the session secret itself or a plain HMAC of
+     it. Rotating the secret resets the counters, which is harmless.
      Rows older than 24 hours are deleted opportunistically on write. When
      ADR-0051 step 4 changes `comparableAddress`, existing rows simply stop
      matching and age out.
@@ -363,6 +439,7 @@ Facts that shape this ADR:
     voter_password     voter_id text primary key references voter(id),
                        hash text not null, set_at timestamptz(3) not null
     password_throttle  address_key text primary key,
+                       row_id uuid not null,
                        attempts integer not null,
                        window_started_at timestamptz(3) not null,
                        day_attempts integer not null,
@@ -376,6 +453,9 @@ Facts that shape this ADR:
 
     Which cap a pending claim counts toward (decision 5) is read from
     whether `pending_password_hash` is null; no further column.
+    `password_throttle.row_id` (#765, audit S6) names
+    one life of a row, so a refund cannot reach a row that was cleared and
+    begun again; an index on `day_started_at` serves the sweep.
     `voter_password` is replaced by upsert on change and deleted on removal;
     it is not an event table. Both stores (in-memory and Postgres) gain the
     password, pending-password and throttle methods behind the existing
@@ -427,7 +507,12 @@ Facts that shape this ADR:
     - _Store (4a):_ conformance for password, pending password and throttle
       on both stores; throttle concurrency against Postgres; `detach` of the
       last `email` drops the password; the lookup and the throttle key go
-      through `comparableAddress` (case variants share one counter today).
+      through `comparableAddress` (case variants share one counter today);
+      a refund counts once; it never reaches a missing or replaced row; one
+      from an older short window leaves the current short pause but lowers
+      the daily count while the day window matches; rehash is a
+      compare-and-swap keeping `set_at`; the claim cap holds under a lock
+      from a separate connection, for link and sign-up claims.
     - _Sign-up and confirm (4b):_ a confirm link opened without the signup
       cookie, or with another one, answers 409 `open_on_signup_device` on GET
       and POST and **leaves the claim live**; the same link then confirms from
@@ -444,9 +529,11 @@ Facts that shape this ADR:
       gate hashes.
     - _Sign-in (4c):_ unconfirmed address is the ordinary 401; the throttle
       at 5 and 20, keyed the same for unknown addresses, refusing before
-      hashing; the gate's 503, reached only after the limits; every 401 path
-      (unknown, no password, wrong, owner) runs exactly one hash; rehash on
-      sign-in; no password, hash or address in any log line.
+      hashing; the gate's 503, reached only after the limits, refunding its
+      attempt; every 401 path (unknown, no password, wrong, owner) runs
+      exactly one hash; rehash on sign-in; a generation advanced while the
+      hash runs leaves the issued cookie revoked; no password, hash or
+      address in any log line.
     - _Set, change, remove, fallback (4d):_ recent sign-in enforced; setting
       does not freshen a session; the owner cannot set but can remove; remove
       works with the switch off; `intent: "reset"` with the switch on and off.

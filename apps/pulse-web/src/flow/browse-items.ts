@@ -5,12 +5,14 @@ import type {
   PublicImage,
 } from "../api/types.js";
 import { contributionKinds, contributionStatuses } from "./contributions.js";
+import { listExcerpt } from "./list-excerpt.js";
 import { pathOf } from "./route.js";
 
 export interface BrowseItem {
   key: string;
   kind: "poll" | "contribution";
   title: string;
+  excerpt?: string;
   href: string;
   status: string;
   createdAt: string;
@@ -36,27 +38,35 @@ export function browseItems(
   pollCommunity: PostingCommunity,
 ): BrowseItem[] {
   const items: BrowseItem[] = [
-    ...polls.map((poll): BrowseItem => ({
-      key: `poll:${poll.id}`,
-      kind: "poll",
-      title: poll.question,
-      href: pathOf({ kind: "conversation", pollId: poll.id }),
-      status: poll.open ? "Open" : "Closed · View results",
-      createdAt: poll.createdAt,
-      image: poll.image,
-      community: pollCommunity,
-    })),
-    ...contributions.map((item): BrowseItem => ({
-      key: `contribution:${item.id}`,
-      kind: "contribution",
-      title: item.title,
-      href: pathOf({ kind: "contribution", id: item.id }),
-      status: contributionStatuses[item.status],
-      createdAt: item.createdAt,
-      tag: `Contribution · ${contributionKinds[item.kind]}`,
-      image: item.image,
-      community: item.community,
-    })),
+    ...polls.map((poll): BrowseItem => {
+      const excerpt = listExcerpt(poll.context);
+      return {
+        key: `poll:${poll.id}`,
+        kind: "poll",
+        title: poll.question,
+        ...(excerpt === null ? {} : { excerpt }),
+        href: pathOf({ kind: "conversation", pollId: poll.id }),
+        status: poll.open ? "Open" : "Closed · View results",
+        createdAt: poll.createdAt,
+        image: poll.image,
+        community: pollCommunity,
+      };
+    }),
+    ...contributions.map((item): BrowseItem => {
+      const excerpt = listExcerpt(item.description);
+      return {
+        key: `contribution:${item.id}`,
+        kind: "contribution",
+        title: item.title,
+        ...(excerpt === null ? {} : { excerpt }),
+        href: pathOf({ kind: "contribution", id: item.id }),
+        status: contributionStatuses[item.status],
+        createdAt: item.createdAt,
+        tag: `Contribution · ${contributionKinds[item.kind]}`,
+        image: item.image,
+        community: item.community,
+      };
+    }),
   ];
   return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }

@@ -655,6 +655,14 @@ describe("listing public questions", () => {
     expect(calls[0]?.init.method).toBe("GET");
     expect(calls[0]?.init.signal).toBeInstanceOf(AbortSignal);
   });
+  it.each([null, "Context from the listing", ""])(
+    "reads a question listing with context %j",
+    async (context) => {
+      const body = { ...valid, polls: [{ ...valid.polls[0], context }] };
+      stubFetch({ body: JSON.stringify(body) });
+      expect(await new HttpPulseApi().listPolls("campus")).toEqual(body);
+    },
+  );
   it.each([
     {},
     null,
@@ -662,6 +670,10 @@ describe("listing public questions", () => {
     { polls: [], nextCursor: 1 },
     { ...valid, polls: [{ ...valid.polls[0], open: "true" }] },
     { ...valid, polls: [{ ...valid.polls[0], createdAt: "bad" }] },
+    ...[42, false, {}, []].map((context) => ({
+      ...valid,
+      polls: [{ ...valid.polls[0], context }],
+    })),
   ])("refuses malformed successful listings: %j", async (body) => {
     stubFetch({ body: JSON.stringify(body) });
     await expect(new HttpPulseApi().listPolls("campus")).rejects.toBeInstanceOf(

@@ -556,6 +556,9 @@ function isPollPage(body: unknown): body is PollPage {
         row.id.length > 0 &&
         typeof row.question === "string" &&
         row.question.length > 0 &&
+        (row.context === undefined ||
+          row.context === null ||
+          typeof row.context === "string") &&
         (row.method === "single" || row.method === "approval") &&
         typeof row.open === "boolean" &&
         date(row.createdAt) &&
