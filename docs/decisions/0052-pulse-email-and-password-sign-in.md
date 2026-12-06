@@ -5,7 +5,8 @@
   S4, S6, S7 and note N2, built in #764 and #765); wording follow-up
   2026-12-05 matching that code (N2's cost per refusal, decision 4's fold
   order, S6's refund in decisions 6 and 14, decision 9's fixed windows), no
-  decision changed
+  decision changed; amended 2026-12-05 (#777): confirmation no longer clears
+  the signup cookie, with a matching 4b test in decision 14
 - **Date:** 2026-11-30
 - **Phase:** 0 (pulse workstream, charter-exempt; no ticket, a planned step)
 - **Builds on:** ADR-0051 (credential kinds, levels, recent sign-in, Disconnect,
@@ -257,8 +258,10 @@ Facts that shape this ADR:
      - **Match:** the click confirms. A new account is created with its
        `email` credential and the pending hash as its password, in one
        transaction; the session is issued; this browser's ballots are
-       confirmed; the signup cookie is cleared. The person lands signed in
-       with a working password and no further screen.
+       confirmed. The person lands signed in with a working password and no
+       further screen. The confirmation response does not set or clear the
+       signup cookie; the cookie is left to expire at its original deadline,
+       at most 15 minutes after sign-up (amended 2026-12-05, #777).
      - **No match** (another device or browser, cleared cookies, or a later
        sign-up in this browser replaced the cookie): 409
        `open_on_signup_device`, "Open this link on the device and browser you
@@ -274,6 +277,14 @@ Facts that shape this ADR:
      - The pending hash goes with the pending row: `markUsed` deletes the row
        and the hash-only replay marker (migrations 010/012) never copies it;
        expired claims are swept with it.
+     - **Why confirmation leaves the signup cookie alone** (#777). An earlier
+       confirmation's response can reach the browser after a newer sign-up's
+       response; clearing the cookie then would erase the newer binding, and
+       the server cannot know which cookie the browser holds, so no clear is
+       safe. Invalidation happens on the server instead: the confirmation
+       transaction spends the claim and its binding goes with it, so the
+       leftover cookie matches nothing. The cookie then expires on its own,
+       at most 15 minutes after sign-up.
    - **An address that already has an account**: the form still answers
      "Check your email", and the email says "You already have a Pulse
      account. Open this link on this device to sign in and set the password
@@ -517,7 +528,10 @@ Facts that shape this ADR:
       cookie, or with another one, answers 409 `open_on_signup_device` on GET
       and POST and **leaves the claim live**; the same link then confirms from
       the signing-up browser; it no longer confirms after 15 minutes; a second
-      sign-up in one browser makes the first link refuse there; a planted
+      sign-up in one browser makes the first link refuse there; an earlier
+      confirmation's response arriving after a newer sign-up's response
+      leaves the newer signup cookie in place, so the newer link still
+      confirms in that browser (#777); a planted
       claim never signs anyone in; the replay marker holds no password hash;
       the owner's address is signed in with the password discarded; **three
       planted sign-ups for an address plus five wrong passwords, and the
