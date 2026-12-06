@@ -18,10 +18,10 @@ import {
 import {
   CredentialTakenError,
   type ClaimStore,
+  type NewVoter,
   type PendingClaim,
   type Voter,
   type VoterStore,
-  type VoterPassword,
 } from "./store.js";
 
 /** What came of asking for a sign-in link. */
@@ -195,31 +195,6 @@ export class ClaimService {
       community = proven[0] ?? null;
     }
 
-    let pendingPassword: PendingClaim["pendingPassword"];
-    let signupMail: "new" | "existing" | undefined;
-    if (signup) {
-      const subject = comparableAddress(email);
-      // Fast refusal before hashing. The insert below rechecks the cap
-      // atomically, including when two requests pass this read together.
-      if (
-        (await this.#claims.liveFor("email", subject, this.#clock(), "signup"))
-          .length >= SIGNUP_CAP
-      )
-        return { status: "too_many_requests" };
-      try {
-        pendingPassword = {
-          hash: await signup.hasher.hash(signup.password),
-          binding: signup.binding,
-        };
-      } catch (error) {
-        if (error instanceof HashGateFullError) return { status: "busy" };
-        throw error;
-      }
-      signupMail = (await this.#voters.byCredential("email", subject))
-        ? "existing"
-        : "new";
-    }
-
     const now = this.#clock();
     const token = this.#newToken();
     const claim: PendingClaim = {
@@ -230,15 +205,38 @@ export class ClaimService {
       proofEmailsOptIn: opts.proofEmailsOptIn ?? false,
       createdAt: now,
       expiresAt: new Date(now.getTime() + this.#ttlMs),
-      ...(pendingPassword && { pendingPassword }),
     };
-    if (
-      !(await this.#claims.putIfBelowCap(
-        claim,
-        signup ? SIGNUP_CAP : this.#maxLive,
-      ))
-    )
+
+    let signupMail: "new" | "existing" | undefined;
+    if (signup) {
+      if (
+        !(await this.#claims.reserveSignup(claim, signup.binding, SIGNUP_CAP))
+      )
+        return { status: "too_many_requests" };
+      try {
+        const hash = await signup.hasher.hash(signup.password);
+        signupMail = (await this.#voters.byCredential(
+          "email",
+          comparableAddress(email),
+        ))
+          ? "existing"
+          : "new";
+        if (
+          !(await this.#claims.commitSignupHash(
+            claim.tokenHash,
+            hash,
+            this.#clock(),
+          ))
+        )
+          return { status: "busy" };
+      } catch (error) {
+        await this.#discardUnsent(claim.tokenHash);
+        if (error instanceof HashGateFullError) return { status: "busy" };
+        throw error;
+      }
+    } else if (!(await this.#claims.putIfBelowCap(claim, this.#maxLive))) {
       return { status: "too_many_requests" };
+    }
     const link = this.#linkFor(token);
     try {
       if (signupMail)
@@ -275,19 +273,7 @@ export class ClaimService {
       // already in the inbox, so the claim stays and expires on its own.
       const refused =
         error instanceof MailRejectedError || neverAccepted(error);
-      if (refused) {
-        try {
-          await this.#claims.discard(claim.tokenHash);
-        } catch (discardError) {
-          // Freeing the cap is best-effort. The person still hears the 503
-          // and its "try again"; the claim expires on its own.
-          logFault(
-            ({ fault }, message) => this.#log(message, fault),
-            discardError,
-            "pulse: a refused sign-in link could not be discarded",
-          );
-        }
-      }
+      if (refused) await this.#discardUnsent(claim.tokenHash);
       if (error instanceof MailRejectedError) throw error;
       // A timeout may hide delivery. Keep that link usable in this browser.
       return {
@@ -297,6 +283,19 @@ export class ClaimService {
     }
 
     return { status: "sent", expiresAt: claim.expiresAt };
+  }
+
+  async #discardUnsent(tokenHash: string): Promise<void> {
+    try {
+      await this.#claims.discard(tokenHash);
+    } catch (error) {
+      // Freeing the cap is best-effort. The claim expires on its own.
+      logFault(
+        ({ fault }, message) => this.#log(message, fault),
+        error,
+        "pulse: an unsent sign-in link could not be discarded",
+      );
+    }
   }
 
   /**
@@ -362,6 +361,27 @@ export class ClaimService {
     if (!matchesBrowser(claim, signup))
       return { status: "open_on_signup_device" };
 
+    const account: NewVoter = {
+      id: randomUUID(),
+      // Only the first sign-in sets the community.
+      community: claim.community,
+      assurance: assuranceOf(claim.kind),
+      claimedAt: now,
+      proofEmailsOptIn: claim.proofEmailsOptIn,
+    };
+    if (signup && claim.pendingPassword) {
+      const confirmed = await this.#claims.confirmSignup(
+        claim,
+        account,
+        { hash: claim.pendingPassword.hash, setAt: now },
+        signup.ownerEmail,
+      );
+      if (!confirmed) return { status: "already_used" };
+      const { noticeAddresses, ...result } = confirmed;
+      await this.#notifyPasswordChange(noticeAddresses);
+      return { status: "signed_in", ...result };
+    }
+
     // A successful spend deletes the pending address and leaves only a hash
     // marker. This atomic check must still succeed after the read above: a
     // competing click or expiry sweep may already have removed the row.
@@ -369,45 +389,26 @@ export class ClaimService {
       return { status: "already_used" };
     }
 
-    const pending = signup && claim.pendingPassword;
-    const ownerEmail = signup?.ownerEmail;
-    const password = pending && { hash: pending.hash, setAt: now };
-    const owner = password !== undefined && claim.subject === ownerEmail;
     const existing = await this.#voters.byCredential(claim.kind, claim.subject);
-    if (existing)
-      return this.#signInExisting(existing, claim, password, ownerEmail);
+    if (existing) return this.#signInExisting(existing, claim);
 
     try {
       // The voter and the credential the link just proved, written together
       // (ADR-0033): the address is something this voter holds, not what the
       // voter is. Clicking a mailed link is `email` assurance.
-      const voter = await this.#voters.create(
-        {
-          id: randomUUID(),
-          // The community recorded at claim time, null included. If the
-          // allowlist changes later, an existing member does not lose the
-          // community they joined.
-          community: claim.community,
-          assurance: assuranceOf(claim.kind),
-          claimedAt: now,
-          proofEmailsOptIn: claim.proofEmailsOptIn,
-        },
-        { kind: claim.kind, value: claim.subject, verifiedAt: now },
-        owner ? undefined : password,
-      );
-      return {
-        status: "signed_in",
-        voter,
-        firstTime: true,
-        ...(password && { password: owner ? "owner" : "saved" }),
-      };
+      const voter = await this.#voters.create(account, {
+        kind: claim.kind,
+        value: claim.subject,
+        verifiedAt: now,
+      });
+      return { status: "signed_in", voter, firstTime: true };
     } catch (error) {
       // Another link for this address was redeemed at the same moment and
       // created the voter first. This person IS that voter: sign them in.
       if (!(error instanceof CredentialTakenError)) throw error;
       const winner = await this.#voters.byCredential(claim.kind, claim.subject);
       if (!winner) throw error;
-      return this.#signInExisting(winner, claim, password, ownerEmail);
+      return this.#signInExisting(winner, claim);
     }
   }
 
@@ -426,8 +427,6 @@ export class ClaimService {
   async #signInExisting(
     existing: Voter,
     claim: PendingClaim,
-    password: VoterPassword | undefined,
-    ownerEmail: string | undefined,
   ): Promise<RedeemResult> {
     // An opt-in given on a later request is honoured; it is never silently
     // turned back off by someone signing in again.
@@ -435,22 +434,10 @@ export class ClaimService {
       claim.proofEmailsOptIn && !existing.proofEmailsOptIn
         ? ((await this.#voters.setProofEmails(existing.id, true)) ?? existing)
         : existing;
-    if (!password) return { status: "signed_in", voter, firstTime: false };
+    return { status: "signed_in", voter, firstTime: false };
+  }
 
-    const addresses = (await this.#voters.credentials(voter.id))
-      .filter((credential) => credential.kind === "email")
-      .map((credential) => credential.value);
-    if (addresses.some((address) => comparableAddress(address) === ownerEmail))
-      return {
-        status: "signed_in",
-        voter,
-        firstTime: false,
-        password: "owner",
-      };
-
-    const generation = await this.#voters.upsertPassword(voter.id, password);
-    if (generation === undefined)
-      throw new Error("sign-up voter lost its email credential");
+  async #notifyPasswordChange(addresses: readonly string[]): Promise<void> {
     await Promise.all(
       addresses.map(async (address) => {
         try {
@@ -468,12 +455,6 @@ export class ClaimService {
         }
       }),
     );
-    return {
-      status: "signed_in",
-      voter: { ...voter, sessionGeneration: generation },
-      firstTime: false,
-      password: "saved",
-    };
   }
 }
 

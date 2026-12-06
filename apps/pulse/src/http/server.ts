@@ -459,10 +459,8 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
             message: "That address cannot sign in to that community.",
           });
         case "too_many_requests":
-          // NOT `too_many_requests`, which the rate limiter already uses for
-          // the opposite fact. This 429 means a link IS on its way; that one
-          // means nothing was sent. A client that cannot tell them apart shows
-          // "check your email" to someone who will never receive one.
+          // This is the address cap, distinct from the client rate limit.
+          // For signup, a request still preparing mail can also hold a slot.
           return reply.code(429).send({
             error: "link_already_sent",
             message: "A link is already on its way. Check your email.",
@@ -596,7 +594,8 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
             : { maxAge: deps.signer.ttlSeconds }),
         },
       );
-      if (result.password) reply.clearCookie(names.signup, cookieOptions);
+      // A confirmation can finish after this browser starts another signup.
+      // Let the short-lived binding expire so this response cannot clear it.
       return reply.send({
         status: "signed_in",
         voter: publicVoter(result.voter),

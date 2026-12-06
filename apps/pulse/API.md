@@ -224,13 +224,20 @@ It shares the sign-in link request's body, email, community, Origin and
 mail errors. A missing or non-string password returns 400 `bad_request`.
 Password rule failures return 422 with one of `too_short`, `too_long`,
 `invalid_character`, `too_common`, `is_address` or `has_site_name`.
-Sign-up allows ten requests per client IP per hour and three live claims
-per address, independent of the ordinary link cap. A full sign-up cap
-returns 429 `link_already_sent`. A full hash queue returns 503 `busy`.
+Sign-up allows ten requests per client IP per hour. It reserves one of three
+slots per address before entering the hash queue. Reservations and live
+sign-up claims share this cap across API instances using the same database.
+The ordinary link cap is separate. A full sign-up cap returns 429
+`link_already_sent`, including while requests are still preparing links.
+A full hash queue returns 503 `busy`. A failed hash releases its slot.
+An interrupted request or failed cleanup can hold a slot for up to 15
+minutes. The link becomes usable only after the hash is stored and expires
+15 minutes after the slot was reserved.
 
 Success returns 200 with `status: "sent"` and the message “Check your
-email on this device to confirm your account.” It sets a 15-minute
-`__Host-pulse_signup` cookie with Secure, HttpOnly, SameSite=Lax and
+email on this device to confirm your account.” It sets a cookie for the
+remaining claim lifetime (up to 15 minutes) named
+`__Host-pulse_signup` with Secure, HttpOnly, SameSite=Lax and
 Path=/. Local HTTP development uses `pulse_signup` without Secure.
 The same answer applies to new and existing accounts.
 
@@ -241,12 +248,16 @@ you signed up on. If you did not sign up for Pulse, ignore the email.”
 The claim remains live until used or expired. A later sign-up in the same
 browser replaces the cookie.
 
-A successful confirmation signs in and clears the signup cookie. Its
-response adds `password: "saved"`, or `password: "owner"` when the
-owner signs in and the pending password is discarded. An existing account's
-password update ends its other sessions and keeps the confirming session's
-original issue time and expiry when one is already held for that account.
-A notice goes to each email address on the account.
+A successful confirmation signs in. The signup cookie expires on its own
+so a delayed confirmation response cannot clear a newer sign-up's cookie.
+Confirmation spends the link and applies the account changes together. If
+the account write fails, the link can still be retried before expiry.
+The success response adds `password: "saved"`, or `password: "owner"` when
+the owner signs in and the pending password is discarded. An existing
+account's password update ends its other sessions and keeps the confirming
+session's original issue time and expiry when one is already held for that
+account. After that update commits, a notice goes to each email address on
+the account.
 
 With the switch off, pending sign-up links redeem as ordinary links and
 their pending password is discarded. Ordinary links work across browsers

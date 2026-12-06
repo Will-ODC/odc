@@ -97,6 +97,32 @@ export interface PendingClaim {
   pendingPassword?: { hash: string; binding: string };
 }
 
+/** An empty hash reserves a sign-up slot using the existing password pair.
+ * It is never returned from a claim lookup or eligible to spend. */
+export const RESERVED_SIGNUP_HASH = "";
+
+export interface SignupConfirmation {
+  voter: Voter;
+  firstTime: boolean;
+  password: "saved" | "owner";
+  noticeAddresses: readonly string[];
+}
+
+export function signupEmailAddresses(
+  credentials: readonly Credential[],
+): string[] {
+  return credentials
+    .filter(({ kind }) => kind === "email")
+    .map(({ value }) => value);
+}
+
+export function signupOwner(
+  addresses: readonly string[],
+  ownerEmail?: string,
+): boolean {
+  return addresses.some((address) => comparableAddress(address) === ownerEmail);
+}
+
 export type ClaimCap = "link" | "signup";
 
 export function claimCap(claim: PendingClaim): ClaimCap {
@@ -274,6 +300,24 @@ export interface VoterStore {
 export interface ClaimStore {
   /** Check the claim's cap and write atomically. False means the cap was full. */
   putIfBelowCap(claim: PendingClaim, maxLive: number): Promise<boolean>;
+  reserveSignup(
+    claim: PendingClaim,
+    binding: string,
+    maxLive: number,
+  ): Promise<boolean>;
+  /** Publish a reserved claim only if the reservation is still live. */
+  commitSignupHash(
+    tokenHash: string,
+    hash: string,
+    now: Date,
+  ): Promise<boolean>;
+  /** Spend the ready claim and apply its account changes together. */
+  confirmSignup(
+    claim: PendingClaim,
+    account: NewVoter,
+    password: VoterPassword,
+    ownerEmail?: string,
+  ): Promise<SignupConfirmation | undefined>;
   byTokenHash(tokenHash: string): Promise<PendingClaim | undefined>;
   /** Hash-only replay marker: no address or other claim data is retained. */
   wasUsed(tokenHash: string): Promise<boolean>;
@@ -283,7 +327,7 @@ export interface ClaimStore {
    * and remembering the hash are atomic: two clicks cannot both spend it.
    */
   markUsed(tokenHash: string, usedAt: Date): Promise<boolean>;
-  /** Outstanding, unexpired claims in one cap. The default counts ordinary links. */
+  /** Ready, unexpired claims in one cap. The default returns ordinary links. */
   liveFor(
     kind: CredentialKind,
     subject: string,
@@ -422,35 +466,90 @@ export class InMemoryVoterStore implements VoterStore {
     credentials: Credential | readonly Credential[],
     password?: VoterPassword,
   ): Promise<Voter> {
+    return this.exclusive(async () =>
+      this.#create(voter, credentials, password),
+    );
+  }
+
+  #create(
+    voter: NewVoter,
+    credentials: Credential | readonly Credential[],
+    password?: VoterPassword,
+  ): Voter {
     const list = firstCredentials(credentials);
     assertPasswordHasEmail(password, list);
-    return this.exclusive(async () => {
-      // Every check before any write, so a refusal leaves nothing behind.
-      for (const credential of list) {
-        if (this.#holder.has(credentialKey(credential.kind, credential.value)))
-          throw new CredentialTakenError(credential.kind);
-      }
-      // The id is the voter everywhere else: a second voter under it would
-      // leave the first address signing in as someone else.
-      if (this.#byId.has(voter.id)) {
-        throw new Error(`a voter already has the id ${voter.id}`);
-      }
-      const initialPassword = password && structuredClone(password);
-      // The stated level is not stored: it comes from the credentials, as
-      // the address does (`#read` replaces any stale one handed in).
-      this.#byId.set(voter.id, {
-        ...voter,
-        assurance: assuranceOfAll(list.map((c) => c.kind)),
-      });
-      this.#held.set(voter.id, list.map(storedCredential));
-      for (const credential of list)
-        this.#holder.set(
-          credentialKey(credential.kind, credential.value),
-          voter.id,
-        );
-      if (initialPassword) this.#passwords.set(voter.id, initialPassword);
-      return this.#read(voter.id) as Voter;
+    // Every check before any write, so a refusal leaves nothing behind.
+    for (const credential of list) {
+      if (this.#holder.has(credentialKey(credential.kind, credential.value)))
+        throw new CredentialTakenError(credential.kind);
+    }
+    // The id is the voter everywhere else: a second voter under it would
+    // leave the first address signing in as someone else.
+    if (this.#byId.has(voter.id)) {
+      throw new Error(`a voter already has the id ${voter.id}`);
+    }
+    const initialPassword = password && structuredClone(password);
+    // The stated level is not stored: it comes from the credentials, as
+    // the address does (`#read` replaces any stale one handed in).
+    this.#byId.set(voter.id, {
+      ...voter,
+      assurance: assuranceOfAll(list.map((c) => c.kind)),
     });
+    this.#held.set(voter.id, list.map(storedCredential));
+    for (const credential of list)
+      this.#holder.set(
+        credentialKey(credential.kind, credential.value),
+        voter.id,
+      );
+    if (initialPassword) this.#passwords.set(voter.id, initialPassword);
+    return this.#read(voter.id) as Voter;
+  }
+
+  /** Called by the claim store under exclusive(), with no await between the
+   * claim check, account mutation and spend. */
+  applySignup(
+    claim: PendingClaim,
+    account: NewVoter,
+    password: VoterPassword,
+    ownerEmail?: string,
+  ): SignupConfirmation {
+    const holder = this.#holder.get(credentialKey(claim.kind, claim.subject));
+    const existing = holder === undefined ? undefined : this.#read(holder);
+    if (!existing) {
+      const owner = signupOwner([claim.subject], ownerEmail);
+      const voter = this.#create(
+        account,
+        {
+          kind: claim.kind,
+          value: claim.subject,
+          verifiedAt: account.claimedAt,
+        },
+        owner ? undefined : password,
+      );
+      return {
+        voter,
+        firstTime: true,
+        password: owner ? "owner" : "saved",
+        noticeAddresses: [],
+      };
+    }
+
+    const addresses = signupEmailAddresses(
+      [...(this.#held.get(existing.id) ?? [])].sort(credentialOrder),
+    );
+    const owner = signupOwner(addresses, ownerEmail);
+    const optedIn = {
+      ...existing,
+      proofEmailsOptIn: existing.proofEmailsOptIn || claim.proofEmailsOptIn,
+    };
+    const voter = owner ? optedIn : this.#savePassword(optedIn, password);
+    if (owner) this.#byId.set(voter.id, voter);
+    return {
+      voter,
+      firstTime: false,
+      password: owner ? "owner" : "saved",
+      noticeAddresses: owner ? [] : addresses,
+    };
   }
 
   async attach(
@@ -527,14 +626,19 @@ export class InMemoryVoterStore implements VoterStore {
     return this.exclusive(async () => {
       const voter = this.#read(voterId);
       if (voter?.email == null) return undefined;
-      const generation = checkedSessionGeneration(
-        (voter.sessionGeneration ?? 0) + 1,
-      );
-      const saved = structuredClone(password);
-      this.#passwords.set(voterId, saved);
-      this.#byId.set(voterId, { ...voter, sessionGeneration: generation });
-      return generation;
+      return this.#savePassword(voter, password).sessionGeneration;
     });
+  }
+
+  #savePassword(voter: Voter, password: VoterPassword) {
+    // Stage all fallible work before updating either record.
+    const sessionGeneration = checkedSessionGeneration(
+      (voter.sessionGeneration ?? 0) + 1,
+    );
+    const updated = { ...voter, sessionGeneration };
+    this.#passwords.set(voter.id, structuredClone(password));
+    this.#byId.set(voter.id, updated);
+    return updated;
   }
 
   async deletePassword(voterId: string): Promise<void> {
@@ -623,6 +727,62 @@ export class InMemoryClaimStore implements ClaimStore {
   readonly #claims = new Map<string, PendingClaim>();
   readonly #used = new Map<string, Date>();
 
+  constructor(private readonly voters?: InMemoryVoterStore) {}
+
+  reserveSignup(
+    claim: PendingClaim,
+    binding: string,
+    maxLive: number,
+  ): Promise<boolean> {
+    return this.putIfBelowCap(
+      {
+        ...claim,
+        pendingPassword: { hash: RESERVED_SIGNUP_HASH, binding },
+      },
+      maxLive,
+    );
+  }
+
+  async commitSignupHash(
+    tokenHash: string,
+    hash: string,
+    now: Date,
+  ): Promise<boolean> {
+    if (hash === RESERVED_SIGNUP_HASH) throw new Error("empty signup hash");
+    const claim = this.#claims.get(tokenHash);
+    if (
+      !claim ||
+      claim.pendingPassword?.hash !== RESERVED_SIGNUP_HASH ||
+      claim.usedAt !== undefined ||
+      claim.expiresAt <= now
+    )
+      return false;
+    claim.pendingPassword.hash = hash;
+    return true;
+  }
+
+  async confirmSignup(
+    claim: PendingClaim,
+    account: NewVoter,
+    password: VoterPassword,
+    ownerEmail?: string,
+  ): Promise<SignupConfirmation | undefined> {
+    const voters = this.voters;
+    if (!voters) throw new Error("signup requires a paired voter store");
+    return voters.exclusive(async () => {
+      const pending = this.#spendable(claim.tokenHash, account.claimedAt);
+      if (!pending?.pendingPassword) return undefined;
+      const confirmed = voters.applySignup(
+        pending,
+        account,
+        password,
+        ownerEmail,
+      );
+      this.#spend(pending.tokenHash, account.claimedAt);
+      return confirmed;
+    });
+  }
+
   async putIfBelowCap(claim: PendingClaim, maxLive: number): Promise<boolean> {
     claim = structuredClone(claim);
     if (claim.kind === "email")
@@ -642,7 +802,9 @@ export class InMemoryClaimStore implements ClaimStore {
 
   async byTokenHash(tokenHash: string): Promise<PendingClaim | undefined> {
     const claim = this.#claims.get(tokenHash);
-    return claim && structuredClone(claim);
+    return claim && claim.pendingPassword?.hash !== RESERVED_SIGNUP_HASH
+      ? structuredClone(claim)
+      : undefined;
   }
 
   async wasUsed(tokenHash: string): Promise<boolean> {
@@ -650,12 +812,26 @@ export class InMemoryClaimStore implements ClaimStore {
   }
 
   async markUsed(tokenHash: string, usedAt: Date): Promise<boolean> {
+    if (!this.#spendable(tokenHash, usedAt)) return false;
+    this.#spend(tokenHash, usedAt);
+    return true;
+  }
+
+  #spendable(tokenHash: string, usedAt: Date): PendingClaim | undefined {
     const claim = this.#claims.get(tokenHash);
-    if (!claim || claim.usedAt !== undefined || claim.expiresAt <= usedAt)
-      return false;
+    if (
+      claim &&
+      claim.pendingPassword?.hash !== RESERVED_SIGNUP_HASH &&
+      claim.usedAt === undefined &&
+      claim.expiresAt > usedAt
+    )
+      return claim;
+    return undefined;
+  }
+
+  #spend(tokenHash: string, usedAt: Date): void {
     this.#claims.delete(tokenHash);
     this.#used.set(tokenHash, usedAt);
-    return true;
   }
 
   async purgeExpired(now: Date, usedBefore: Date): Promise<void> {
@@ -679,9 +855,9 @@ export class InMemoryClaimStore implements ClaimStore {
     now: Date,
     cap: ClaimCap = "link",
   ): Promise<readonly PendingClaim[]> {
-    return this.#liveFor(kind, subject, now, cap).map((claim) =>
-      structuredClone(claim),
-    );
+    return this.#liveFor(kind, subject, now, cap)
+      .filter((claim) => claim.pendingPassword?.hash !== RESERVED_SIGNUP_HASH)
+      .map((claim) => structuredClone(claim));
   }
 
   #liveFor(kind: CredentialKind, subject: string, now: Date, cap: ClaimCap) {

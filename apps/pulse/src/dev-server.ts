@@ -477,7 +477,7 @@ function inMemory(creation: { ownerEmail?: string }): Storage {
     voters,
     votes,
     suggestions: new InMemorySuggestionStore(),
-    claims: new InMemoryClaimStore(),
+    claims: new InMemoryClaimStore(voters),
     domains: new StaticDomainSource(SEED_DOMAINS),
     creation: new InMemoryCreationStore(voters, votes, creation),
     images: new InMemoryImageStore(voters, votes),
