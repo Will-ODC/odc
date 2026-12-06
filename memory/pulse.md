@@ -232,8 +232,11 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
    services and DNS for `onlinedemocracy.org` before the pilot.
 4. **A sending domain verified with Resend** (SPF/DKIM). DNS work, not code.
 5. **The proxy-hop and rate-limit prerequisites** in `apps/pulse/DEPLOY.md`.
-6. **A memory floor for picture decoding.** `apps/pulse/DEPLOY.md` states none
-   for 40 MP uploads (#593); add one before deploy.
+6. **Verify the upload memory floor on the deployed host.** The 512 MiB
+   pilot allocation is documented in `apps/pulse/DEPLOY.md` (#778,
+   `10a468b`). A 40 MP interlaced PNG peaked at 376 MiB in the container
+   benchmark. Check a near-limit upload while the deployed API serves
+   ordinary traffic.
 
 All pre-pilot code fixes (#681-#684, #691) are merged; no Railway deploy has
 happened. The pilot waits for 3-6 above: the operator's Railway setup, DNS and
