@@ -313,9 +313,10 @@ Facts that shape this ADR:
      and lifts a short pause even if a later attempt set it, and one from an
      older short window changes no short count or pause but still lowers the
      daily count (and so can lift the 24-hour pause) while the day window
-     matches. A refund never adds to a count, and a pause
-     stays only while 5 unrefunded attempts are counted, so a refund never
-     lifts a pause earned by attempts that were hashed.
+     matches. A refund never adds to a count, and a pause stays only while
+     its limit of unrefunded attempts (5 in the short window, 20 in the day
+     window) is counted, so a refund never lifts a pause earned by attempts
+     that were hashed.
    - Success: clear the address's throttle row, rehash if due, confirm this
      browser's ballots exactly as `POST /api/sign-in/redeem` does, issue the
      session cookie with the current generation and a fresh issue time, answer
@@ -402,10 +403,9 @@ Facts that shape this ADR:
      when its length has passed (the next attempt then starts a new one). So up
      to 9 attempts can land within about 15 minutes (1 at a short window's
      start, 3 just before its reset, 5 just after), nearly twice the short
-     limit. That is the
-     design, and acceptable: the daily cap still bounds total guesses to 20
-     per day window whatever the short window does, and a fixed window needs
-     one row and one atomic upsert, where a rolling one would need to keep
+     limit. That is the design, and acceptable: the daily cap still bounds
+     total guesses to 20 per day window whatever the short window does, and a
+     fixed window needs one row and one atomic upsert, where a rolling one would need to keep
      each attempt's time. Refusal is 429 `too_many_attempts`,
      "Too many tries. Use 'Forgot your password?' to get an emailed link, or
      try again later." **No email is sent** about the pause. The key is the
