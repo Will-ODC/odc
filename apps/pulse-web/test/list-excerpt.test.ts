@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { listExcerpt } from "../src/flow/list-excerpt.js";
 
 const bidi =
@@ -17,6 +17,7 @@ it("collapses line breaks and Unicode whitespace", () => {
   expect(listExcerpt(" \tA\r\n park\u00a0\u0085\u2028for everyone.  ")).toBe(
     "A park for everyone.",
   );
+  expect(listExcerpt("A\nB\tC\rD")).toBe("A B C D");
 });
 
 it("strips bidi, invisible and non-whitespace control characters", () => {
@@ -24,6 +25,22 @@ it("strips bidi, invisible and non-whitespace control characters", () => {
   expect(listExcerpt(`A${invisible}\u0000\u001b\u007f\u009f park`)).toBe(
     "A park",
   );
+});
+
+it("keeps variation selectors attached to visible characters", () => {
+  expect(listExcerpt("葛\u{e0100} ❤\ufe0e ⊊\ufe00 ᠠ\u180b")).toBe(
+    "葛\u{e0100} ❤\ufe0e ⊊\ufe00 ᠠ\u180b",
+  );
+});
+
+it("preserves a complete emoji tag flag", () => {
+  const england =
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}";
+  expect(listExcerpt(`Flag ${england}`)).toBe(`Flag ${england}`);
+});
+
+it("strips stray and unterminated emoji tags", () => {
+  expect(listExcerpt("A\u{e0067} B\u{e007f} 🏴\u{e0067}")).toBe("A B 🏴");
 });
 
 it.each([
@@ -39,6 +56,10 @@ it.each([
   expect(listExcerpt(input)).toBeNull();
 });
 
+it("omits an invisible prefix when the first visible character is beyond the limit", () => {
+  expect(listExcerpt(`${" \u200d".repeat(300)}A`)).toBeNull();
+});
+
 it("bounds the cleaned text to 300 grapheme clusters without splitting emoji sequences", () => {
   const prefix = "a".repeat(299);
   expect(listExcerpt(`${invisible.repeat(300)}${prefix}👩‍🔬🇨🇦`)).toBe(
@@ -46,4 +67,21 @@ it("bounds the cleaned text to 300 grapheme clusters without splitting emoji seq
   );
   expect(listExcerpt(`${prefix}🇨🇦🚲`)).toBe(`${prefix}🇨🇦`);
   expect(listExcerpt(`${prefix} 🚲`)).toBe(prefix);
+});
+
+it("loads and cuts at 300 code points without Intl.Segmenter", async () => {
+  const prefix = "a".repeat(299);
+  vi.resetModules();
+  vi.stubGlobal(
+    "Intl",
+    Object.create(Intl, { Segmenter: { value: undefined } }),
+  );
+  try {
+    const { listExcerpt: fallbackExcerpt } =
+      await import("../src/flow/list-excerpt.js");
+    expect(fallbackExcerpt(`${prefix}🚲b`)).toBe(`${prefix}🚲`);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
 });
