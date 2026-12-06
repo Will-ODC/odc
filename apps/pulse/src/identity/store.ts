@@ -459,13 +459,15 @@ export class InMemoryVoterStore implements VoterStore {
   ): Promise<Voter | undefined> {
     return this.exclusive(async () => {
       if (!this.#byId.has(voterId)) return undefined;
-      const key = credentialKey(kind, value);
+      // Normalised as `byCredential` is, so any spelling it finds detaches.
+      const stored = credentialLookupValue(kind, value);
+      const key = credentialKey(kind, stored);
       if (this.#holder.get(key) !== voterId)
         throw new CredentialNotHeldError(kind);
       const held = this.#held.get(voterId) ?? [];
       if (held.length <= 1) throw new LastCredentialError(kind);
       const remaining = held.filter(
-        (c) => !(c.kind === kind && c.value === value),
+        (c) => !(c.kind === kind && c.value === stored),
       );
       this.#held.set(voterId, remaining);
       if (kind === "email" && emailOfAll(remaining) === null)

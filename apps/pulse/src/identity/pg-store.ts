@@ -185,14 +185,16 @@ export class PostgresVoterStore implements VoterStore {
       // Locked first, so two detaches of a voter's last two credentials run
       // one after the other and the second sees only one left.
       if (!(await lockVoter(client, voterId))) return undefined;
+      // Normalised as `byCredential` is, so any spelling it finds detaches.
+      const stored = credentialLookupValue(kind, value);
       const held = await heldBy(client, voterId);
-      if (!held.some((c) => c.kind === kind && c.value === value))
+      if (!held.some((c) => c.kind === kind && c.value === stored))
         throw new CredentialNotHeldError(kind);
       if (held.length <= 1) throw new LastCredentialError(kind);
       await client.query(
         "delete from voter_credential" +
           " where kind = $1 and value = $2 and voter_id = $3",
-        [kind, value, voterId],
+        [kind, stored, voterId],
       );
       if (
         kind === "email" &&
@@ -507,6 +509,7 @@ export class PostgresPasswordThrottleStore implements PasswordThrottleStore {
     const key = this.#key(address);
     if (this.#refundable.get(reservation) !== key) return;
     // Consume the reservation before yielding so concurrent refunds cannot reuse it.
+    // If the UPDATE below fails the refund is lost: stricter limits, on purpose.
     this.#refundable.delete(reservation);
     // The daily deadline is derived from day_attempts. blocked_until stores
     // the short pause so it can survive a refund against only the daily count.

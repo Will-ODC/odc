@@ -128,6 +128,26 @@ export function voterStoreConformance(
         assert.deepEqual(await store.getPassword("voter-1"), changed);
       });
 
+      test("a_password_removed_between_read_and_rehash_stays_removed", async (t) => {
+        // Sign-in read the hash and verified it; the password was removed
+        // before the upgraded hash was written. The rehash must not bring it back.
+        const store = await fresh(t);
+        await store.create(voter(), email());
+        await store.upsertPassword("voter-1", { hash: "original", setAt: AT });
+        const read = await store.getPasswordWithGeneration("voter-1");
+        assert.equal(read?.hash, "original");
+        await store.deletePassword("voter-1");
+        assert.equal(
+          await store.rehashPassword("voter-1", "original", "rehashed"),
+          false,
+        );
+        assert.equal(await store.getPassword("voter-1"), undefined);
+        assert.equal(
+          await store.getPasswordWithGeneration("voter-1"),
+          undefined,
+        );
+      });
+
       test("only_detaching_the_last_email_drops_the_password", async (t) => {
         const store = await fresh(t);
         const alternate = email("alternate@example.test");
@@ -580,6 +600,32 @@ export function voterStoreConformance(
         assert.equal((await store.byCredential("google", SUB))?.id, "voter-2");
         assert.equal((await store.credentials("voter-1")).length, 2);
         assert.equal((await store.credentials("voter-2")).length, 2);
+      });
+
+      test("detaching_an_address_matches_it_as_byCredential_does", async (t) => {
+        // The address is stored normalised; a differently-cased spelling of
+        // it is the same credential, so detaching it removes the stored one
+        // (and, as the voter's last address, its password).
+        const store = await fresh(t);
+        await store.create(voter(), [email(), google()]);
+        await store.upsertPassword("voter-1", { hash: "hash-1", setAt: AT });
+        const spelled = " ADA@Student.UBC.ca ";
+        assert.equal(
+          (await store.byCredential("email", spelled))?.id,
+          "voter-1",
+        );
+        const after = await store.detach("voter-1", "email", spelled);
+        assert.equal(after?.email, null);
+        assert.equal(after?.assurance, "provider");
+        assert.equal(
+          await store.byCredential("email", "ada@student.ubc.ca"),
+          undefined,
+        );
+        assert.deepEqual(
+          (await store.credentials("voter-1")).map((c) => c.kind),
+          ["google"],
+        );
+        assert.equal(await store.getPassword("voter-1"), undefined);
       });
 
       test("detaching_from_an_unknown_voter_changes_nothing", async (t) => {

@@ -82,7 +82,13 @@ for (const postgres of [false, true]) {
           }
           return reservations;
         };
-        return { pool, store, record, admit };
+        // Another instance on the same storage with the same secret, as a
+        // second server process would be.
+        const sibling = () =>
+          pool
+            ? new PostgresPasswordThrottleStore(pool, SECRET)
+            : new InMemoryPasswordThrottleStore(SECRET);
+        return { pool, store, record, admit, sibling };
       }
 
       test("address_lookup_and_throttle_share_case_and_whitespace_normalization", async (t) => {
@@ -155,6 +161,17 @@ for (const postgres of [false, true]) {
           store.refund(ADDRESS, reservation!),
           store.refund(ADDRESS, reservation!),
         ]);
+        await admit(1);
+        assert.deepEqual(await record(), pausedUntil(WINDOW));
+      });
+
+      test("a_reservation_refunded_on_another_store_instance_changes_nothing", async (t) => {
+        const { store, admit, record, sibling } = await fresh(t);
+        const [reservation] = await admit(5);
+        await sibling().refund(ADDRESS, reservation!);
+        assert.deepEqual(await record(), pausedUntil(WINDOW));
+        // The issuing store can still refund it once.
+        await store.refund(ADDRESS, reservation!);
         await admit(1);
         assert.deepEqual(await record(), pausedUntil(WINDOW));
       });

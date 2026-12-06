@@ -16,6 +16,7 @@ import {
   type Credential,
   type NewVoter,
   type PendingClaim,
+  type Voter,
 } from "../src/identity/store.js";
 import { claimStoreConformance } from "./conformance/claim-store.js";
 import { voterStoreConformance } from "./conformance/voter-store.js";
@@ -591,6 +592,61 @@ test(
     }
   },
 );
+
+for (const first of ["detach", "upsertPassword"] as const) {
+  test(
+    `a_password_write_queued_${first === "detach" ? "behind" : "ahead_of"}_detaching_the_last_address_leaves_no_password`,
+    { skip: databaseSkip },
+    async (t) => {
+      // A password belongs only to a voter with an address (ADR-0052). The
+      // write checks for an address and then inserts; detach removes the
+      // address and then the password. Without the voter's row lock in both,
+      // a write that saw the address could commit after detach deleted, and
+      // leave a password nothing can sign in with. Hold the voter's row so
+      // both provably queue on it in a chosen order, then let go.
+      const pool = await migratedSchema(t);
+      const store = new PostgresVoterStore(pool);
+      await store.create(newVoter("voter-1"), [ADA, GOOGLE]);
+      const password = { hash: "hash-1", setAt: AT };
+
+      const hold = await pool.connect();
+      let detached: Promise<Voter | undefined> | undefined;
+      let written: Promise<boolean> | undefined;
+      try {
+        await hold.query("begin");
+        await hold.query("select 1 from voter where id = 'voter-1' for update");
+        const holdPid = await backendPid(hold);
+        const start = {
+          detach: () => {
+            detached = store.detach("voter-1", "email", ADA.value);
+          },
+          upsertPassword: () => {
+            written = store.upsertPassword("voter-1", password);
+          },
+        };
+        start[first]();
+        await until(async () => (await blockedBy(pool, holdPid)) >= 1);
+        start[first === "detach" ? "upsertPassword" : "detach"]();
+        await until(async () => (await blockedBy(pool, holdPid)) >= 2);
+        await hold.query("commit");
+
+        assert.equal((await detached)?.email, null);
+        // Behind the detach it finds no address; ahead of it, it wrote one
+        // that the detach then removed.
+        assert.equal(await written, first === "upsertPassword");
+        assert.equal(await store.getPassword("voter-1"), undefined);
+        assert.deepEqual(
+          (await pool.query("select voter_id from voter_password")).rows,
+          [],
+        );
+      } finally {
+        await hold.query("rollback").catch(() => null);
+        hold.release();
+        await Promise.allSettled([detached, written]);
+      }
+    },
+  );
+}
 
 async function backendPid(client: PoolClient): Promise<number> {
   const { rows } = await client.query<{ pid: number }>(
