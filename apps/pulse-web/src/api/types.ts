@@ -200,6 +200,8 @@ export interface PollSummary {
   votePrivacy?: VotePrivacy;
   id: string;
   question: string;
+  /** Older listing responses omit context. */
+  context?: string | null;
   method: PollMethod;
   createdAt: string;
   closesAt: string | null;

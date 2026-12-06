@@ -44,6 +44,19 @@
   font-size: var(--t-body);
   line-height: 1.5;
 }
+.browse__excerpt {
+  margin: calc(var(--step) / 2) 0 0;
+  color: var(--ink-soft);
+  font-size: var(--t-small);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
 .browse__status {
   display: block;
   margin-top: calc(var(--step) / 2);

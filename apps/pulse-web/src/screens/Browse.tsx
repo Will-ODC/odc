@@ -208,6 +208,11 @@ export function Browse({
                       >
                         {row.title}
                       </a>
+                      {row.excerpt ? (
+                        <p className="browse__excerpt" dir="auto">
+                          {row.excerpt}
+                        </p>
+                      ) : null}
                       <span className="browse__status">{row.status}</span>
                     </div>
                   </li>
