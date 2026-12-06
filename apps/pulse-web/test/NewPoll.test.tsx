@@ -275,37 +275,48 @@ describe("posting with a picture", () => {
 
   it("restores the description with the draft after a posting session expires", async () => {
     const user = userEvent.setup();
+    const question = "Should we open a community garden?";
     const createPoll = vi
       .fn<Create>()
       .mockRejectedValue(new ApiError(401, "Sign in first.", "signed_out"));
     show({ uploadPicture: mockUpload(), createPoll });
-    await fill(user);
+    await arrived();
+    // Change events avoid per-key typing delays in CI (#770/#773).
+    const questionField = field("Your question");
+    fireEvent.change(questionField, { target: { value: question } });
+    fireEvent.change(field("Choice 1"), { target: { value: "Yes" } });
+    fireEvent.change(field("Choice 2"), { target: { value: "No" } });
+    await user.click(questionField);
+    await user.tab();
+    expect(document.activeElement).toBe(button("Choose a picture"));
     await choosePicture(user);
-    await user.type(descriptionField(), description);
+    await screen.findByRole("button", { name: "Replace" });
+    fireEvent.change(descriptionField(), { target: { value: description } });
     await user.click(screen.getByRole("checkbox"));
     await user.click(button("Post question"));
-    await user.click(button("Post it"));
+    await user.click(await screen.findByRole("button", { name: "Post it" }));
     await screen.findByRole("link", { name: "Sign in to post" });
     expect(
-      screen.getByText(/Choose your picture again after you sign in\./),
+      await screen.findByText(/Choose your picture again after you sign in\./),
     ).toBeTruthy();
     cleanup();
 
     const restored = show({ restoreDraft: true });
     await arrived();
-    expect(descriptionField().value).toBe(description);
+    await waitFor(() => expect(descriptionField().value).toBe(description));
     expect((field("Your question") as HTMLTextAreaElement).value).toBe(
-      "Should we open a community garden?",
+      question,
     );
     expect((field("Choice 2") as HTMLInputElement).value).toBe("No");
     expect(screen.queryByRole("img", { name: /Preview/ })).toBeNull();
     expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(
       false,
     );
+    const keptDescription = descriptionField();
     await user.click(button("Post question"));
-    expect(document.activeElement).toBe(descriptionField());
+    await waitFor(() => expect(document.activeElement).toBe(keptDescription));
     expect(restored.createPoll).not.toHaveBeenCalled();
-    await user.clear(descriptionField());
+    await user.clear(keptDescription);
     expect(screen.queryByLabelText("Picture description")).toBeNull();
   });
 });
