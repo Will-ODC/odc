@@ -38,10 +38,10 @@ Repo discipline still applies: tests ship with the change, there is one small
 branch per change, named for its ticket (`pulse/<issue>-<short>`, #310), and
 the same CI runs.
 
-## Where it stands (2026-11-30)
+## Where it stands (2026-12-05)
 
 Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
-**Open Pulse-related PRs (2026-11-30):** only drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live in production per ADR-0048; merge #739 then #740). #756, #757 and #758 merged (see below). **Operator direction 2026-11-30: no ODC core work for now.** **Parallel lane:** a separate Codex orchestrator owns #500, #536 and #537 in `apps/pulse-web` (PostedBanner, CopyLink, Conversation, VoteCard); its UI PRs need a Claude `odc-ui-reviewer` before merge. **New issue #759:** flaky `pulse-web` focus tests in CI (`ContributionsPictures`, `NewPoll`); fix in progress on `pulse-web/759-flaky-picture-tests`. #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Deploy (2026-11-29):** a separate cloud session ("Railway deploy helper") is helping the operator through Railway Part 5 onward. The operator is browser-only; the web and api services and Postgres are set up; the api branch auto-deploy is disconnected; `PULSE_MAIL_FROM` uses Resend's test sender until `onlinedemocracy.org` is verified in Resend. #748, #749, #752 and #754 merged (see below). **Top priority (operator, 2026-11-29/30): better sign-in, email + password first.** Order: password sign-in (ADR-0052), then Google, then add-an-email-while-signed-in, then Facebook. ADR-0051 step 2 merged in #757 and ADR-0052 is accepted (#758); no password code exists yet. Build order: step 3 (password module, slow hash) is in progress as PR #761 (branch `pulse/password-hashing`); then 4a-4d server, 5 mockup, 6-7 web, 8 security audit; then ADR-0051 resumes at step 3. Password reset and sign-up depend on verifying `onlinedemocracy.org` in Resend; until then only the operator can sign up with a password. **#427 part 1 (list thumbnails) merged in #756; part 2 (two-line context excerpt) is still to come, so #427 stays open.** Next migration: **021** (020 merged in #728), reserved for ADR-0052 step 4a. Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
+**Open Pulse-related PRs (2026-12-05):** #774 (#773, second NewPoll flake) under review; PR #767 (ADR-0052 step 5 mockup, draft) waits on operator UX review; drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live in production per ADR-0048; merge #739 then #740). #756, #757 and #758 merged (see below). **Operator direction 2026-11-30: no ODC core work for now.** **Parallel lane:** a separate Codex orchestrator owns #536 and #537 in `apps/pulse-web` (#500 merged in #763) (PostedBanner, CopyLink, Conversation, VoteCard); its UI PRs need a Claude `odc-ui-reviewer` before merge. Flaky `pulse-web` focus tests: #759 fixed in #762, #770 in #771; #773 is PR #774 (open). #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Deploy (2026-11-29):** a separate cloud session ("Railway deploy helper") is helping the operator through Railway Part 5 onward. The operator is browser-only; the web and api services and Postgres are set up; the api branch auto-deploy is disconnected; `PULSE_MAIL_FROM` uses Resend's test sender until `onlinedemocracy.org` is verified in Resend. #748, #749, #752 and #754 merged (see below). **Top priority (operator, 2026-11-29/30): better sign-in, email + password first.** Order: password sign-in (ADR-0052), then Google, then add-an-email-while-signed-in, then Facebook. ADR-0051 step 2 merged in #757 and ADR-0052 is accepted (#758); Build order: steps 3 (password module, #761, follow-up #764) and 4a (migration 021, password, pending-password and throttle stores, #765) are done; next 4b sign-up, 4c password sign-in route, 4d password management; then 5 mockup (PR #767, draft), 6-7 web, 8 security audit; then ADR-0051 resumes at step 3. **Carried to 4b/4d (#765 review):** a password set, change or remove on an existing account must advance the session generation in the same transaction; no store operation does that yet. Password reset and sign-up depend on verifying `onlinedemocracy.org` in Resend; until then only the operator can sign up with a password. **#427 is closed:** thumbnails in #756, server context on `GET /api/polls` rows in #769, two-line excerpts in #768. Next migration: **022** (021 is ADR-0052 step 4a, #765). Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
 
 - **Sign-in (pillar 1) is built.** Magic-link sign-in and redeem; open sign-up
   with community as an optional label (ADR-0030); a community picker when an
@@ -180,9 +180,22 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
   as a small fallback. Sign-up claims have their own cap so planted sign-ups
   cannot block the fallback. Off behind `PULSE_PASSWORD_SIGN_IN` until a
   security audit. Build order is under "Where it stands" above.
+  Merged 2026-12-05 (after #760): #761 (`6fa2ce6`, ADR-0052 step 3, password
+  module); #762 (`0c10c5b`, #759 flaky picture tests); #763 (`9353ac7`, #500
+  compact posted notice and copy feedback); #766 (`4eb84da`, ADR-0052 amendment
+  for the 2026-11-30 audit: S1, S2, S4, S6, S7); #764 (`f49e5dd`, step 3
+  follow-up: cost floor, context words incl. `has_site_name`); #769
+  (`aec6d54`, #427 server: listing rows carry plain-text context); #765
+  (`9d97d52`, step 4a: migration 021, stores for password, pending password
+  and throttle); #771 (`affe762`, #770 NewPoll flake); #768 (`b6de906`, #427
+  web: two-line excerpts); #772 (`c47472d`, ADR-0052 wording matches the code;
+  throttle windows are fixed, not rolling). Process: on 2026-12-05 Google
+  Antigravity orchestrated and its reviews were not recorded on GitHub, so
+  every PR was re-reviewed fresh before merge (one REQUEST CHANGES on #768:
+  `Intl.Segmenter` at module load would blank the app on Firefox < 125; fixed).
   #756 (`d760cb1`, #427 part 1): square list thumbnails beside every Home and
   Explore row (64 px desktop, 48 px phone, letter tile on failure). Part 2 (a
-  two-line context excerpt) is still to come.
+  two-line context excerpt) merged in #768.
   #730 (`16e58c6`): test-audit item 3 merged; the Contributions and
   Conversation UI tests are split by behavior (`Contributions*.test.tsx`,
   `Conversation.*.test.tsx`), and `stubApi` is type-checked with no default
@@ -191,8 +204,8 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
   contribution body and row (`{kind:"tile"}` when none; the client draws it only in list rows, ADR-0050; #586 adds the community default); poster-only
   PUT/DELETE `/api/contributions/:id/image`, signalled by `canManage`; the
   picture routes have their own 400 and 401 messages. Not built (shared field
-  #700 merged in #717; poll form #580 merged in #720): #427,
-  then #586 after #427 (needs an ADR-0050 amendment first (operator 2026-11-30: default picture shows on an item page, like Reddit)). Pictures now
+  #700 merged in #717; poll form #580 merged in #720; #427 list thumbnails and
+  excerpts merged in #756/#768): #586 (needs an ADR-0050 amendment first (operator 2026-11-30: default picture shows on an item page, like Reddit)). Pictures now
   extend to every main-page item (operator 2026-11-18; ADR-0049).
 - **MCP:** public reads `get_poll`/`get_results` at `/api/mcp` (PR #323); #710 (`3e6bf64`) adds `get_public_votes`, passes `votePrivacy` through, and makes MCP work through nginx (production `publicOrigin` = `PULSE_WEB_ORIGIN`; nginx forwards `$http_host` and blanks `X-Pulse-Internal`). MCP does not work through the 5173 Vite proxy; `apps/pulse/README.md` should say so (small nit, not ticketed).
   ADR-0036 (voting from AI apps) is proposed only; discovery (#291) unbuilt.
@@ -293,7 +306,7 @@ public hostname, before inviting anyone.
    community default, then a tile [amended 2026-11-27 by ADR-0050: the tile is for list rows only]; one picture per item; site-owner soft
    delete covers topics. Order: #700 (one shared picture field; done: mockup `docs/mockups/pulse-picture-field-v1.html` merged in #713 (`53de813`), approved by the operator 2026-11-25, registered in `docs/mockups/CANDIDATE_CONTEXT.md`; component merged in #717 (`5885d9c`, 2026-11-26): `components/PictureField.tsx`, `hooks/use-picture-field.ts`, `hooks/picture-upload-errors.ts`, `uploadPicture` on `PulseApi`, and the `--red-wash` light token in `tokens.css`; the issue's acceptance looks met, so it is ready to close, the operator closes it; the poll form adopted it in #720) → #580 (poll form) and #701 (contributions take a
    picture) → #427 (thumbnails for every item in the main list), #296
-   (picture on the question page; done in #727), #586 after #427 (needs an ADR-0050 amendment first (operator 2026-11-30: default picture shows on an item page, like Reddit)). #541 topics use #700.
+   (picture on the question page; done in #727), #586 (#427 is done; needs an ADR-0050 amendment first (operator 2026-11-30: default picture shows on an item page, like Reddit)). #541 topics use #700.
    **#580 merged in #720 (`f18804e`, 2026-11-26):** the poll form (`/new`)
    uses the shared picture field: an optional picture under the question,
    sent as `image { id, alt }` with `POST /api/polls`. Post and the

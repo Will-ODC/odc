@@ -31,12 +31,13 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   are still unbuilt. → `memory/STATE.md`
 - **Pulse:** Railway is chosen; pre-pilot code fixes are merged, no Railway
   deploy yet (operator's Railway setup, DNS and DEPLOY.md live checks remain).
-  Pictures on main-page items (ADR-0049/0050) and #427 list thumbnails (#756)
-  are merged; #427 part 2 (excerpt) is still to come. **Top priority: better
-  sign-in, email + password first.** ADR-0052 (password sign-in) is accepted
-  (#758) but not built: step 3 is in progress (PR #761); ADR-0051 step 2 merged (#757).
+  Pictures on main-page items (ADR-0049/0050) and #427 (thumbnails, excerpts)
+  are merged. **Top priority: better sign-in, email + password first.**
+  ADR-0052 (password sign-in) is accepted (#758): steps 3 and 4a are merged
+  (#761, #765); next 4b sign-up, 4c sign-in route, 4d management, then the
+  step 5 mockup (PR #767, awaits operator UX review). ADR-0051 step 2 merged (#757).
   Anonymous or public-vote polls: ADR-0048 steps 1-4a merged, 4b waits on 4a
-  being live. A Codex lane owns #500/#536/#537 in `apps/pulse-web`. #586 needs
+  being live. A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
   an ADR-0050 amendment first. No ODC core work for now (operator, 2026-11-30).
   → `memory/pulse.md`
 
