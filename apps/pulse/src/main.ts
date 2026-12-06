@@ -87,6 +87,7 @@ export interface ServeConfig {
    * make anyone one.
    */
   ownerEmail?: string;
+  passwordSignIn?: boolean;
   /**
    * How many private proxy hops in front of the API to trust for the client
    * address (#549). One nginx in front, the shipped shape, is `1`; a host
@@ -213,6 +214,7 @@ export function serveConfig(env: NodeJS.ProcessEnv = process.env): ServeConfig {
     mailer: new ResendMailer(resend as NonNullable<typeof resend>),
     ...(schema === undefined || schema === "" ? {} : { schema }),
     ...(owner === undefined ? {} : { ownerEmail: owner }),
+    ...(env.PULSE_PASSWORD_SIGN_IN === "on" && { passwordSignIn: true }),
   };
 }
 
@@ -409,6 +411,12 @@ export async function buildServer(
     );
     const app = await createServer({
       claims,
+      ...(config.passwordSignIn && {
+        passwordSignIn:
+          config.ownerEmail === undefined
+            ? {}
+            : { ownerEmail: config.ownerEmail },
+      }),
       images,
       voters: new PostgresVoterStore(pool),
       votes: new PostgresVotingStore(pool),

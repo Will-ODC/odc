@@ -258,6 +258,7 @@ export interface DevConfig {
   databaseUrl?: string;
   /** `PULSE_OWNER_EMAIL`, normalised: who may grant unlimited posting. */
   ownerEmail?: string;
+  passwordSignIn?: boolean;
 }
 
 /**
@@ -301,6 +302,7 @@ export function devConfig(env: NodeJS.ProcessEnv): DevConfig {
     webOrigin,
     ...(url === undefined ? {} : { databaseUrl: url }),
     ...(owner === undefined ? {} : { ownerEmail: owner }),
+    ...(env.PULSE_PASSWORD_SIGN_IN === "on" && { passwordSignIn: true }),
   };
 }
 
@@ -420,6 +422,12 @@ export async function buildDevServer(
 
     const app = await createServer({
       claims,
+      ...(config.passwordSignIn && {
+        passwordSignIn:
+          config.ownerEmail === undefined
+            ? {}
+            : { ownerEmail: config.ownerEmail },
+      }),
       voters: storage.voters,
       votes: storage.votes,
       suggestions: storage.suggestions,

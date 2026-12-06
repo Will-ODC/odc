@@ -9,7 +9,13 @@
  * `ConsoleMailer` is still what development uses. The provider is a deployment
  * detail; this file is the only thing in pulse that knows the word "Resend".
  */
-import { MailRejectedError, MailSendError, type Mailer } from "./mailer.js";
+import {
+  MailRejectedError,
+  MailSendError,
+  SIGNUP_MAIL_TEXT,
+  type Mailer,
+  type SignupMail,
+} from "./mailer.js";
 
 const RESEND_ENDPOINT = "https://api.resend.com/emails";
 
@@ -90,22 +96,32 @@ export class ResendMailer implements Mailer {
     this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
-  async sendClaimLink(to: string, link: string): Promise<void> {
+  async sendClaimLink(
+    to: string,
+    link: string,
+    signup?: SignupMail,
+  ): Promise<void> {
     const safeLink = escapeHtml(link);
+    const intro = signup
+      ? SIGNUP_MAIL_TEXT[signup]
+      : "Here is your link to sign in to pulse.";
+    const action = signup === "new" ? "Confirm your account" : "Sign in";
     await this.#send({
       to,
-      subject: "Your sign-in link for pulse",
+      subject: signup
+        ? "Confirm your Pulse sign-up"
+        : "Your sign-in link for pulse",
       // The link is repeated as text under the button on purpose: a mail client
       // that strips the anchor, or a person forwarding this to the device they
       // actually read on, still has something to work with.
       html:
-        `<p>Here is your link to sign in to pulse.</p>` +
-        `<p><a href="${safeLink}">Sign in</a></p>` +
+        `<p>${intro}</p>` +
+        `<p><a href="${safeLink}">${action}</a></p>` +
         `<p>Or paste this into your browser:<br>${safeLink}</p>` +
         `<p>The link works for 15 minutes and once only. ` +
         `If you did not ask for it, you can ignore this email.</p>`,
       text: [
-        "Here is your link to sign in to pulse.",
+        intro,
         "",
         link,
         "",
@@ -115,11 +131,23 @@ export class ResendMailer implements Mailer {
     });
   }
 
+  async sendAccountNotice(
+    to: string,
+    subject: string,
+    body: string,
+  ): Promise<void> {
+    await this.#sendText(to, subject, body);
+  }
+
   async sendProofOfAction(
     to: string,
     subject: string,
     body: string,
   ): Promise<void> {
+    await this.#sendText(to, subject, body);
+  }
+
+  async #sendText(to: string, subject: string, body: string): Promise<void> {
     await this.#send({
       to,
       subject,

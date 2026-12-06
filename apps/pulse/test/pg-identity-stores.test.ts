@@ -593,6 +593,24 @@ test(
   },
 );
 
+test(
+  "a_failed_initial_password_insert_rolls_back_the_voter_and_email",
+  { skip: databaseSkip },
+  async (t) => {
+    const pool = await migratedSchema(t);
+    const store = new PostgresVoterStore(pool);
+    await pool.query(
+      "alter table voter_password add check (hash <> 'refused')",
+    );
+    await assert.rejects(
+      store.create(newVoter("voter-1"), ADA, { hash: "refused", setAt: AT }),
+      { code: "23514" },
+    );
+    assert.equal(await store.byId("voter-1"), undefined);
+    assert.equal(await store.byCredential("email", ADA.value), undefined);
+  },
+);
+
 for (const first of ["detach", "upsertPassword"] as const) {
   test(
     `a_password_write_queued_${first === "detach" ? "behind" : "ahead_of"}_detaching_the_last_address_leaves_no_password`,
@@ -611,7 +629,7 @@ for (const first of ["detach", "upsertPassword"] as const) {
 
       const hold = await pool.connect();
       let detached: Promise<Voter | undefined> | undefined;
-      let written: Promise<boolean> | undefined;
+      let written: Promise<number | undefined> | undefined;
       try {
         await hold.query("begin");
         await hold.query("select 1 from voter where id = 'voter-1' for update");
@@ -633,7 +651,7 @@ for (const first of ["detach", "upsertPassword"] as const) {
         assert.equal((await detached)?.email, null);
         // Behind the detach it finds no address; ahead of it, it wrote one
         // that the detach then removed.
-        assert.equal(await written, first === "upsertPassword");
+        assert.equal(await written, first === "upsertPassword" ? 1 : undefined);
         assert.equal(await store.getPassword("voter-1"), undefined);
         assert.deepEqual(
           (await pool.query("select voter_id from voter_password")).rows,

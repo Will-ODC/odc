@@ -1,14 +1,21 @@
+export type SignupMail = "new" | "existing";
+
+export const SIGNUP_MAIL_TEXT: Readonly<Record<SignupMail, string>> = {
+  new: "Open this link on the device and browser you signed up on to confirm your account.",
+  existing:
+    "You already have a Pulse account. Open this link on this device to sign in and set the password you just chose.",
+};
+
 /**
  * Sending email. One interface, so the provider is a deployment detail rather
  * than something the claim flow knows about.
  *
- * Two messages exist in pulse and no others: the link that claims an identity,
- * and the proof of what happened after a vote. Anything else would be mail
- * nobody asked for.
+ * Pulse sends claim links, account notices and opted-in proof-of-action mail.
  */
 export interface Mailer {
   /** The magic link. `link` is the full URL the person clicks. */
-  sendClaimLink(to: string, link: string): Promise<void>;
+  sendClaimLink(to: string, link: string, signup?: SignupMail): Promise<void>;
+  sendAccountNotice(to: string, subject: string, body: string): Promise<void>;
   /** What came of the vote they took part in. Only ever to people opted in. */
   sendProofOfAction(to: string, subject: string, body: string): Promise<void>;
 }
@@ -75,9 +82,30 @@ export class ConsoleMailer implements Mailer {
     this.#log = log;
   }
 
-  async sendClaimLink(to: string, link: string): Promise<void> {
-    this.sent.push({ kind: "claim-link", to, body: link });
-    this.#log(`\n  pulse — sign-in link for ${to}\n  ${link}\n`);
+  async sendClaimLink(
+    to: string,
+    link: string,
+    signup?: SignupMail,
+  ): Promise<void> {
+    const subject = signup && SIGNUP_MAIL_TEXT[signup];
+    this.sent.push({
+      kind: "claim-link",
+      to,
+      body: link,
+      ...(subject && { subject }),
+    });
+    this.#log(
+      `\n  pulse — ${subject ?? "sign-in link"} for ${to}\n  ${link}\n`,
+    );
+  }
+
+  async sendAccountNotice(
+    to: string,
+    subject: string,
+    body: string,
+  ): Promise<void> {
+    this.sent.push({ kind: "account-notice", to, subject, body });
+    this.#log(`\n  pulse — "${subject}" to ${to}\n  ${body}\n`);
   }
 
   async sendProofOfAction(
@@ -96,7 +124,7 @@ export class ConsoleMailer implements Mailer {
 }
 
 export interface SentMessage {
-  kind: "claim-link" | "proof-of-action";
+  kind: "claim-link" | "proof-of-action" | "account-notice";
   to: string;
   subject?: string;
   body: string;

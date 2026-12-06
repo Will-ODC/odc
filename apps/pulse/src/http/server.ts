@@ -13,7 +13,11 @@ import Fastify, {
 } from "fastify";
 import type { CreationStore } from "../authoring/store.js";
 import type { PollPictureStore } from "../authoring/poll-picture.js";
-import type { ClaimService } from "../identity/claim.js";
+import { hashToken, type ClaimService } from "../identity/claim.js";
+import {
+  createPasswordHasher,
+  type PasswordHasher,
+} from "../identity/password.js";
 import type { Voter, VoterStore } from "../identity/store.js";
 import type { ConfirmationKey } from "../voting/confirmation.js";
 import { publicPoll } from "../voting/public-poll.js";
@@ -110,6 +114,10 @@ export interface ServerDeps {
   confirmationKey?: ConfirmationKey;
   /** Cookies go out secure everywhere except local development. */
   secureCookies?: boolean;
+  passwordSignIn?: {
+    ownerEmail?: string;
+    hasher?: Pick<PasswordHasher, "hash">;
+  };
   /** Sign-in attempts allowed per client per window. */
   signInRateLimit?: { max: number; timeWindow: string };
   /** Suggestions allowed per client per window. */
@@ -331,19 +339,27 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
   // state-changing routes, before the body is read or any cookie is touched.
   const sameOrigin = requireWebOrigin(deps.webOrigin);
 
-  app.post(
-    "/api/sign-in",
-    {
-      onRequest: sameOrigin,
-      config: {
-        rateLimit: deps.signInRateLimit ?? { max: 10, timeWindow: "1 hour" },
-      },
-    },
-    async (request, reply) => {
+  const noStore = async (_request: FastifyRequest, reply: FastifyReply) => {
+    reply.header("Cache-Control", "no-store");
+  };
+
+  const signup = deps.passwordSignIn;
+  const hasher = signup && (signup.hasher ?? createPasswordHasher());
+  const signupOptions = (request: FastifyRequest) =>
+    signup && {
+      cookie: request.cookies[names.signup],
+      ...(signup.ownerEmail === undefined
+        ? {}
+        : { ownerEmail: signup.ownerEmail }),
+    };
+
+  const requestLink = (passwordHasher?: Pick<PasswordHasher, "hash">) => {
+    return async (request: FastifyRequest, reply: FastifyReply) => {
       const body = (request.body ?? {}) as {
         email?: unknown;
         proofEmailsOptIn?: unknown;
         community?: unknown;
+        password?: unknown;
       };
       if (typeof body.email !== "string") {
         return reply
@@ -373,16 +389,52 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
         });
       }
 
+      let signupClaim;
+      let signupCookie;
+      if (passwordHasher) {
+        if (typeof body.password !== "string")
+          return reply.code(400).send({
+            error: "bad_request",
+            message: "That request could not be read.",
+          });
+        signupCookie = randomBytes(32).toString("base64url");
+        signupClaim = {
+          password: body.password,
+          binding: hashToken(signupCookie),
+          hasher: passwordHasher,
+        };
+      }
       const result = await deps.claims.requestLink(body.email, {
         proofEmailsOptIn: body.proofEmailsOptIn === true,
         ...(body.community === undefined ? {} : { community: body.community }),
+        ...(signupClaim && { signup: signupClaim }),
       });
 
+      if (signupCookie && "expiresAt" in result && result.expiresAt) {
+        reply.setCookie(names.signup, signupCookie, {
+          ...cookieOptions,
+          maxAge: Math.max(
+            0,
+            Math.floor((result.expiresAt.getTime() - now().getTime()) / 1000),
+          ),
+        });
+      }
       switch (result.status) {
         case "sent":
           return reply.send({
             status: "sent",
-            message: "Check your email for a link to sign in.",
+            message: signupClaim
+              ? "Check your email on this device to confirm your account."
+              : "Check your email for a link to sign in.",
+          });
+        case "password_refused":
+          return reply
+            .code(422)
+            .send({ error: result.rule, message: result.message });
+        case "busy":
+          return reply.code(503).send({
+            error: "busy",
+            message: "Too many people are signing in. Try again in a moment.",
           });
         case "invalid_email":
           return reply.code(400).send({
@@ -425,14 +477,46 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
             message: "We could not send that email just now. Try again.",
           });
       }
+    };
+  };
+
+  app.post(
+    "/api/sign-in",
+    {
+      onRequest: sameOrigin,
+      config: {
+        rateLimit: deps.signInRateLimit ?? { max: 10, timeWindow: "1 hour" },
+      },
     },
+    requestLink(),
   );
 
-  // Run before body parsing so malformed requests and other error responses
-  // cannot cache identity data or the state of a sign-in token either.
-  const noStore = async (_request: FastifyRequest, reply: FastifyReply) => {
-    reply.header("Cache-Control", "no-store");
-  };
+  app.get("/api/sign-in/providers", { onRequest: noStore }, async () => ({
+    password: signup !== undefined,
+  }));
+
+  if (hasher) {
+    app.post(
+      "/api/sign-up",
+      {
+        onRequest: [noStore, sameOrigin],
+        preParsing: requireJson,
+        config: { rateLimit: { max: 10, timeWindow: "1 hour" } },
+      },
+      requestLink(hasher),
+    );
+  } else {
+    app.post(
+      "/api/sign-up",
+      {
+        onRequest: async (request, reply) => {
+          await noStore(request, reply);
+          reply.callNotFound();
+        },
+      },
+      async () => undefined,
+    );
+  }
 
   /**
    * Is this link still good? Answering does NOT consume it.
@@ -453,8 +537,8 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
           .send({ error: "bad_request", message: "That link is incomplete." });
       }
 
-      const state = await deps.claims.inspect(token);
-      if (state.status !== "live") return gone(reply, state.status);
+      const state = await deps.claims.inspect(token, signupOptions(request));
+      if (state.status !== "live") return redeemRefusal(reply, state.status);
       return reply.send({ status: "ready", email: state.email });
     },
   );
@@ -471,8 +555,10 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
           .send({ error: "bad_request", message: "That link is incomplete." });
       }
 
-      const result = await deps.claims.redeem(token);
-      if (result.status !== "signed_in") return gone(reply, result.status);
+      const held = signup && deps.signer.verify(request.cookies[names.session]);
+      const result = await deps.claims.redeem(token, signupOptions(request));
+      if (result.status !== "signed_in")
+        return redeemRefusal(reply, result.status);
 
       // The browser that voted before signing in now has a person behind its
       // votes, so they become confirmed (ADR-0040), and the person keeps one
@@ -491,18 +577,31 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
         });
       }
 
+      const generation = result.voter.sessionGeneration ?? 0;
+      const preserved =
+        result.password === "saved" &&
+        !result.firstTime &&
+        held?.voterId === result.voter.id &&
+        held.generation === generation - 1
+          ? held
+          : undefined;
+
       reply.setCookie(
         names.session,
-        deps.signer.sign(result.voter.id, result.voter.sessionGeneration ?? 0),
+        deps.signer.sign(result.voter.id, generation, preserved),
         {
           ...cookieOptions,
-          maxAge: deps.signer.ttlSeconds,
+          ...(preserved
+            ? { expires: preserved.expiresAt }
+            : { maxAge: deps.signer.ttlSeconds }),
         },
       );
+      if (result.password) reply.clearCookie(names.signup, cookieOptions);
       return reply.send({
         status: "signed_in",
         voter: publicVoter(result.voter),
         firstTime: result.firstTime,
+        ...(result.password && { password: result.password }),
       });
     },
   );
@@ -1067,10 +1166,17 @@ function publicVoter(voter: Voter) {
   return { id: voter.id, email: voter.email, community: voter.community };
 }
 
-function gone(
+function redeemRefusal(
   reply: FastifyReply,
-  status: "already_used" | "expired" | "unknown_link",
+  status: "already_used" | "expired" | "unknown_link" | "open_on_signup_device",
 ) {
+  if (status === "open_on_signup_device") {
+    return reply.code(409).send({
+      error: status,
+      message:
+        "Open this link on the device and browser you signed up on. If you did not sign up for Pulse, ignore the email.",
+    });
+  }
   const message =
     status === "already_used"
       ? "That link has already been used. Ask for a new one."

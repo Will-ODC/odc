@@ -1,0 +1,533 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { createServer, type ServerDeps } from "../src/http/server.js";
+import { cookieNames, SessionSigner } from "../src/http/session.js";
+import {
+  DomainAllowlist,
+  StaticDomainSource,
+} from "../src/identity/allowlist.js";
+import { ClaimService, hashToken } from "../src/identity/claim.js";
+import { parseEmail } from "../src/identity/email.js";
+import { ConsoleMailer, MailSendError } from "../src/identity/mailer.js";
+import {
+  createPasswordHasher,
+  HashGateFullError,
+} from "../src/identity/password.js";
+import {
+  InMemoryClaimStore,
+  InMemoryPasswordThrottleStore,
+  InMemoryVoterStore,
+} from "../src/identity/store.js";
+import { SERVED_LOGGER } from "../src/main.js";
+import { ConfirmationKey } from "../src/voting/confirmation.js";
+import { InMemoryVotingStore } from "../src/voting/store.js";
+import { InMemorySuggestionStore } from "../src/voting/suggestions.js";
+import { sendOriginLikeABrowser } from "./support/origin.js";
+
+const ORIGIN = "https://pulse.test";
+const EMAIL = "ada@example.test";
+const PASSWORD = "Midnight train at 7";
+const SECRET = "test-secret-that-is-long-enough-x";
+const names = cookieNames(true);
+
+async function setup(
+  t: TestContext,
+  {
+    ownerEmail,
+    mailer = new ConsoleMailer(() => {}),
+    logger,
+  }: {
+    ownerEmail?: string;
+    mailer?: ConsoleMailer;
+    logger?: ServerDeps["logger"];
+  } = {},
+) {
+  let now = new Date("2026-11-30T12:00:00Z");
+  let hashCalls = 0;
+  let busy = false;
+  const clock = () => now;
+  const signer = new SessionSigner(SECRET, { clock });
+  const hasher = createPasswordHasher({ params: { ln: 4, r: 1, p: 1 } });
+  const voters = new InMemoryVoterStore();
+  const votes = new InMemoryVotingStore(clock);
+  const claims = new InMemoryClaimStore();
+  const log = t.mock.fn();
+  const service = new ClaimService(
+    {
+      membership: new DomainAllowlist(
+        new StaticDomainSource([
+          { domain: "both.test", community: "one" },
+          { domain: "both.test", community: "two" },
+        ]),
+      ),
+      voters,
+      claims,
+      mailer,
+      linkFor: (token) => `${ORIGIN}/sign-in?token=${token}`,
+    },
+    { clock, log },
+  );
+  const start = async (enabled: boolean) => {
+    const app = await createServer({
+      claims: service,
+      voters,
+      votes,
+      signer,
+      clock,
+      webOrigin: ORIGIN,
+      suggestions: new InMemorySuggestionStore({ clock }),
+      confirmationKey: new ConfirmationKey("test-confirmation-key-long-enough"),
+      ...(logger && { logger }),
+      ...(enabled && {
+        passwordSignIn: {
+          ...(ownerEmail && { ownerEmail }),
+          hasher: {
+            async hash(password) {
+              hashCalls++;
+              if (busy) throw new HashGateFullError();
+              return hasher.hash(password);
+            },
+          },
+        },
+      }),
+    });
+    t.after(() => app.close());
+    return sendOriginLikeABrowser(app, ORIGIN);
+  };
+  const app = await start(true);
+  const post = (
+    url: string,
+    payload: object,
+    cookies?: Record<string, string>,
+  ) =>
+    app.inject({ method: "POST", url, payload, ...(cookies && { cookies }) });
+  const signUp = (email = EMAIL) =>
+    post("/api/sign-up", { email, password: PASSWORD });
+  const tokenFor = (email = EMAIL) => {
+    const message = mailer.lastTo(email);
+    assert.ok(message);
+    const token = new URL(message.body).searchParams.get("token");
+    assert.ok(token);
+    return token;
+  };
+
+  const confirm = (token: string, cookies?: Record<string, string>) =>
+    post("/api/sign-in/redeem", { token }, cookies);
+  async function signIn() {
+    assert.equal(
+      (await post("/api/sign-in", { email: EMAIL })).statusCode,
+      200,
+    );
+    return confirm(tokenFor());
+  }
+
+  return {
+    app,
+    start,
+    clock,
+    voters,
+    votes,
+    claims,
+    signer,
+    hasher,
+    mailer,
+    log,
+    post,
+    signUp,
+    tokenFor,
+    confirm,
+    signIn,
+    hashCalls: () => hashCalls,
+    fillGate: () => {
+      busy = true;
+    },
+    advance(seconds: number) {
+      now = new Date(now.getTime() + seconds * 1000);
+    },
+  };
+}
+
+test("only_the_signing_up_browser_can_preview_and_confirm_and_its_vote_is_confirmed", async (t) => {
+  const h = await setup(t);
+  const sent = await h.signUp();
+  assert.equal(sent.statusCode, 200);
+  assert.equal(sent.headers["cache-control"], "no-store");
+  assert.deepEqual(sent.json(), {
+    status: "sent",
+    message: "Check your email on this device to confirm your account.",
+  });
+  const [signup] = sent.cookies;
+  assert.ok(signup);
+  const { value: signupCookie, ...attributes } = signup;
+  assert.deepEqual(attributes, {
+    name: names.signup,
+    httpOnly: true,
+    secure: true,
+    path: "/",
+    sameSite: "Lax",
+    maxAge: 900,
+  });
+  assert.equal(Buffer.from(signupCookie, "base64url").length, 32);
+  const token = h.tokenFor();
+  const tokenHash = hashToken(token);
+  assert.equal(
+    (await h.claims.byTokenHash(tokenHash))?.pendingPassword?.binding,
+    hashToken(signupCookie),
+  );
+  assert.equal(await h.voters.byCredential("email", EMAIL), undefined);
+
+  const url = `/api/sign-in/redeem?token=${token}`;
+  for (const cookies of [{}, { [names.signup]: "another-browser" }]) {
+    for (const refused of [
+      await h.app.inject({ url, cookies }),
+      await h.confirm(token, cookies),
+    ]) {
+      assert.equal(refused.statusCode, 409);
+      assert.equal(refused.headers["cache-control"], "no-store");
+      assert.equal(refused.json().error, "open_on_signup_device");
+      assert.equal(refused.cookies.length, 0);
+    }
+  }
+  assert.equal(await h.voters.byCredential("email", EMAIL), undefined);
+  assert.equal(await h.claims.wasUsed(tokenHash), false);
+
+  await h.votes.createPoll({
+    id: "poll",
+    question: "Try it?",
+    choices: ["Yes", "No"],
+    method: "single",
+  });
+  const cast = await h.post("/api/polls/poll/votes", { ballot: [0] });
+  assert.equal(cast.statusCode, 200);
+  const ballot = cast.cookies.find((cookie) => cookie.name === names.ballot);
+  assert.ok(ballot);
+
+  const cookies = {
+    [names.signup]: signupCookie,
+    [names.ballot]: ballot.value,
+  };
+  const preview = await h.app.inject({ url, cookies });
+  assert.deepEqual(preview.json(), { status: "ready", email: EMAIL });
+  assert.equal(preview.cookies.length, 0);
+  const confirmed = await h.confirm(token, cookies);
+  assert.equal(confirmed.statusCode, 200);
+  const voter = await h.voters.byCredential("email", EMAIL);
+  assert.ok(voter);
+  assert.deepEqual(confirmed.json(), {
+    status: "signed_in",
+    firstTime: true,
+    password: "saved",
+    voter: { id: voter.id, email: EMAIL, community: null },
+  });
+  const snapshot = await h.voters.getPasswordWithGeneration(voter.id);
+  assert.equal(snapshot?.sessionGeneration, 0);
+  assert.equal(await h.hasher.verify(PASSWORD, snapshot?.hash ?? null), true);
+  assert.equal(
+    h.signer.verify(
+      confirmed.cookies.find((cookie) => cookie.name === names.session)?.value,
+    )?.generation,
+    0,
+  );
+  assert.equal(
+    confirmed.cookies.find((cookie) => cookie.name === names.signup)?.value,
+    "",
+  );
+  assert.equal(h.mailer.sent.length, 1);
+  assert.equal(await h.claims.byTokenHash(tokenHash), undefined);
+  assert.equal(await h.claims.wasUsed(tokenHash), true);
+  assert.equal((await h.confirm(token, cookies)).json().error, "already_used");
+  const results = await h.app.inject("/api/polls/poll/results");
+  assert.equal(results.json().confirmedVoters, 1);
+});
+
+test("a_later_signup_replaces_the_binding_and_an_unspent_link_expires_in_15_minutes", async (t) => {
+  const h = await setup(t);
+  await h.signUp();
+  const first = h.tokenFor();
+  const second = await h.signUp("sam@example.test");
+  const token = h.tokenFor("sam@example.test");
+  const cookies = { [names.signup]: second.cookies[0]!.value };
+  assert.equal((await h.confirm(first, cookies)).statusCode, 409);
+  h.advance(900);
+  const expired = await h.confirm(token, cookies);
+  assert.equal(expired.statusCode, 410);
+  assert.equal(expired.json().error, "expired");
+  assert.equal(await h.claims.byTokenHash(hashToken(token)), undefined);
+});
+
+test("with_the_switch_off_pending_signup_redeems_like_a_link_and_signup_is_unavailable", async (t) => {
+  const h = await setup(t);
+  await h.signUp();
+  const token = h.tokenFor();
+  const off = await h.start(false);
+  const providers = await off.inject("/api/sign-in/providers");
+  assert.deepEqual(providers.json(), { password: false });
+  assert.equal(providers.headers["cache-control"], "no-store");
+  assert.deepEqual((await h.app.inject("/api/sign-in/providers")).json(), {
+    password: true,
+  });
+  const refused = await off.inject({
+    method: "POST",
+    url: "/api/sign-up",
+    payload: { email: EMAIL, password: PASSWORD },
+  });
+  assert.equal(refused.statusCode, 404);
+  assert.equal(refused.headers["cache-control"], "no-store");
+  assert.deepEqual(
+    (await off.inject(`/api/sign-in/redeem?token=${token}`)).json(),
+    { status: "ready", email: EMAIL },
+  );
+  const confirmed = await off.inject({
+    method: "POST",
+    url: "/api/sign-in/redeem",
+    payload: { token },
+  });
+  assert.equal(confirmed.statusCode, 200);
+  assert.equal(confirmed.cookies[0]?.name, names.session);
+  assert.equal(confirmed.json().password, undefined);
+  assert.equal(
+    await h.voters.getPassword(confirmed.json().voter.id),
+    undefined,
+  );
+  assert.equal(h.hashCalls(), 1);
+});
+
+test("an_owner_signs_in_without_saving_the_pending_password", async (t) => {
+  const h = await setup(t, { ownerEmail: EMAIL });
+  const sent = await h.signUp();
+  const confirmed = await h.confirm(h.tokenFor(), {
+    [names.signup]: sent.cookies[0]!.value,
+  });
+  assert.equal(confirmed.statusCode, 200);
+  assert.equal(confirmed.json().password, "owner");
+  assert.equal(
+    confirmed.cookies.some((cookie) => cookie.name === names.session),
+    true,
+  );
+  assert.equal(
+    confirmed.cookies.find((cookie) => cookie.name === names.signup)?.value,
+    "",
+  );
+  assert.equal(
+    await h.voters.getPassword(confirmed.json().voter.id),
+    undefined,
+  );
+});
+
+test("an_owner_qualifying_through_another_held_email_keeps_the_existing_password", async (t) => {
+  const h = await setup(t, { ownerEmail: "owner@example.test" });
+  const signedIn = await h.signIn();
+  const id: string = signedIn.json().voter.id;
+  await h.voters.attach(id, {
+    kind: "email",
+    value: "owner@example.test",
+    verifiedAt: h.clock(),
+  });
+  const oldPassword = { hash: "old-hash", setAt: h.clock() };
+  await h.voters.upsertPassword(id, oldPassword);
+
+  const sent = await h.signUp();
+  const confirmed = await h.confirm(h.tokenFor(), {
+    [names.signup]: sent.cookies[0]!.value,
+  });
+  assert.equal(confirmed.json().password, "owner");
+  assert.deepEqual(await h.voters.getPasswordWithGeneration(id), {
+    ...oldPassword,
+    sessionGeneration: 1,
+  });
+  assert.equal(h.mailer.sent.length, 2);
+});
+
+test("an_existing_password_changes_without_freshening_this_session_and_notices_follow_the_commit", async (t) => {
+  const h = await setup(t);
+  const signedIn = await h.signIn();
+  const id: string = signedIn.json().voter.id;
+  const older = await h.hasher.hash("older password");
+  const generation = await h.voters.upsertPassword(id, {
+    hash: older,
+    setAt: h.clock(),
+  });
+  assert.equal(generation, 1);
+  const session = h.signer.sign(id, generation);
+  h.advance(1);
+  const otherSession = h.signer.sign(id, generation);
+  await h.voters.attach(id, {
+    kind: "email",
+    value: "second@example.test",
+    verifiedAt: h.clock(),
+  });
+  const notice = t.mock.method(
+    h.mailer,
+    "sendAccountNotice",
+    async (to: string, subject: string, body: string) => {
+      assert.equal(
+        (await h.voters.getPasswordWithGeneration(id))?.sessionGeneration,
+        2,
+      );
+      if (to === EMAIL) throw new Error("internal mail diagnostic");
+      await ConsoleMailer.prototype.sendAccountNotice.call(
+        h.mailer,
+        to,
+        subject,
+        body,
+      );
+    },
+  );
+  const sent = await h.signUp(" ADA@Example.test ");
+  assert.equal(sent.json().status, "sent");
+  assert.match(
+    h.mailer.lastTo(EMAIL)?.subject ?? "",
+    /You already have a Pulse account/,
+  );
+  const confirmed = await h.confirm(h.tokenFor(), {
+    [names.signup]: sent.cookies[0]!.value,
+    [names.session]: session,
+  });
+  assert.equal(confirmed.statusCode, 200);
+  assert.equal(confirmed.json().firstTime, false);
+  assert.equal(confirmed.json().password, "saved");
+  const replacement = confirmed.cookies.find(
+    (cookie) => cookie.name === names.session,
+  );
+  const former = h.signer.verify(session);
+  assert.ok(former);
+  assert.deepEqual(h.signer.verify(replacement?.value), {
+    ...former,
+    generation: 2,
+  });
+  assert.deepEqual(replacement?.expires, former.expiresAt);
+  const me = (value: string) =>
+    h.app.inject({ url: "/api/me", cookies: { [names.session]: value } });
+  assert.equal((await me(replacement!.value)).statusCode, 200);
+  assert.equal((await me(otherSession)).statusCode, 401);
+  const newHash = (await h.voters.getPassword(id))?.hash ?? null;
+  assert.equal(await h.hasher.verify(PASSWORD, newHash), true);
+  assert.equal(await h.hasher.verify("older password", newHash), false);
+  assert.deepEqual(notice.mock.calls.map((call) => call.arguments[0]).sort(), [
+    EMAIL,
+    "second@example.test",
+  ]);
+  assert.equal(h.mailer.lastTo("second@example.test")?.kind, "account-notice");
+  assert.equal(h.log.mock.callCount(), 1);
+  assert.doesNotMatch(
+    JSON.stringify(h.log.mock.calls[0]?.arguments),
+    /internal mail diagnostic/,
+  );
+});
+
+test("a_full_signup_cap_and_a_paused_password_throttle_leave_an_ordinary_link_usable", async (t) => {
+  const h = await setup(t);
+  for (let i = 0; i < 3; i++) assert.equal((await h.signUp()).statusCode, 200);
+  assert.equal((await h.signUp()).json().error, "link_already_sent");
+  assert.equal(h.hashCalls(), 3);
+  // Reserve the five wrong guesses at the store seam. The password route is step 4c.
+  const throttle = new InMemoryPasswordThrottleStore(SECRET);
+  const address = parseEmail(EMAIL);
+  for (let i = 0; i < 5; i++)
+    assert.equal(
+      (await throttle.recordAttempt(address, h.clock())).allowed,
+      true,
+    );
+  assert.equal(
+    (await throttle.recordAttempt(address, h.clock())).allowed,
+    false,
+  );
+  h.fillGate();
+  const confirmed = await h.signIn();
+  assert.equal(confirmed.statusCode, 200);
+  assert.equal(confirmed.json().password, undefined);
+  assert.equal(h.hashCalls(), 3);
+});
+
+test("origin_json_body_password_rules_and_community_are_checked_before_the_hash_gate", async (t) => {
+  const h = await setup(t);
+  h.fillGate();
+  const foreign = await h.app.inject({
+    method: "POST",
+    url: "/api/sign-up",
+    headers: { origin: "https://elsewhere.test" },
+    payload: "{",
+  });
+  assert.equal(foreign.statusCode, 403);
+  assert.equal(foreign.headers["cache-control"], "no-store");
+  const plain = await h.app.inject({
+    method: "POST",
+    url: "/api/sign-up",
+    headers: { "content-type": "text/plain" },
+    payload: JSON.stringify({ email: EMAIL, password: PASSWORD }),
+  });
+  assert.equal(plain.statusCode, 400);
+  const signup = (body: object) => h.post("/api/sign-up", body);
+  for (const [body, error] of [
+    [{ email: EMAIL }, "bad_request"],
+    [{ email: "invalid", password: PASSWORD }, "invalid_email"],
+    [{ email: "ada@both.test", password: "short" }, "too_short"],
+    [
+      { email: EMAIL, password: PASSWORD, community: "unknown" },
+      "unknown_community",
+    ],
+  ] as const) {
+    assert.equal((await signup(body)).json().error, error);
+  }
+  const choose = await signup({ email: "ada@both.test", password: PASSWORD });
+  assert.equal(choose.statusCode, 422);
+  assert.deepEqual(choose.json().communities, [{ id: "one" }, { id: "two" }]);
+  assert.equal(h.hashCalls(), 0);
+  const busy = await signup({ email: EMAIL, password: PASSWORD });
+  assert.equal(busy.statusCode, 503);
+  assert.equal(busy.json().error, "busy");
+  assert.equal(h.hashCalls(), 1);
+  assert.equal(h.mailer.sent.length, 0);
+});
+
+test("the_per_ip_budget_refuses_the_eleventh_request_before_hashing", async (t) => {
+  const h = await setup(t);
+  for (let i = 0; i < 10; i++) {
+    assert.equal(
+      (await h.post("/api/sign-up", { email: EMAIL, password: "short" }))
+        .statusCode,
+      422,
+    );
+  }
+  const limited = await h.signUp();
+  assert.equal(limited.statusCode, 429);
+  assert.equal(limited.json().error, "too_many_requests");
+  assert.equal(limited.headers["cache-control"], "no-store");
+  assert.equal(h.hashCalls(), 0);
+});
+
+test("an_ambiguous_mail_failure_leaves_the_delivered_link_usable_and_logs_no_secrets", async (t) => {
+  const mailer = new ConsoleMailer(() => {});
+  let logged = "";
+  const h = await setup(t, {
+    mailer,
+    logger: {
+      ...SERVED_LOGGER,
+      stream: {
+        write(chunk: string) {
+          logged += chunk;
+        },
+      },
+    },
+  });
+  t.mock.method(mailer, "sendClaimLink", async (to: string, link: string) => {
+    await ConsoleMailer.prototype.sendClaimLink.call(mailer, to, link);
+    throw new MailSendError(`mistakenly quoted ${to} ${link} ${PASSWORD}`);
+  });
+  const response = await h.signUp();
+  assert.equal(response.statusCode, 503);
+  assert.equal(response.json().error, "send_failed");
+  const cookie = response.cookies[0]!.value;
+  const token = h.tokenFor();
+  const confirmed = await h.confirm(token, { [names.signup]: cookie });
+  assert.equal(confirmed.statusCode, 200);
+  const hash = (await h.voters.getPassword(confirmed.json().voter.id))?.hash;
+  for (const secret of [EMAIL, PASSWORD, cookie, token, hash]) {
+    assert.ok(secret);
+    assert.equal(logged.includes(secret), false);
+    assert.equal(
+      JSON.stringify(h.log.mock.calls[0]?.arguments).includes(secret),
+      false,
+    );
+  }
+});

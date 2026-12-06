@@ -13,6 +13,8 @@ import {
   PASSWORD_DAY_MS,
   PASSWORD_WINDOW_LIMIT,
   PASSWORD_WINDOW_MS,
+  assertPasswordHasEmail,
+  checkedSessionGeneration,
   claimCap,
   credentialLookupValue,
   passwordThrottleKey,
@@ -94,8 +96,10 @@ export class PostgresVoterStore implements VoterStore {
   async create(
     voter: NewVoter,
     credentials: Credential | readonly Credential[],
+    password?: VoterPassword,
   ): Promise<Voter> {
     const list = firstCredentials(credentials);
+    assertPasswordHasEmail(password, list);
     // The stated level is not stored: it comes from the credentials.
     const assurance = assuranceOfAll(list.map((c) => c.kind));
     try {
@@ -120,6 +124,7 @@ export class PostgresVoterStore implements VoterStore {
         );
         for (const credential of list)
           await insertCredential(client, voter.id, credential);
+        if (password) await writePassword(client, voter.id, password);
       });
     } catch (error) {
       // "This person already has a voter" is decided by the credentials,
@@ -239,19 +244,22 @@ export class PostgresVoterStore implements VoterStore {
   async upsertPassword(
     voterId: string,
     password: VoterPassword,
-  ): Promise<boolean> {
+  ): Promise<number | undefined> {
     return inTransaction(this.#pool, async (client) => {
       // Serialize with detach so a racing write cannot restore an orphan password.
-      if (!(await lockVoter(client, voterId))) return false;
+      if (!(await lockVoter(client, voterId))) return undefined;
       const { rowCount } = await client.query(
-        `insert into voter_password (voter_id, hash, set_at)
-         select $1, $2, $3 where exists (
-           select 1 from voter_credential where voter_id = $1 and kind = 'email'
-         )
-         on conflict (voter_id) do update set hash = excluded.hash, set_at = excluded.set_at`,
-        [voterId, password.hash, password.setAt],
+        "select 1 from voter_credential where voter_id = $1 and kind = 'email' limit 1",
+        [voterId],
       );
-      return rowCount === 1;
+      if (rowCount === 0) return undefined;
+      await writePassword(client, voterId, password);
+      const { rows } = await client.query<{ session_generation: string }>(
+        "update voter set session_generation = session_generation + 1 where id = $1" +
+          " returning session_generation",
+        [voterId],
+      );
+      return parseSessionGeneration(rows[0]!.session_generation);
     });
   }
 
@@ -294,6 +302,18 @@ export class PostgresVoterStore implements VoterStore {
     const row = rows[0];
     return row ? toVoter(row) : undefined;
   }
+}
+
+async function writePassword(
+  client: PoolClient,
+  voterId: string,
+  password: VoterPassword,
+) {
+  await client.query(
+    `insert into voter_password (voter_id, hash, set_at) values ($1, $2, $3)
+     on conflict (voter_id) do update set hash = excluded.hash, set_at = excluded.set_at`,
+    [voterId, password.hash, password.setAt],
+  );
 }
 
 const CLAIM_COLUMNS =
@@ -752,11 +772,7 @@ interface ClaimRow {
 // for no community and no address.
 
 function parseSessionGeneration(value: string): number {
-  const generation = Number(value);
-  if (!Number.isSafeInteger(generation) || generation < 0) {
-    throw new Error("stored session generation is out of range");
-  }
-  return generation;
+  return checkedSessionGeneration(Number(value));
 }
 
 function toVoter(row: VoterRow): Voter {

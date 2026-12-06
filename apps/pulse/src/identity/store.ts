@@ -108,6 +108,23 @@ export interface VoterPassword {
   setAt: Date;
 }
 
+export function assertPasswordHasEmail(
+  password: VoterPassword | undefined,
+  credentials: readonly Credential[],
+): void {
+  if (
+    password &&
+    !credentials.some((credential) => credential.kind === "email")
+  )
+    throw new Error("a password requires an email credential");
+}
+
+export function checkedSessionGeneration(generation: number): number {
+  if (!Number.isSafeInteger(generation) || generation < 0)
+    throw new Error("invalid voter session generation");
+  return generation;
+}
+
 export interface VoterPasswordSnapshot extends VoterPassword {
   sessionGeneration: number;
 }
@@ -212,6 +229,7 @@ export interface VoterStore {
   create(
     voter: NewVoter,
     credentials: Credential | readonly Credential[],
+    password?: VoterPassword,
   ): Promise<Voter>;
   /**
    * Add a credential to an existing voter and recompute its assurance, in one
@@ -236,8 +254,11 @@ export interface VoterStore {
   getPasswordWithGeneration(
     voterId: string,
   ): Promise<VoterPasswordSnapshot | undefined>;
-  /** False when the voter has no email credential, including an unknown voter. */
-  upsertPassword(voterId: string, password: VoterPassword): Promise<boolean>;
+  /** Save the password and advance the generation atomically. Undefined without a held email. */
+  upsertPassword(
+    voterId: string,
+    password: VoterPassword,
+  ): Promise<number | undefined>;
   rehashPassword(
     voterId: string,
     verifiedHash: string,
@@ -399,8 +420,10 @@ export class InMemoryVoterStore implements VoterStore {
   async create(
     voter: NewVoter,
     credentials: Credential | readonly Credential[],
+    password?: VoterPassword,
   ): Promise<Voter> {
     const list = firstCredentials(credentials);
+    assertPasswordHasEmail(password, list);
     return this.exclusive(async () => {
       // Every check before any write, so a refusal leaves nothing behind.
       for (const credential of list) {
@@ -412,6 +435,7 @@ export class InMemoryVoterStore implements VoterStore {
       if (this.#byId.has(voter.id)) {
         throw new Error(`a voter already has the id ${voter.id}`);
       }
+      const initialPassword = password && structuredClone(password);
       // The stated level is not stored: it comes from the credentials, as
       // the address does (`#read` replaces any stale one handed in).
       this.#byId.set(voter.id, {
@@ -424,6 +448,7 @@ export class InMemoryVoterStore implements VoterStore {
           credentialKey(credential.kind, credential.value),
           voter.id,
         );
+      if (initialPassword) this.#passwords.set(voter.id, initialPassword);
       return this.#read(voter.id) as Voter;
     });
   }
@@ -498,11 +523,17 @@ export class InMemoryVoterStore implements VoterStore {
   async upsertPassword(
     voterId: string,
     password: VoterPassword,
-  ): Promise<boolean> {
+  ): Promise<number | undefined> {
     return this.exclusive(async () => {
-      if (this.#read(voterId)?.email == null) return false;
-      this.#passwords.set(voterId, structuredClone(password));
-      return true;
+      const voter = this.#read(voterId);
+      if (voter?.email == null) return undefined;
+      const generation = checkedSessionGeneration(
+        (voter.sessionGeneration ?? 0) + 1,
+      );
+      const saved = structuredClone(password);
+      this.#passwords.set(voterId, saved);
+      this.#byId.set(voterId, { ...voter, sessionGeneration: generation });
+      return generation;
     });
   }
 
@@ -540,7 +571,9 @@ export class InMemoryVoterStore implements VoterStore {
       if (!voter) return undefined;
       this.#byId.set(id, {
         ...voter,
-        sessionGeneration: (voter.sessionGeneration ?? 0) + 1,
+        sessionGeneration: checkedSessionGeneration(
+          (voter.sessionGeneration ?? 0) + 1,
+        ),
       });
       return this.#read(id);
     });

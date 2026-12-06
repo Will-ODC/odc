@@ -70,8 +70,7 @@ The inbox is empty after an API restart, even with persistent storage; request
 a fresh link if the old message is gone. Use only disposable development data.
 `POST /api/dev/sign-in` is not served.
 
-Identity is an email address and nothing stronger. There are no passwords. **Anyone
-with a working address may sign in** (ADR-0030). The address's domain decides only
+**Anyone with a working address may sign in** (ADR-0030). The address's domain decides only
 which community, if any, the person belongs to: a domain listed in a table names a
 community — adding one is an insert, not a deploy — and any other address signs in
 with no community.
@@ -210,6 +209,49 @@ link live** until it expires: a timeout or dropped connection, or a 500, 502 or 
 that a gateway may have sent after the provider had already delivered the email
 (P4a in `docs/plans/pulse.md`).
 
+### Planned — not served in production: password sign-up (ADR-0052)
+
+`GET /api/sign-in/providers` returns `{ "password": false }` by default,
+or `{ "password": true }` with `PULSE_PASSWORD_SIGN_IN=on`. Responses use
+`Cache-Control: no-store`.
+
+`POST /api/sign-up` accepts JSON with `email`, `password`, and the same
+optional `proofEmailsOptIn` and `community` as sign-in. It requires the
+configured Origin and sends `Cache-Control: no-store`, including on
+errors. With the switch off it returns 404.
+
+It shares the sign-in link request's body, email, community, Origin and
+mail errors. A missing or non-string password returns 400 `bad_request`.
+Password rule failures return 422 with one of `too_short`, `too_long`,
+`invalid_character`, `too_common`, `is_address` or `has_site_name`.
+Sign-up allows ten requests per client IP per hour and three live claims
+per address, independent of the ordinary link cap. A full sign-up cap
+returns 429 `link_already_sent`. A full hash queue returns 503 `busy`.
+
+Success returns 200 with `status: "sent"` and the message “Check your
+email on this device to confirm your account.” It sets a 15-minute
+`__Host-pulse_signup` cookie with Secure, HttpOnly, SameSite=Lax and
+Path=/. Local HTTP development uses `pulse_signup` without Secure.
+The same answer applies to new and existing accounts.
+
+The link uses the existing GET and POST redeem routes. With the switch on,
+either route returns 409 `open_on_signup_device` if the cookie is absent
+or does not match. The message is “Open this link on the device and browser
+you signed up on. If you did not sign up for Pulse, ignore the email.”
+The claim remains live until used or expired. A later sign-up in the same
+browser replaces the cookie.
+
+A successful confirmation signs in and clears the signup cookie. Its
+response adds `password: "saved"`, or `password: "owner"` when the
+owner signs in and the pending password is discarded. An existing account's
+password update ends its other sessions and keeps the confirming session's
+original issue time and expiry when one is already held for that account.
+A notice goes to each email address on the account.
+
+With the switch off, pending sign-up links redeem as ordinary links and
+their pending password is discarded. Ordinary links work across browsers
+with either switch setting.
+
 ### `GET /api/sign-in/redeem?token=…`
 
 Reports whether a link is still good. **Consumes nothing.** Mail scanners and
@@ -242,8 +284,8 @@ origin"), which spends nothing. On success:
 }
 ```
 
-One door: this creates the identity the first time and signs the same person back in
-every time after. There is no separate sign-up.
+This creates the identity the first time and signs the same person back in
+every time after.
 
 **It also confirms this browser's votes** (ADR-0040). If the browser making the click
 holds a `__Host-pulse_ballot` cookie, every vote filed under it on an anonymous poll
