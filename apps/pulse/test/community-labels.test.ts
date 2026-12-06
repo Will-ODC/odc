@@ -58,7 +58,7 @@ test(
     const voters = new PostgresVoterStore(pool);
     await voters.create(account("member", "new-campus"), credential("member"));
     await voters.create(account("guest", null), credential("guest"));
-    await new PostgresClaimStore(pool).put(claim("claim-campus"));
+    await new PostgresClaimStore(pool).putIfBelowCap(claim("claim-campus"), 1);
     await allowDomain(pool, {
       community: "domain-campus",
       domain: "example.test",
@@ -113,8 +113,8 @@ test(
       }),
     );
     const claims = new PostgresClaimStore(pool);
-    await claims.put(claim(null));
-    await assert.rejects(claims.put(claim("claim-failed")));
+    assert.equal(await claims.putIfBelowCap(claim(null), 2), true);
+    await assert.rejects(claims.putIfBelowCap(claim("claim-failed"), 2));
     await assert.rejects(
       allowDomain(pool, { community: "domain-failed", domain: "\u0000" }),
     );
@@ -128,7 +128,11 @@ test(
           account("reserved", "pulse-general"),
           credential("reserved"),
         ),
-      () => claims.put({ ...claim("pulse-general"), tokenHash: "reserved" }),
+      () =>
+        claims.putIfBelowCap(
+          { ...claim("pulse-general"), tokenHash: "reserved" },
+          2,
+        ),
       () =>
         allowDomain(pool, {
           community: "pulse-general",

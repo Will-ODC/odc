@@ -15,9 +15,12 @@ import {
   LastCredentialError,
   type Credential,
   type NewVoter,
+  type PendingClaim,
+  type Voter,
 } from "../src/identity/store.js";
 import { claimStoreConformance } from "./conformance/claim-store.js";
 import { voterStoreConformance } from "./conformance/voter-store.js";
+import { atBarrier } from "./support/barrier.js";
 import {
   databaseSkip,
   migratedSchema,
@@ -40,6 +43,60 @@ claimStoreConformance(
 
 const AT = new Date("2026-09-11T12:00:00.123Z");
 
+for (const cap of ["link", "signup"] as const) {
+  test(
+    `overlapping_postgres_${cap}_claims_respect_the_live_cap`,
+    { skip: databaseSkip },
+    async (t) => {
+      const pool = await migratedSchema(t);
+      const store = new PostgresClaimStore(pool);
+      const maxLive = 2;
+      const contenders = 6;
+      const claim: PendingClaim = {
+        tokenHash: "hash-1",
+        kind: "email",
+        subject: "ada@student.ubc.ca",
+        community: null,
+        proofEmailsOptIn: false,
+        createdAt: AT,
+        expiresAt: new Date(AT.getTime() + 15 * 60_000),
+      };
+      if (cap === "signup")
+        claim.pendingPassword = {
+          hash: "password-hash",
+          binding: "cookie-hash",
+        };
+      const key = JSON.stringify([
+        "pending_claim",
+        claim.kind,
+        claim.subject,
+        cap,
+      ]);
+      const results = await atBarrier(
+        pool,
+        "select pg_advisory_xact_lock(hashtextextended($1, 0))",
+        [key],
+        contenders,
+        () =>
+          Promise.all(
+            Array.from({ length: contenders }, (_, i) =>
+              store.putIfBelowCap(
+                { ...claim, tokenHash: `hash-${i}` },
+                maxLive,
+              ),
+            ),
+          ),
+        /select pg_advisory_xact_lock/,
+      );
+      assert.equal(results.filter(Boolean).length, maxLive);
+      assert.equal(
+        (await store.liveFor(claim.kind, claim.subject, AT, cap)).length,
+        maxLive,
+      );
+    },
+  );
+}
+
 test(
   "eight_spends_of_one_link_at_once_are_one_spend",
   { skip: databaseSkip },
@@ -50,15 +107,18 @@ test(
     // spends in one step answers true exactly once.
     const pool = await migratedSchema(t);
     const store = new PostgresClaimStore(pool);
-    await store.put({
-      tokenHash: "hash-1",
-      kind: "email",
-      subject: "ada@student.ubc.ca",
-      community: "ubc-students",
-      proofEmailsOptIn: false,
-      createdAt: AT,
-      expiresAt: new Date(AT.getTime() + 15 * 60_000),
-    });
+    await store.putIfBelowCap(
+      {
+        tokenHash: "hash-1",
+        kind: "email",
+        subject: "ada@student.ubc.ca",
+        community: "ubc-students",
+        proofEmailsOptIn: false,
+        createdAt: AT,
+        expiresAt: new Date(AT.getTime() + 15 * 60_000),
+      },
+      1,
+    );
 
     const hold = await pool.connect();
     try {
@@ -533,6 +593,61 @@ test(
   },
 );
 
+for (const first of ["detach", "upsertPassword"] as const) {
+  test(
+    `a_password_write_queued_${first === "detach" ? "behind" : "ahead_of"}_detaching_the_last_address_leaves_no_password`,
+    { skip: databaseSkip },
+    async (t) => {
+      // A password belongs only to a voter with an address (ADR-0052). The
+      // write checks for an address and then inserts; detach removes the
+      // address and then the password. Without the voter's row lock in both,
+      // a write that saw the address could commit after detach deleted, and
+      // leave a password nothing can sign in with. Hold the voter's row so
+      // both provably queue on it in a chosen order, then let go.
+      const pool = await migratedSchema(t);
+      const store = new PostgresVoterStore(pool);
+      await store.create(newVoter("voter-1"), [ADA, GOOGLE]);
+      const password = { hash: "hash-1", setAt: AT };
+
+      const hold = await pool.connect();
+      let detached: Promise<Voter | undefined> | undefined;
+      let written: Promise<boolean> | undefined;
+      try {
+        await hold.query("begin");
+        await hold.query("select 1 from voter where id = 'voter-1' for update");
+        const holdPid = await backendPid(hold);
+        const start = {
+          detach: () => {
+            detached = store.detach("voter-1", "email", ADA.value);
+          },
+          upsertPassword: () => {
+            written = store.upsertPassword("voter-1", password);
+          },
+        };
+        start[first]();
+        await until(async () => (await blockedBy(pool, holdPid)) >= 1);
+        start[first === "detach" ? "upsertPassword" : "detach"]();
+        await until(async () => (await blockedBy(pool, holdPid)) >= 2);
+        await hold.query("commit");
+
+        assert.equal((await detached)?.email, null);
+        // Behind the detach it finds no address; ahead of it, it wrote one
+        // that the detach then removed.
+        assert.equal(await written, first === "upsertPassword");
+        assert.equal(await store.getPassword("voter-1"), undefined);
+        assert.deepEqual(
+          (await pool.query("select voter_id from voter_password")).rows,
+          [],
+        );
+      } finally {
+        await hold.query("rollback").catch(() => null);
+        hold.release();
+        await Promise.allSettled([detached, written]);
+      }
+    },
+  );
+}
+
 async function backendPid(client: PoolClient): Promise<number> {
   const { rows } = await client.query<{ pid: number }>(
     "select pg_backend_pid() as pid",
@@ -667,6 +782,8 @@ test(
       rows.map((row) => `${row.table_name}.${row.column_name}`),
       [
         "pending_claim.community",
+        "pending_claim.pending_password_binding",
+        "pending_claim.pending_password_hash",
         "pending_claim.used_at",
         "voter.community",
         "voter.sessions_valid_from",
@@ -691,9 +808,9 @@ test(
       createdAt: AT,
       expiresAt,
     };
-    await store.put(claim);
+    assert.equal(await store.putIfBelowCap(claim, 1), true);
     const hold = await pool.connect();
-    let sweep: Promise<void> | undefined;
+    let sweep: Promise<boolean> | undefined;
     let spend: Promise<boolean> | undefined;
     try {
       await hold.query("begin");
@@ -703,18 +820,21 @@ test(
       const holdPid = await backendPid(hold);
       // Queue the sweep first, then a redeem that read the link earlier. The
       // lock waits prove the intended ordering instead of relying on sleeps.
-      sweep = store.put({
-        ...claim,
-        tokenHash: "new-link",
-        subject: "sam@student.ubc.ca",
-        createdAt: expiresAt,
-        expiresAt: new Date(expiresAt.getTime() + 15 * 60_000),
-      });
+      sweep = store.putIfBelowCap(
+        {
+          ...claim,
+          tokenHash: "new-link",
+          subject: "sam@student.ubc.ca",
+          createdAt: expiresAt,
+          expiresAt: new Date(expiresAt.getTime() + 15 * 60_000),
+        },
+        1,
+      );
       await until(async () => (await blockedBy(pool, holdPid)) >= 1);
       spend = store.markUsed("expired-link", AT);
       await until(async () => (await blockedBy(pool, holdPid)) >= 2);
       await hold.query("commit");
-      await sweep;
+      assert.equal(await sweep, true);
       assert.equal(await spend, false);
       assert.equal(await store.byTokenHash("expired-link"), undefined);
       assert.equal(await store.wasUsed("expired-link"), false);
@@ -728,20 +848,33 @@ test(
 );
 
 test(
-  "spending_a_link_deletes_the_database_row_and_keeps_a_hash_only_marker",
+  "spending_a_signup_link_deletes_the_database_row_and_keeps_a_hash_only_marker",
   { skip: databaseSkip },
   async (t) => {
     const pool = await migratedSchema(t);
     const store = new PostgresClaimStore(pool);
-    await store.put({
-      tokenHash: "hash-private-address",
-      kind: "email",
-      subject: "private@example.test",
-      community: null,
-      proofEmailsOptIn: true,
-      createdAt: AT,
-      expiresAt: new Date(AT.getTime() + 15 * 60_000),
-    });
+    await store.putIfBelowCap(
+      {
+        tokenHash: "hash-private-address",
+        kind: "email",
+        subject: "private@example.test",
+        pendingPassword: { hash: "password-hash", binding: "cookie-hash" },
+        community: null,
+        proofEmailsOptIn: true,
+        createdAt: AT,
+        expiresAt: new Date(AT.getTime() + 15 * 60_000),
+      },
+      1,
+    );
+    for (const column of [
+      "pending_password_hash",
+      "pending_password_binding",
+    ]) {
+      await assert.rejects(
+        pool.query(`update pending_claim set ${column} = null`),
+        { code: "23514", constraint: "pending_claim_password_pair" },
+      );
+    }
     assert.equal(await store.markUsed("hash-private-address", AT), true);
     assert.deepEqual(
       (await pool.query("select * from pending_claim")).rows,
