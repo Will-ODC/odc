@@ -603,16 +603,24 @@ test(
     const cutoff = new Date(now.getTime() - LINK_TTL_MS - USED_CLAIM_MARGIN_MS);
     await migrate(seedPool, { clock: () => now });
     const claims = new PostgresClaimStore(seedPool);
-    const pending = async (tokenHash: string, expiresAt: Date): Promise<void> =>
-      claims.put({
-        tokenHash,
-        kind: "email",
-        subject: `${tokenHash}@example.test`,
-        community: null,
-        proofEmailsOptIn: false,
-        createdAt: new Date(now.getTime() - LINK_TTL_MS),
-        expiresAt,
-      });
+    const pending = async (
+      tokenHash: string,
+      expiresAt: Date,
+    ): Promise<void> => {
+      const inserted = await claims.putIfBelowCap(
+        {
+          tokenHash,
+          kind: "email",
+          subject: `${tokenHash}@example.test`,
+          community: null,
+          proofEmailsOptIn: false,
+          createdAt: new Date(now.getTime() - LINK_TTL_MS),
+          expiresAt,
+        },
+        1,
+      );
+      assert.equal(inserted, true);
+    };
 
     await pending("expired", now);
     await pending("live", new Date(now.getTime() + 1));
