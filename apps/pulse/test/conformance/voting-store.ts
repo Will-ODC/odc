@@ -77,10 +77,29 @@ export function votingStoreConformance(
           listed.map((poll) => poll.id),
           ["p1"],
         );
+        assert.equal(Object.hasOwn(listed[0]!, "context"), false);
         await assert.rejects(
           store.setSeedCommunity("missing", "pulse-general"),
           /seed poll missing or authored/,
         );
+      });
+
+      test("lists_poll_context_with_literal_markup_and_newlines", async (t) => {
+        const store = await storeAt(t);
+        const context = "Visit the <garden>.\nBring **gloves**.";
+        await store.createPoll({
+          id: "with-context",
+          question: "Open the garden?",
+          choices: ["Yes", "No"],
+          method: "single",
+          context,
+        });
+        await store.setSeedCommunity("with-context", "pulse-general");
+        const [listed] = await store.listPolls({
+          community: "pulse-general",
+          limit: 20,
+        });
+        assert.equal(listed?.context, context);
       });
 
       test("counts_a_ballot_and_returns_it", async (t) => {

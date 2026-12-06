@@ -172,13 +172,14 @@ export class PostgresVotingStore implements VotingStore {
       {
         id: string;
         question: string;
+        context: string | null;
         method: PollMethod;
         created_at: Date;
         closes_at: Date | null;
         vote_privacy: VotePrivacy;
       } & ImageColumns
     >(
-      "select p.id, p.question, p.method, p.created_at, p.closes_at, p.vote_privacy," +
+      "select p.id, p.question, p.context, p.method, p.created_at, p.closes_at, p.vote_privacy," +
         ` ${IMAGE_COLUMNS}` +
         " from polls p left join image i on i.id = p.image_id" +
         " where p.community = $1 and not p.hidden" +
@@ -197,6 +198,7 @@ export class PostgresVotingStore implements VotingStore {
       return {
         id: p.id,
         question: p.question,
+        ...(p.context === null ? {} : { context: p.context }),
         method: p.method,
         createdAt: p.created_at,
         ...(p.closes_at ? { closesAt: p.closes_at } : {}),

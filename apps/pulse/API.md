@@ -660,6 +660,7 @@ from 1 to 100. Each query parameter may occur once; unknown parameters are refus
     {
       "id": "question-id",
       "question": "Should we open a garden?",
+      "context": "The community has offered a plot.\nVolunteers would maintain it.",
       "method": "single",
       "createdAt": "2026-10-20T12:00:00.000Z",
       "closesAt": null,
@@ -672,9 +673,11 @@ from 1 to 100. Each query parameter may occur once; unknown parameters are refus
 }
 ```
 
-Each row carries the poll's `votePrivacy` and the same `image` object as
+Each row carries `context`, a plain-text string with literal markup and
+preserved line breaks, or `null` when absent. Each row also carries the poll's
+`votePrivacy` and the same `image` object as
 `GET /api/polls/:id` (see "Pictures (ADR-0047, ADR-0049)" below), so a page
-shows thumbnails without a read per poll.
+can show context excerpts and thumbnails from the listing response.
 
 Lists open and closed polls in that community, excluding hidden polls and legacy
 polls without a community. No private author, account, ballot or vote data is
@@ -731,9 +734,9 @@ ends the run. Always the same length as `choices`.
 
 `context` is optional background supplied by the poster: a plain-text string, or
 `null` when absent (including seed and legacy polls). Markup-looking characters
-are literal text, never HTML or Markdown. Public poll reads, creation responses
-(first and replayed) and MCP `get_poll` return this field. Poll listing rows do
-not carry it: they carry `image`, not `context`.
+are literal text, never HTML or Markdown. Public poll reads, poll listing
+rows, creation responses (first and replayed) and MCP `get_poll` return
+this field.
 
 `acceptsSuggestions` says whether people may add options of their own — see below.
 

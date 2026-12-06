@@ -474,6 +474,7 @@ export class InMemoryVotingStore implements VotingStore {
         return {
           id: p.id,
           question: p.question,
+          ...(p.context === undefined ? {} : { context: p.context }),
           method: p.method,
           createdAt: p.createdAt,
           ...(p.closesAt ? { closesAt: p.closesAt } : {}),
