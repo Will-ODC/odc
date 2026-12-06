@@ -13,16 +13,39 @@ import {
   InMemoryClaimStore,
   InMemoryVoterStore,
 } from "../src/identity/store.js";
+import { pollListPage, type PollSummary } from "../src/voting/listing.js";
 import { PostgresVotingStore } from "../src/voting/pg-store.js";
 import { InMemoryVotingStore } from "../src/voting/store.js";
 import { InMemorySuggestionStore } from "../src/voting/suggestions.js";
 import { databaseSkip, migratedSchema } from "./support/database.js";
 
 const AT = new Date("2026-10-20T12:00:00.000Z");
+const CONTEXT = "A note about the <garden>.\nKeep **this text**.";
+
+test("pollListPage returns plain-text context or null on every row", () => {
+  const seed: PollSummary = {
+    id: "seed",
+    question: "Where next?",
+    method: "single",
+    createdAt: AT,
+    votePrivacy: "anonymous",
+  };
+  const page = pollListPage(
+    [{ ...seed, id: "with-context", context: CONTEXT }, seed],
+    { community: "campus", limit: 2 },
+    AT,
+  );
+  assert.deepEqual(
+    page.polls.map((poll) => poll.context),
+    [CONTEXT, null],
+  );
+});
+
 interface Page {
   polls: {
     id: string;
     question: string;
+    context: string | null;
     method: string;
     createdAt: string;
     closesAt: string | null;
@@ -58,6 +81,7 @@ for (const kind of ["memory", "postgres"] as const) {
           choices: ["Yes", "No"],
           method: "single" as const,
           ...(closed ? { closesAt: AT } : {}),
+          ...(id === "\u{10000}" ? { context: CONTEXT } : {}),
         };
         if (votes instanceof InMemoryVotingStore) {
           await votes.createPoll(
@@ -123,6 +147,7 @@ for (const kind of ["memory", "postgres"] as const) {
       assert.ok(first.nextCursor);
       assert.deepEqual(Object.keys(first.polls[0]!).sort(), [
         "closesAt",
+        "context",
         "createdAt",
         "id",
         "image",
@@ -131,6 +156,8 @@ for (const kind of ["memory", "postgres"] as const) {
         "question",
         "votePrivacy",
       ]);
+      assert.equal(first.polls[0]!.context, CONTEXT);
+      assert.equal(first.polls[1]!.context, null);
       assert.equal(first.polls[0]!.createdAt, AT.toISOString());
       // A newer insertion must not move the page boundary and repeat a row.
       now = new Date(AT.getTime() + 1000);
