@@ -211,9 +211,11 @@ Every row, question or contribution, shows a square thumbnail beside its title
 (#427): the item's `image.thumbUrl` from the listing (no request per item), or
 its community's letter tile when there is no picture, the address is missing or
 malformed, or the picture fails to load. The picture is decorative (`alt=""`,
-tile hidden), so a row still reads as tag, title, state. Context previews
-remain future work. Missing communities show an
-empty state with links to the starting questions and posting form.
+tile hidden). Contribution rows show up to two lines of plain text from their
+description below the title. Poll rows show the same excerpt whenever the
+listing response includes context with visible text. Blank previews are
+omitted, and excerpts use only listing data. Missing communities show an empty
+state with links to the starting questions and posting form.
 
 ## Settings
 
