@@ -55,6 +55,62 @@ export function claimStoreConformance(
         assert.equal(await store.byTokenHash("hash-2"), undefined);
       });
 
+      test("a_signup_reservation_counts_but_is_invisible_until_its_hash_is_committed", async (t) => {
+        const store = await fresh(t);
+        const pending = claim({ subject: "ADA@STUDENT.UBC.CA" });
+        const reserved = (tokenHash: string, createdAt = AT) =>
+          store.reserveSignup(
+            {
+              ...pending,
+              tokenHash,
+              createdAt,
+              expiresAt: new Date(createdAt.getTime() + 15 * 60_000),
+            },
+            "cookie-hash",
+            1,
+          );
+        assert.equal(await reserved("hash-1"), true);
+        assert.equal(await reserved("hash-2"), false);
+        assert.equal(await store.byTokenHash("hash-1"), undefined);
+        assert.equal(await store.markUsed("hash-1", AT), false);
+        assert.equal(await store.wasUsed("hash-1"), false);
+        assert.deepEqual(
+          await store.liveFor("email", pending.subject, AT, "signup"),
+          [],
+        );
+        assert.equal(
+          await store.putIfBelowCap(claim({ tokenHash: "ordinary" }), 1),
+          true,
+        );
+        assert.equal(
+          await store.commitSignupHash("hash-1", "password-hash", AT),
+          true,
+        );
+        assert.equal(
+          await store.commitSignupHash("hash-1", "replacement", AT),
+          false,
+        );
+        assert.deepEqual((await store.byTokenHash("hash-1"))?.pendingPassword, {
+          hash: "password-hash",
+          binding: "cookie-hash",
+        });
+        assert.equal(await reserved("hash-2"), false);
+        assert.equal(await store.markUsed("hash-1", AT), true);
+        assert.equal(await reserved("hash-2"), true);
+        await store.discard("hash-2");
+        assert.equal(
+          await store.commitSignupHash("hash-2", "password-hash", AT),
+          false,
+        );
+        assert.equal(await reserved("hash-3"), true);
+        assert.equal(
+          await store.commitSignupHash("hash-3", "password-hash", LATER),
+          false,
+        );
+        assert.equal(await reserved("hash-4", LATER), true);
+        assert.equal(await store.byTokenHash("hash-3"), undefined);
+      });
+
       test("round_trips_a_pending_password_and_caps_each_claim_kind_separately", async (t) => {
         const store = await fresh(t);
         const signup = claim({

@@ -199,6 +199,11 @@ below; it ignores ambient `DATABASE_URL`, `RESEND_API_KEY`, and `PORT`.
   connection's default schema.
 - `PULSE_OWNER_EMAIL` (optional): normalised email of the owner who may grant
   unlimited posting. Unset means no owner; an invalid address stops startup.
+- `PULSE_PASSWORD_SIGN_IN` (optional): defaults off. The exact value `on`
+  enables ADR-0052 password sign-up. Keep it off in production until the
+  security audit and Resend verification for `onlinedemocracy.org` are
+  complete. The Resend test sender delivers confirmation and ordinary
+  sign-in links only to the Resend account's own address.
 - `PULSE_PORT` (optional): API listen port; defaults to `8080`. The app does not
   read the common host variable `PORT`.
 - `PULSE_HOST` (optional): API bind address; defaults to `0.0.0.0`.

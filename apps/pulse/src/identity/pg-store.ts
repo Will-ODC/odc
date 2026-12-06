@@ -13,7 +13,13 @@ import {
   PASSWORD_DAY_MS,
   PASSWORD_WINDOW_LIMIT,
   PASSWORD_WINDOW_MS,
+  assertPasswordHasEmail,
+  checkedSessionGeneration,
   claimCap,
+  RESERVED_SIGNUP_HASH,
+  signupEmailAddresses,
+  signupOwner,
+  type SignupConfirmation,
   credentialLookupValue,
   passwordThrottleKey,
   type ClaimCap,
@@ -65,10 +71,17 @@ const EMAIL_OF_VOTER =
 const VOTER_COLUMNS = `${VOTER_ROW_COLUMNS}, ${EMAIL_OF_VOTER}`;
 
 export class PostgresVoterStore implements VoterStore {
-  readonly #pool: Pool;
+  constructor(
+    private readonly pool: Pool,
+    private readonly client?: PoolClient,
+  ) {}
 
-  constructor(pool: Pool) {
-    this.#pool = pool;
+  get #db(): Pool | PoolClient {
+    return this.client ?? this.pool;
+  }
+
+  #write<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+    return this.client ? work(this.client) : inTransaction(this.pool, work);
   }
 
   async byCredential(
@@ -88,14 +101,16 @@ export class PostgresVoterStore implements VoterStore {
   }
 
   async credentials(voterId: string): Promise<readonly Credential[]> {
-    return heldBy(this.#pool, voterId);
+    return heldBy(this.#db, voterId);
   }
 
   async create(
     voter: NewVoter,
     credentials: Credential | readonly Credential[],
+    password?: VoterPassword,
   ): Promise<Voter> {
     const list = firstCredentials(credentials);
+    assertPasswordHasEmail(password, list);
     // The stated level is not stored: it comes from the credentials.
     const assurance = assuranceOfAll(list.map((c) => c.kind));
     try {
@@ -103,7 +118,7 @@ export class PostgresVoterStore implements VoterStore {
       // behind as a voter with none or with some of them. Nothing creates a
       // voter with none on purpose yet (ADR-0033), so one appearing here
       // would be this method's fault.
-      await inTransaction(this.#pool, async (client) => {
+      await this.#write(async (client) => {
         await registerCommunity(client, voter.community);
         await client.query(
           `insert into voter (${VOTER_ROW_COLUMNS})` +
@@ -120,6 +135,7 @@ export class PostgresVoterStore implements VoterStore {
         );
         for (const credential of list)
           await insertCredential(client, voter.id, credential);
+        if (password) await writePassword(client, voter.id, password);
       });
     } catch (error) {
       // "This person already has a voter" is decided by the credentials,
@@ -129,7 +145,7 @@ export class PostgresVoterStore implements VoterStore {
       // that. Two creates racing for one credential: the loser waits on the
       // winner's uncommitted key and fails on it once the winner commits, so
       // by the time this reads, the winner's credential is there to find.
-      if (isUniqueViolation(error)) {
+      if (!this.client && isUniqueViolation(error)) {
         for (const credential of list) {
           if (await this.byCredential(credential.kind, credential.value))
             throw new CredentialTakenError(credential.kind);
@@ -145,7 +161,7 @@ export class PostgresVoterStore implements VoterStore {
     credential: Credential,
   ): Promise<Voter | undefined> {
     parseCredentialKind(credential.kind);
-    return inTransaction(this.#pool, async (client) => {
+    return this.#write(async (client) => {
       // The voter's row lock serializes every attach and detach for this
       // voter, so the level written below is computed from what it holds.
       if (!(await lockVoter(client, voterId))) return undefined;
@@ -181,7 +197,7 @@ export class PostgresVoterStore implements VoterStore {
     kind: CredentialKind,
     value: string,
   ): Promise<Voter | undefined> {
-    return inTransaction(this.#pool, async (client) => {
+    return this.#write(async (client) => {
       // Locked first, so two detaches of a voter's last two credentials run
       // one after the other and the second sees only one left.
       if (!(await lockVoter(client, voterId))) return undefined;
@@ -209,7 +225,7 @@ export class PostgresVoterStore implements VoterStore {
   }
 
   async getPassword(voterId: string): Promise<VoterPassword | undefined> {
-    const { rows } = await this.#pool.query<VoterPassword>(
+    const { rows } = await this.#db.query<VoterPassword>(
       'select hash, set_at as "setAt" from voter_password where voter_id = $1',
       [voterId],
     );
@@ -219,7 +235,7 @@ export class PostgresVoterStore implements VoterStore {
   async getPasswordWithGeneration(
     voterId: string,
   ): Promise<VoterPasswordSnapshot | undefined> {
-    const { rows } = await this.#pool.query<
+    const { rows } = await this.#db.query<
       VoterPassword & { session_generation: string }
     >(
       `select password.hash, password.set_at as "setAt", voter.session_generation
@@ -239,24 +255,27 @@ export class PostgresVoterStore implements VoterStore {
   async upsertPassword(
     voterId: string,
     password: VoterPassword,
-  ): Promise<boolean> {
-    return inTransaction(this.#pool, async (client) => {
+  ): Promise<number | undefined> {
+    return this.#write(async (client) => {
       // Serialize with detach so a racing write cannot restore an orphan password.
-      if (!(await lockVoter(client, voterId))) return false;
+      if (!(await lockVoter(client, voterId))) return undefined;
       const { rowCount } = await client.query(
-        `insert into voter_password (voter_id, hash, set_at)
-         select $1, $2, $3 where exists (
-           select 1 from voter_credential where voter_id = $1 and kind = 'email'
-         )
-         on conflict (voter_id) do update set hash = excluded.hash, set_at = excluded.set_at`,
-        [voterId, password.hash, password.setAt],
+        "select 1 from voter_credential where voter_id = $1 and kind = 'email' limit 1",
+        [voterId],
       );
-      return rowCount === 1;
+      if (rowCount === 0) return undefined;
+      await writePassword(client, voterId, password);
+      const { rows } = await client.query<{ session_generation: string }>(
+        "update voter set session_generation = session_generation + 1 where id = $1" +
+          " returning session_generation",
+        [voterId],
+      );
+      return parseSessionGeneration(rows[0]!.session_generation);
     });
   }
 
   async deletePassword(voterId: string): Promise<void> {
-    await this.#pool.query("delete from voter_password where voter_id = $1", [
+    await this.#db.query("delete from voter_password where voter_id = $1", [
       voterId,
     ]);
   }
@@ -266,7 +285,7 @@ export class PostgresVoterStore implements VoterStore {
     verifiedHash: string,
     newHash: string,
   ): Promise<boolean> {
-    const { rowCount } = await this.#pool.query(
+    const { rowCount } = await this.#db.query(
       "update voter_password set hash = $3 where voter_id = $1 and hash = $2",
       [voterId, verifiedHash, newHash],
     );
@@ -290,10 +309,22 @@ export class PostgresVoterStore implements VoterStore {
   }
 
   async #one(sql: string, values: unknown[]): Promise<Voter | undefined> {
-    const { rows } = await this.#pool.query<VoterRow>(sql, values);
+    const { rows } = await this.#db.query<VoterRow>(sql, values);
     const row = rows[0];
     return row ? toVoter(row) : undefined;
   }
+}
+
+async function writePassword(
+  client: PoolClient,
+  voterId: string,
+  password: VoterPassword,
+) {
+  await client.query(
+    `insert into voter_password (voter_id, hash, set_at) values ($1, $2, $3)
+     on conflict (voter_id) do update set hash = excluded.hash, set_at = excluded.set_at`,
+    [voterId, password.hash, password.setAt],
+  );
 }
 
 const CLAIM_COLUMNS =
@@ -304,11 +335,127 @@ const LIVE_CLAIMS =
   "kind = $1 and subject = $2 and used_at is null and expires_at > $3" +
   " and (pending_password_hash is not null) = $4";
 
+// A null hash is an ordinary link. An empty hash counts toward the signup
+// cap but is hidden from both redemption and inspection until finalized.
+const READY_CLAIM = "pending_password_hash is distinct from ''";
+
 export class PostgresClaimStore implements ClaimStore {
   readonly #pool: Pool;
 
   constructor(pool: Pool) {
     this.#pool = pool;
+  }
+
+  reserveSignup(
+    claim: PendingClaim,
+    binding: string,
+    maxLive: number,
+  ): Promise<boolean> {
+    return this.putIfBelowCap(
+      {
+        ...claim,
+        pendingPassword: { hash: RESERVED_SIGNUP_HASH, binding },
+      },
+      maxLive,
+    );
+  }
+
+  async commitSignupHash(
+    tokenHash: string,
+    hash: string,
+    now: Date,
+  ): Promise<boolean> {
+    if (hash === RESERVED_SIGNUP_HASH) throw new Error("empty signup hash");
+    const { rowCount } = await this.#pool.query(
+      "update pending_claim set pending_password_hash = $2" +
+        " where token_hash = $1 and pending_password_hash = ''" +
+        " and used_at is null and expires_at > $3",
+      [tokenHash, hash, now],
+    );
+    return rowCount === 1;
+  }
+
+  async confirmSignup(
+    claim: PendingClaim,
+    account: NewVoter,
+    password: VoterPassword,
+    ownerEmail?: string,
+  ): Promise<SignupConfirmation | undefined> {
+    const confirm = () =>
+      inTransaction<SignupConfirmation | undefined>(
+        this.#pool,
+        async (client) => {
+          if (!(await spendClaim(client, claim.tokenHash, account.claimedAt)))
+            return undefined;
+
+          const voters = new PostgresVoterStore(this.#pool, client);
+          const existing = await voters.byCredential(claim.kind, claim.subject);
+          if (!existing) {
+            const owner = signupOwner([claim.subject], ownerEmail);
+            const voter = await voters.create(
+              account,
+              {
+                kind: claim.kind,
+                value: claim.subject,
+                verifiedAt: account.claimedAt,
+              },
+              owner ? undefined : password,
+            );
+            return {
+              voter,
+              firstTime: true,
+              password: owner ? "owner" : "saved",
+              noticeAddresses: [],
+            };
+          }
+
+          // The same lock as attach/detach and password changes. Read the current
+          // holder and its addresses after locking, including for the owner check.
+          await lockVoter(client, existing.id);
+          const holder = await voters.byCredential(claim.kind, claim.subject);
+          if (holder?.id !== existing.id)
+            throw new Error("signup credential changed during confirmation");
+          const addresses = signupEmailAddresses(
+            await voters.credentials(holder.id),
+          );
+          const owner = signupOwner(addresses, ownerEmail);
+          const voter =
+            claim.proofEmailsOptIn && !holder.proofEmailsOptIn
+              ? (await voters.setProofEmails(holder.id, true))!
+              : holder;
+          if (owner)
+            return {
+              voter,
+              firstTime: false,
+              password: "owner",
+              noticeAddresses: [],
+            };
+
+          const generation = await voters.upsertPassword(voter.id, password);
+          if (generation === undefined)
+            throw new Error("sign-up voter lost its email credential");
+          return {
+            voter: { ...voter, sessionGeneration: generation },
+            firstTime: false,
+            password: "saved",
+            noticeAddresses: addresses,
+          };
+        },
+      );
+
+    try {
+      return await confirm();
+    } catch (error) {
+      // An ordinary link or another signup may have created the account
+      // first. The failed transaction restored the claim, so retry against
+      // the winning credential without keeping any writes from the loser.
+      if (
+        !isUniqueViolation(error) ||
+        error.constraint !== "voter_credential_pkey"
+      )
+        throw error;
+      return confirm();
+    }
   }
 
   async putIfBelowCap(claim: PendingClaim, maxLive: number): Promise<boolean> {
@@ -355,7 +502,7 @@ export class PostgresClaimStore implements ClaimStore {
 
   async byTokenHash(tokenHash: string): Promise<PendingClaim | undefined> {
     const { rows } = await this.#pool.query<ClaimRow>(
-      `select ${CLAIM_COLUMNS} from pending_claim where token_hash = $1`,
+      `select ${CLAIM_COLUMNS} from pending_claim where token_hash = $1 and ${READY_CLAIM}`,
       [tokenHash],
     );
     const row = rows[0];
@@ -371,19 +518,7 @@ export class PostgresClaimStore implements ClaimStore {
   }
 
   async markUsed(tokenHash: string, usedAt: Date): Promise<boolean> {
-    // Delete and leave a hash-only replay marker in one statement. Row locks
-    // serialize competing redeems and the expiry sweep; a deleted link cannot
-    // be spent from a snapshot the service read before the sweep.
-    const { rowCount } = await this.#pool.query(
-      "with spent as (" +
-        "delete from pending_claim" +
-        " where token_hash = $1 and used_at is null and expires_at > $2" +
-        " returning token_hash)" +
-        " insert into used_claim (token_hash, used_at)" +
-        " select token_hash, $2 from spent",
-      [tokenHash, usedAt],
-    );
-    return rowCount === 1;
+    return spendClaim(this.#pool, tokenHash, usedAt);
   }
 
   async discard(tokenHash: string): Promise<void> {
@@ -422,7 +557,7 @@ export class PostgresClaimStore implements ClaimStore {
     // `expires_at > now`: a link expiring exactly now is expired, as
     // ClaimService reads it (`expiresAt <= now` refuses).
     const { rows } = await this.#pool.query<ClaimRow>(
-      `select ${CLAIM_COLUMNS} from pending_claim where ${LIVE_CLAIMS} order by created_at`,
+      `select ${CLAIM_COLUMNS} from pending_claim where ${LIVE_CLAIMS} and ${READY_CLAIM} order by created_at`,
       [
         kind,
         kind === "email" ? comparableAddress(subject) : subject,
@@ -432,6 +567,26 @@ export class PostgresClaimStore implements ClaimStore {
     );
     return rows.map(toClaim);
   }
+}
+
+async function spendClaim(
+  db: Pool | PoolClient,
+  tokenHash: string,
+  usedAt: Date,
+): Promise<boolean> {
+  // Delete and leave a hash-only replay marker in one statement. Row locks
+  // serialize competing redeems and the expiry sweep; a deleted link cannot
+  // be spent from a snapshot the service read before the sweep.
+  const { rowCount } = await db.query(
+    "with spent as (" +
+      "delete from pending_claim" +
+      ` where token_hash = $1 and used_at is null and expires_at > $2 and ${READY_CLAIM}` +
+      " returning token_hash)" +
+      " insert into used_claim (token_hash, used_at)" +
+      " select token_hash, $2 from spent",
+    [tokenHash, usedAt],
+  );
+  return rowCount === 1;
 }
 
 export class PostgresPasswordThrottleStore implements PasswordThrottleStore {
@@ -752,11 +907,7 @@ interface ClaimRow {
 // for no community and no address.
 
 function parseSessionGeneration(value: string): number {
-  const generation = Number(value);
-  if (!Number.isSafeInteger(generation) || generation < 0) {
-    throw new Error("stored session generation is out of range");
-  }
-  return generation;
+  return checkedSessionGeneration(Number(value));
 }
 
 function toVoter(row: VoterRow): Voter {
@@ -815,7 +966,9 @@ function linkKind(word: string): CredentialKind {
 /** Postgres's code for a unique violation. */
 const UNIQUE_VIOLATION = "23505";
 
-function isUniqueViolation(error: unknown): boolean {
+function isUniqueViolation(
+  error: unknown,
+): error is { code: "23505"; constraint?: string } {
   return (
     typeof error === "object" &&
     error !== null &&

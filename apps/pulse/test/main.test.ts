@@ -65,6 +65,21 @@ test("a_complete_environment_is_read_into_a_configuration", () => {
   assert.ok(config.mailer instanceof ResendMailer);
 });
 
+test("password_signup_requires_the_exact_on_switch", () => {
+  for (const value of ["", "off", "true", "ON"]) {
+    assert.equal(
+      serveConfig({ ...COMPLETE, PULSE_PASSWORD_SIGN_IN: value })
+        .passwordSignIn,
+      undefined,
+    );
+  }
+  assert.equal(serveConfig(COMPLETE).passwordSignIn, undefined);
+  assert.equal(
+    serveConfig({ ...COMPLETE, PULSE_PASSWORD_SIGN_IN: "on" }).passwordSignIn,
+    true,
+  );
+});
+
 test("the_trusted_proxy_hops_default_to_one_nginx", () => {
   assert.equal(DEFAULT_TRUSTED_PROXY_HOPS, 1);
   assert.equal(serveConfig(COMPLETE).trustedProxyHops, 1);
@@ -431,6 +446,7 @@ function servedConfig(schema: string): ServeConfig {
     schema,
     mailer: {
       sendClaimLink: async () => undefined,
+      sendAccountNotice: async () => undefined,
       sendProofOfAction: async () => undefined,
     },
   };
@@ -466,6 +482,7 @@ test(
         sendClaimLink: async (to, link) => {
           sent.push({ to, link });
         },
+        sendAccountNotice: async () => undefined,
         sendProofOfAction: async () => undefined,
       },
     };
@@ -794,6 +811,7 @@ test(
         sendClaimLink: () => {
           throw new MailSendError("the mail provider could not be reached");
         },
+        sendAccountNotice: async () => undefined,
         sendProofOfAction: async () => undefined,
       },
     };
@@ -883,6 +901,7 @@ test(
         sendClaimLink: async (_to, link) => {
           sent.push(link);
         },
+        sendAccountNotice: async () => undefined,
         sendProofOfAction: async () => undefined,
       },
     };
@@ -1024,6 +1043,7 @@ test(
       schema,
       mailer: {
         sendClaimLink: async () => undefined,
+        sendAccountNotice: async () => undefined,
         sendProofOfAction: async () => undefined,
       },
     };

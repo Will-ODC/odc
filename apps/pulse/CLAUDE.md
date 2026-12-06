@@ -9,7 +9,7 @@ chain. Do not "fix" this. Do not flag it as a charter conflict.
 ## Product and roadmap
 
 Pulse is a charter-exempt community voting product. Its roadmap is grouped into
-three pillars: email magic-link identity, the guided vote experience, and a path
+three pillars: email identity, the guided vote experience, and a path
 from votes to action. This is roadmap structure, not a claim that every planned
 feature is built. The vote page follows the conversation design chosen in
 ADR-0035. Read
@@ -58,7 +58,7 @@ planned sections. Follow ADR-0039: describe only behavior that exists today.
 
 ```
 src/voting/     polls, votes, results — the core domain, storage-agnostic
-src/identity/   email, domain allowlist, magic-link claims, voter store
+src/identity/   email, domain allowlist, link claims, passwords, voter store
 src/http/       the Fastify surface and the signed session cookie
 src/authoring/  poll publication rules and storage
 src/images/     pictures: processing, storage, visibility (ADR-0047, ADR-0049)

@@ -82,10 +82,10 @@ export function voterStoreConformance(
         await store.create(voter(), email());
         assert.equal(await store.getPassword("voter-1"), undefined);
         const first = { hash: "hash-1", setAt: AT };
-        assert.equal(await store.upsertPassword("voter-1", first), true);
+        assert.equal(await store.upsertPassword("voter-1", first), 1);
         assert.deepEqual(await store.getPassword("voter-1"), first);
         const second = { hash: "hash-2", setAt: new Date(AT.getTime() + 1) };
-        assert.equal(await store.upsertPassword("voter-1", second), true);
+        assert.equal(await store.upsertPassword("voter-1", second), 2);
         assert.deepEqual(await store.getPassword("voter-1"), second);
         await store.deletePassword("voter-1");
         await store.deletePassword("voter-1");
@@ -94,9 +94,8 @@ export function voterStoreConformance(
 
       test("reads_the_password_with_its_current_session_generation", async (t) => {
         const store = await fresh(t);
-        await store.create(voter(), email());
         const password = { hash: "hash-1", setAt: AT };
-        await store.upsertPassword("voter-1", password);
+        await store.create(voter(), email(), password);
         const snapshot = await store.getPasswordWithGeneration("voter-1");
         await store.advanceSessionGeneration("voter-1");
         assert.deepEqual(snapshot, { ...password, sessionGeneration: 0 });
@@ -104,6 +103,39 @@ export function voterStoreConformance(
           ...password,
           sessionGeneration: 1,
         });
+      });
+
+      test("rolls_back_a_password_change_when_the_next_generation_cannot_be_returned", async (t) => {
+        const store = await fresh(t);
+        const generation = Number.MAX_SAFE_INTEGER;
+        const original = { hash: "original", setAt: AT };
+        await store.create(
+          voter({ sessionGeneration: generation }),
+          email(),
+          original,
+        );
+        await assert.rejects(
+          store.upsertPassword("voter-1", { hash: "replacement", setAt: AT }),
+          /invalid voter session generation/,
+        );
+        assert.deepEqual(await store.getPasswordWithGeneration("voter-1"), {
+          ...original,
+          sessionGeneration: generation,
+        });
+      });
+
+      test("a_conflicting_email_leaves_no_new_account_or_password", async (t) => {
+        const store = await fresh(t);
+        await store.create(voter(), email());
+        await assert.rejects(
+          store.create(voter({ id: "racer" }), email(), {
+            hash: "pending",
+            setAt: AT,
+          }),
+          CredentialTakenError,
+        );
+        assert.equal(await store.byId("racer"), undefined);
+        assert.equal(await store.getPassword("racer"), undefined);
       });
 
       test("rehashes_only_if_the_verified_hash_is_current_and_preserves_set_at", async (t) => {
@@ -159,7 +191,10 @@ export function voterStoreConformance(
         assert.deepEqual(await store.getPassword("voter-1"), password);
         await store.detach("voter-1", "email", primary.value);
         assert.equal(await store.getPassword("voter-1"), undefined);
-        assert.equal(await store.upsertPassword("voter-1", password), false);
+        assert.equal(
+          await store.upsertPassword("voter-1", password),
+          undefined,
+        );
         assert.equal(await store.getPassword("voter-1"), undefined);
       });
 

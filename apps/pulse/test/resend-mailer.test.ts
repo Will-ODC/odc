@@ -68,6 +68,28 @@ test("a_sign_in_link_is_posted_to_the_provider_with_the_key_and_the_sender", asy
   assert.notEqual(call.body["subject"], "");
 });
 
+test("a_signup_link_uses_same_device_copy_in_both_mail_parts", async () => {
+  const link = "https://pulse.test/sign-in?token=abc";
+  for (const [signup, sentence] of [
+    [
+      "new",
+      "Open this link on the device and browser you signed up on to confirm your account.",
+    ],
+    [
+      "existing",
+      "You already have a Pulse account. Open this link on this device to sign in and set the password you just chose.",
+    ],
+  ] as const) {
+    const h = setup();
+    await h.mailer.sendClaimLink("ada@pulse.test", link, signup);
+    for (const part of ["text", "html"]) {
+      const body = String(h.only().body[part]);
+      assert.ok(body.includes(sentence));
+      assert.ok(body.includes(link));
+    }
+  }
+});
+
 test("with_nothing_overridden_it_posts_to_resend_and_uses_the_default_timeout", async (t) => {
   // Every other test injects an endpoint and a timeout, so without this one the
   // real URL is never exercised and the default timeout can be changed to an

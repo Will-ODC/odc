@@ -1,12 +1,24 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import {
+  createHash,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import { logFault, type Fault } from "../logging.js";
 import type { VerificationMethod } from "./allowlist.js";
 import { assuranceOf } from "./assurance.js";
-import { InvalidEmailError, parseEmail } from "./email.js";
-import { MailSendError, type Mailer } from "./mailer.js";
+import { comparableAddress, InvalidEmailError, parseEmail } from "./email.js";
+import { MailRejectedError, MailSendError, type Mailer } from "./mailer.js";
+import {
+  checkPassword,
+  HashGateFullError,
+  type PasswordHasher,
+  type PasswordRule,
+} from "./password.js";
 import {
   CredentialTakenError,
   type ClaimStore,
+  type NewVoter,
   type PendingClaim,
   type Voter,
   type VoterStore,
@@ -24,21 +36,27 @@ export type RequestResult =
   /** A pick came with it that this address does not prove. Nothing sent. */
   | { status: "unknown_community" }
   | { status: "too_many_requests" }
-  | { status: "send_failed" };
+  | { status: "send_failed"; expiresAt?: Date }
+  | { status: "password_refused"; rule: PasswordRule; message: string }
+  | { status: "busy" };
+
+type LinkFailure =
+  "expired" | "already_used" | "unknown_link" | "open_on_signup_device";
+type SignupRedemption = { cookie: string | undefined; ownerEmail?: string };
 
 /** What a link is worth, without spending it. */
 export type InspectResult =
-  | { status: "live"; email: string; expiresAt: Date }
-  | { status: "expired" }
-  | { status: "already_used" }
-  | { status: "unknown_link" };
+  { status: "live"; email: string; expiresAt: Date } | { status: LinkFailure };
 
 /** What came of clicking one. */
 export type RedeemResult =
-  | { status: "signed_in"; voter: Voter; firstTime: boolean }
-  | { status: "expired" }
-  | { status: "already_used" }
-  | { status: "unknown_link" };
+  | {
+      status: "signed_in";
+      voter: Voter;
+      firstTime: boolean;
+      password?: "saved" | "owner";
+    }
+  | { status: LinkFailure };
 
 export interface ClaimOptions {
   /** How long a link works. Short enough to matter, long enough to find the mail. */
@@ -59,6 +77,7 @@ export interface ClaimOptions {
 }
 
 export const LINK_TTL_MS = 15 * 60 * 1000;
+const SIGNUP_CAP = 3;
 /**
  * Replay markers outlive a link by this much to absorb clock and request lag.
  * The margin only keeps the "already used" wording stable: single use is
@@ -126,7 +145,15 @@ export class ClaimService {
    */
   async requestLink(
     rawEmail: string,
-    opts: { proofEmailsOptIn?: boolean; community?: string } = {},
+    opts: {
+      proofEmailsOptIn?: boolean;
+      community?: string;
+      signup?: {
+        password: string;
+        binding: string;
+        hasher: Pick<PasswordHasher, "hash">;
+      };
+    } = {},
   ): Promise<RequestResult> {
     let email;
     try {
@@ -135,6 +162,17 @@ export class ClaimService {
       if (err instanceof InvalidEmailError)
         return { status: "invalid_email", reason: err.message };
       throw err;
+    }
+
+    const signup = opts.signup;
+    if (signup) {
+      const check = checkPassword(signup.password, { address: email });
+      if (!check.ok)
+        return {
+          status: "password_refused",
+          rule: check.rule,
+          message: check.message,
+        };
     }
 
     // A label, not a gate (ADR-0030): no matching row means no community,
@@ -168,25 +206,62 @@ export class ClaimService {
       createdAt: now,
       expiresAt: new Date(now.getTime() + this.#ttlMs),
     };
-    if (!(await this.#claims.putIfBelowCap(claim, this.#maxLive)))
+
+    let signupMail: "new" | "existing" | undefined;
+    if (signup) {
+      if (
+        !(await this.#claims.reserveSignup(claim, signup.binding, SIGNUP_CAP))
+      )
+        return { status: "too_many_requests" };
+      try {
+        const hash = await signup.hasher.hash(signup.password);
+        signupMail = (await this.#voters.byCredential(
+          "email",
+          comparableAddress(email),
+        ))
+          ? "existing"
+          : "new";
+        if (
+          !(await this.#claims.commitSignupHash(
+            claim.tokenHash,
+            hash,
+            this.#clock(),
+          ))
+        )
+          return { status: "busy" };
+      } catch (error) {
+        await this.#discardUnsent(claim.tokenHash);
+        if (error instanceof HashGateFullError) return { status: "busy" };
+        throw error;
+      }
+    } else if (!(await this.#claims.putIfBelowCap(claim, this.#maxLive))) {
       return { status: "too_many_requests" };
+    }
     const link = this.#linkFor(token);
     try {
-      await this.#mailer.sendClaimLink(email.value, link);
+      if (signupMail)
+        await this.#mailer.sendClaimLink(email.value, link, signupMail);
+      else await this.#mailer.sendClaimLink(email.value, link);
     } catch (error) {
       // The provider being down is not a fault in pulse, and telling someone
       // "check your email" for mail that is never coming is the one answer
       // worse than saying nothing (ADR-0027). Anything a mailer throws that is
       // NOT this is a real fault and keeps its 500 — a rejected key or an
       // unverified sending domain among them.
-      if (!(error instanceof MailSendError)) throw error;
+      if (
+        !(error instanceof MailSendError) &&
+        !(signup && error instanceof MailRejectedError)
+      )
+        throw error;
       // Record only safe diagnostics; the provider's reply can contain the
       // person's address or sign-in link (#503).
-      logFault(
-        ({ fault }, message) => this.#log(message, fault),
-        error,
-        "pulse: a sign-in link could not be sent",
-      );
+      if (error instanceof MailSendError) {
+        logFault(
+          ({ fault }, message) => this.#log(message, fault),
+          error,
+          "pulse: a sign-in link could not be sent",
+        );
+      }
       // When the provider says it never took the message, no email exists and
       // nobody can hold this link: forget it, or it counts against
       // `maxLiveLinksPerEmail` and the next request after the outage is told
@@ -196,23 +271,31 @@ export class ClaimService {
       // (no status at all), or a 500/502/504 from a gateway that gave up after
       // Resend had already accepted. Discarding there would break a link
       // already in the inbox, so the claim stays and expires on its own.
-      if (neverAccepted(error)) {
-        try {
-          await this.#claims.discard(claim.tokenHash);
-        } catch (discardError) {
-          // Freeing the cap is best-effort. The person still hears the 503
-          // and its "try again"; the claim expires on its own.
-          logFault(
-            ({ fault }, message) => this.#log(message, fault),
-            discardError,
-            "pulse: a refused sign-in link could not be discarded",
-          );
-        }
-      }
-      return { status: "send_failed" };
+      const refused =
+        error instanceof MailRejectedError || neverAccepted(error);
+      if (refused) await this.#discardUnsent(claim.tokenHash);
+      if (error instanceof MailRejectedError) throw error;
+      // A timeout may hide delivery. Keep that link usable in this browser.
+      return {
+        status: "send_failed",
+        ...(signup && !refused && { expiresAt: claim.expiresAt }),
+      };
     }
 
     return { status: "sent", expiresAt: claim.expiresAt };
+  }
+
+  async #discardUnsent(tokenHash: string): Promise<void> {
+    try {
+      await this.#claims.discard(tokenHash);
+    } catch (error) {
+      // Freeing the cap is best-effort. The claim expires on its own.
+      logFault(
+        ({ fault }, message) => this.#log(message, fault),
+        error,
+        "pulse: an unsent sign-in link could not be discarded",
+      );
+    }
   }
 
   /**
@@ -222,7 +305,10 @@ export class ClaimService {
    * fetching a link consumed it, the person would arrive to find it already
    * used — so the page that opens asks this, and only the click redeems.
    */
-  async inspect(token: string): Promise<InspectResult> {
+  async inspect(
+    token: string,
+    signup?: SignupRedemption,
+  ): Promise<InspectResult> {
     const claim = await this.#claims.byTokenHash(hashToken(token));
     if (!claim)
       return {
@@ -232,15 +318,18 @@ export class ClaimService {
       };
     if (claim.usedAt !== undefined) return { status: "already_used" };
     if (claim.expiresAt <= this.#clock()) return { status: "expired" };
+    if (!matchesBrowser(claim, signup))
+      return { status: "open_on_signup_device" };
     return { status: "live", email: claim.subject, expiresAt: claim.expiresAt };
   }
 
   /**
-   * Redeem a link. This both creates the identity the first time and signs the
-   * same person back in every time after — one door, so there is no separate
-   * "sign up" and "log in" for anyone to be confused by.
+   * Redeem a link. The same path confirms a sign-up or signs in with email.
    */
-  async redeem(token: string): Promise<RedeemResult> {
+  async redeem(
+    token: string,
+    signup?: SignupRedemption,
+  ): Promise<RedeemResult> {
     const hash = hashToken(token);
     const claim = await this.#claims.byTokenHash(hash);
     const now = this.#clock();
@@ -269,6 +358,30 @@ export class ClaimService {
     if (claim.usedAt !== undefined) return { status: "already_used" };
     if (claim.expiresAt <= now) return { status: "expired" };
 
+    if (!matchesBrowser(claim, signup))
+      return { status: "open_on_signup_device" };
+
+    const account: NewVoter = {
+      id: randomUUID(),
+      // Only the first sign-in sets the community.
+      community: claim.community,
+      assurance: assuranceOf(claim.kind),
+      claimedAt: now,
+      proofEmailsOptIn: claim.proofEmailsOptIn,
+    };
+    if (signup && claim.pendingPassword) {
+      const confirmed = await this.#claims.confirmSignup(
+        claim,
+        account,
+        { hash: claim.pendingPassword.hash, setAt: now },
+        signup.ownerEmail,
+      );
+      if (!confirmed) return { status: "already_used" };
+      const { noticeAddresses, ...result } = confirmed;
+      await this.#notifyPasswordChange(noticeAddresses);
+      return { status: "signed_in", ...result };
+    }
+
     // A successful spend deletes the pending address and leaves only a hash
     // marker. This atomic check must still succeed after the read above: a
     // competing click or expiry sweep may already have removed the row.
@@ -283,19 +396,11 @@ export class ClaimService {
       // The voter and the credential the link just proved, written together
       // (ADR-0033): the address is something this voter holds, not what the
       // voter is. Clicking a mailed link is `email` assurance.
-      const voter = await this.#voters.create(
-        {
-          id: randomUUID(),
-          // The community recorded at claim time, null included. If the
-          // allowlist changes later, an existing member does not lose the
-          // community they joined.
-          community: claim.community,
-          assurance: assuranceOf(claim.kind),
-          claimedAt: now,
-          proofEmailsOptIn: claim.proofEmailsOptIn,
-        },
-        { kind: claim.kind, value: claim.subject, verifiedAt: now },
-      );
+      const voter = await this.#voters.create(account, {
+        kind: claim.kind,
+        value: claim.subject,
+        verifiedAt: now,
+      });
       return { status: "signed_in", voter, firstTime: true };
     } catch (error) {
       // Another link for this address was redeemed at the same moment and
@@ -331,6 +436,37 @@ export class ClaimService {
         : existing;
     return { status: "signed_in", voter, firstTime: false };
   }
+
+  async #notifyPasswordChange(addresses: readonly string[]): Promise<void> {
+    await Promise.all(
+      addresses.map(async (address) => {
+        try {
+          await this.#mailer.sendAccountNotice(
+            address,
+            "Your Pulse password",
+            "A password was changed on your Pulse account. If this was not you, sign in with an emailed link from the sign-in page and remove it.",
+          );
+        } catch (error) {
+          logFault(
+            ({ fault }, message) => this.#log(message, fault),
+            error,
+            "pulse: a password change notice could not be sent",
+          );
+        }
+      }),
+    );
+  }
+}
+
+function matchesBrowser(
+  claim: PendingClaim,
+  signup?: SignupRedemption,
+): boolean {
+  if (!signup || !claim.pendingPassword) return true;
+  if (!signup.cookie) return false;
+  const actual = Buffer.from(hashToken(signup.cookie));
+  const binding = Buffer.from(claim.pendingPassword.binding);
+  return actual.length === binding.length && timingSafeEqual(actual, binding);
 }
 
 /**
