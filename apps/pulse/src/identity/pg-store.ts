@@ -7,7 +7,21 @@ import {
   parseCredentialKind,
   type CredentialKind,
 } from "./assurance.js";
+import { comparableAddress, type EmailAddress } from "./email.js";
 import {
+  PASSWORD_DAY_LIMIT,
+  PASSWORD_DAY_MS,
+  PASSWORD_WINDOW_LIMIT,
+  PASSWORD_WINDOW_MS,
+  claimCap,
+  credentialLookupValue,
+  passwordThrottleKey,
+  type ClaimCap,
+  type PasswordAttempt,
+  type PasswordReservation,
+  type PasswordThrottleStore,
+  type VoterPassword,
+  type VoterPasswordSnapshot,
   CredentialNotHeldError,
   CredentialTakenError,
   LastCredentialError,
@@ -65,7 +79,7 @@ export class PostgresVoterStore implements VoterStore {
       `select ${VOTER_COLUMNS} from voter` +
         " join voter_credential held on held.voter_id = voter.id" +
         " where held.kind = $1 and held.value = $2",
-      [kind, value],
+      [kind, credentialLookupValue(kind, value)],
     );
   }
 
@@ -171,17 +185,92 @@ export class PostgresVoterStore implements VoterStore {
       // Locked first, so two detaches of a voter's last two credentials run
       // one after the other and the second sees only one left.
       if (!(await lockVoter(client, voterId))) return undefined;
+      // Normalised as `byCredential` is, so any spelling it finds detaches.
+      const stored = credentialLookupValue(kind, value);
       const held = await heldBy(client, voterId);
-      if (!held.some((c) => c.kind === kind && c.value === value))
+      if (!held.some((c) => c.kind === kind && c.value === stored))
         throw new CredentialNotHeldError(kind);
       if (held.length <= 1) throw new LastCredentialError(kind);
       await client.query(
         "delete from voter_credential" +
           " where kind = $1 and value = $2 and voter_id = $3",
-        [kind, value, voterId],
+        [kind, stored, voterId],
       );
+      if (
+        kind === "email" &&
+        held.filter((c) => c.kind === "email").length === 1
+      ) {
+        await client.query("delete from voter_password where voter_id = $1", [
+          voterId,
+        ]);
+      }
       return recompute(client, voterId);
     });
+  }
+
+  async getPassword(voterId: string): Promise<VoterPassword | undefined> {
+    const { rows } = await this.#pool.query<VoterPassword>(
+      'select hash, set_at as "setAt" from voter_password where voter_id = $1',
+      [voterId],
+    );
+    return rows[0];
+  }
+
+  async getPasswordWithGeneration(
+    voterId: string,
+  ): Promise<VoterPasswordSnapshot | undefined> {
+    const { rows } = await this.#pool.query<
+      VoterPassword & { session_generation: string }
+    >(
+      `select password.hash, password.set_at as "setAt", voter.session_generation
+       from voter_password as password join voter on voter.id = password.voter_id
+       where password.voter_id = $1`,
+      [voterId],
+    );
+    const row = rows[0];
+    if (!row) return undefined;
+    const { session_generation, ...password } = row;
+    return {
+      ...password,
+      sessionGeneration: parseSessionGeneration(session_generation),
+    };
+  }
+
+  async upsertPassword(
+    voterId: string,
+    password: VoterPassword,
+  ): Promise<boolean> {
+    return inTransaction(this.#pool, async (client) => {
+      // Serialize with detach so a racing write cannot restore an orphan password.
+      if (!(await lockVoter(client, voterId))) return false;
+      const { rowCount } = await client.query(
+        `insert into voter_password (voter_id, hash, set_at)
+         select $1, $2, $3 where exists (
+           select 1 from voter_credential where voter_id = $1 and kind = 'email'
+         )
+         on conflict (voter_id) do update set hash = excluded.hash, set_at = excluded.set_at`,
+        [voterId, password.hash, password.setAt],
+      );
+      return rowCount === 1;
+    });
+  }
+
+  async deletePassword(voterId: string): Promise<void> {
+    await this.#pool.query("delete from voter_password where voter_id = $1", [
+      voterId,
+    ]);
+  }
+
+  async rehashPassword(
+    voterId: string,
+    verifiedHash: string,
+    newHash: string,
+  ): Promise<boolean> {
+    const { rowCount } = await this.#pool.query(
+      "update voter_password set hash = $3 where voter_id = $1 and hash = $2",
+      [voterId, verifiedHash, newHash],
+    );
+    return rowCount === 1;
   }
 
   async setProofEmails(id: string, optIn: boolean): Promise<Voter | undefined> {
@@ -209,7 +298,11 @@ export class PostgresVoterStore implements VoterStore {
 
 const CLAIM_COLUMNS =
   "token_hash, kind, subject, community, proof_emails_opt_in, created_at," +
-  " expires_at, used_at";
+  " expires_at, used_at, pending_password_hash, pending_password_binding";
+
+const LIVE_CLAIMS =
+  "kind = $1 and subject = $2 and used_at is null and expires_at > $3" +
+  " and (pending_password_hash is not null) = $4";
 
 export class PostgresClaimStore implements ClaimStore {
   readonly #pool: Pool;
@@ -218,8 +311,22 @@ export class PostgresClaimStore implements ClaimStore {
     this.#pool = pool;
   }
 
-  async put(claim: PendingClaim): Promise<void> {
-    await inTransaction(this.#pool, async (client) => {
+  async putIfBelowCap(claim: PendingClaim, maxLive: number): Promise<boolean> {
+    const subject =
+      claim.kind === "email" ? comparableAddress(claim.subject) : claim.subject;
+    return inTransaction(this.#pool, async (client) => {
+      const cap = claimCap(claim);
+      // There may be no pending row yet to lock. Serialize capped writes for
+      // this subject and cap before counting, including across processes.
+      await client.query(
+        "select pg_advisory_xact_lock(hashtextextended($1, 0))",
+        [JSON.stringify(["pending_claim", claim.kind, subject, cap])],
+      );
+      const { rows } = await client.query<{ count: number }>(
+        `select count(*)::int as count from pending_claim where ${LIVE_CLAIMS}`,
+        [claim.kind, subject, claim.createdAt, cap === "signup"],
+      );
+      if ((rows[0]?.count ?? 0) >= maxLive) return false;
       // No server-clock dependency: this write supplies the same clock used
       // to decide whether a sign-in link is live.
       await client.query("delete from pending_claim where expires_at <= $1", [
@@ -228,18 +335,21 @@ export class PostgresClaimStore implements ClaimStore {
       await registerCommunity(client, claim.community);
       await client.query(
         `insert into pending_claim (${CLAIM_COLUMNS})` +
-          " values ($1, $2, $3, $4, $5, $6, $7, $8)",
+          " values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         [
           claim.tokenHash,
           claim.kind,
-          claim.subject,
+          subject,
           claim.community,
           claim.proofEmailsOptIn,
           claim.createdAt,
           claim.expiresAt,
           claim.usedAt ?? null,
+          claim.pendingPassword?.hash ?? null,
+          claim.pendingPassword?.binding ?? null,
         ],
       );
+      return true;
     });
   }
 
@@ -307,17 +417,147 @@ export class PostgresClaimStore implements ClaimStore {
     kind: CredentialKind,
     subject: string,
     now: Date,
+    cap: ClaimCap = "link",
   ): Promise<readonly PendingClaim[]> {
     // `expires_at > now`: a link expiring exactly now is expired, as
     // ClaimService reads it (`expiresAt <= now` refuses).
     const { rows } = await this.#pool.query<ClaimRow>(
-      `select ${CLAIM_COLUMNS} from pending_claim` +
-        " where kind = $1 and subject = $2 and used_at is null" +
-        " and expires_at > $3 order by created_at",
-      [kind, subject, now],
+      `select ${CLAIM_COLUMNS} from pending_claim where ${LIVE_CLAIMS} order by created_at`,
+      [
+        kind,
+        kind === "email" ? comparableAddress(subject) : subject,
+        now,
+        cap === "signup",
+      ],
     );
     return rows.map(toClaim);
   }
+}
+
+export class PostgresPasswordThrottleStore implements PasswordThrottleStore {
+  readonly #pool: Pool;
+  readonly #key: ReturnType<typeof passwordThrottleKey>;
+  readonly #refundable = new WeakMap<PasswordReservation, string>();
+
+  constructor(pool: Pool, sessionSecret: string) {
+    this.#pool = pool;
+    this.#key = passwordThrottleKey(sessionSecret);
+  }
+
+  async recordAttempt(
+    address: EmailAddress,
+    now: Date,
+  ): Promise<PasswordAttempt> {
+    const key = this.#key(address);
+    return inTransaction(this.#pool, async (client) => {
+      // The conflict update reads the latest locked row and reserves the
+      // attempt before the caller hashes. The fifth and twentieth attempts
+      // themselves are admitted. Only subsequent attempts see the pause.
+      const result = await client.query<PasswordReservation>(
+        `insert into password_throttle as throttle
+           (address_key, row_id, attempts, window_started_at, day_attempts, day_started_at)
+         values ($1, gen_random_uuid(), 1, $2, 1, $2)
+         on conflict (address_key) do update set
+           (attempts, window_started_at, day_attempts, day_started_at, blocked_until) = (
+             select attempts, window_start, day_attempts, day_start,
+               case when attempts >= $5 then $2::timestamptz + $8::int * interval '1 millisecond' end
+             from (
+               select
+                 case when throttle.window_started_at <= $3 then 1 else throttle.attempts + 1 end as attempts,
+                 case when throttle.window_started_at <= $3 then $2 else throttle.window_started_at end as window_start,
+                 case when throttle.day_started_at <= $4 then 1 else throttle.day_attempts + 1 end as day_attempts,
+                 case when throttle.day_started_at <= $4 then $2 else throttle.day_started_at end as day_start
+             ) as counts
+           )
+         where (throttle.blocked_until is null or throttle.blocked_until <= $2)
+           and (throttle.day_attempts < $6
+             or throttle.day_started_at + $7::int * interval '1 millisecond' <= $2)
+         returning row_id as "rowId", window_started_at as "windowStartedAt",
+           day_started_at as "dayStartedAt"`,
+        [
+          key,
+          now,
+          new Date(now.getTime() - PASSWORD_WINDOW_MS),
+          new Date(now.getTime() - PASSWORD_DAY_MS),
+          PASSWORD_WINDOW_LIMIT,
+          PASSWORD_DAY_LIMIT,
+          PASSWORD_DAY_MS,
+          PASSWORD_WINDOW_MS,
+        ],
+      );
+      await sweepThrottle(client, now);
+      const reservation = result.rows[0];
+      if (reservation) {
+        this.#refundable.set(reservation, key);
+        return { allowed: true, reservation };
+      }
+      // ON CONFLICT holds the row lock even when its WHERE skips the update.
+      const { rows } = await client.query<{ blocked_until: Date }>(
+        `select greatest(blocked_until,
+           case when day_attempts >= $2 then day_started_at + $3::int * interval '1 millisecond' end
+         ) as blocked_until from password_throttle where address_key = $1`,
+        [key, PASSWORD_DAY_LIMIT, PASSWORD_DAY_MS],
+      );
+      return { allowed: false, blockedUntil: rows[0]!.blocked_until };
+    });
+  }
+
+  async refund(
+    address: EmailAddress,
+    reservation: PasswordReservation,
+  ): Promise<void> {
+    const key = this.#key(address);
+    if (this.#refundable.get(reservation) !== key) return;
+    // Consume the reservation before yielding so concurrent refunds cannot reuse it.
+    // If the UPDATE below fails the refund is lost: stricter limits, on purpose.
+    this.#refundable.delete(reservation);
+    // The daily deadline is derived from day_attempts. blocked_until stores
+    // the short pause so it can survive a refund against only the daily count.
+    await this.#pool.query(
+      `update password_throttle set
+         day_attempts = greatest(0, day_attempts - (day_started_at = $3)::int),
+         attempts = greatest(0, attempts - (window_started_at = $4)::int),
+         blocked_until = case when window_started_at = $4 and attempts <= $5
+           then null else blocked_until end
+       where address_key = $1 and row_id = $2`,
+      [
+        key,
+        reservation.rowId,
+        reservation.dayStartedAt,
+        reservation.windowStartedAt,
+        PASSWORD_WINDOW_LIMIT,
+      ],
+    );
+  }
+
+  async clearOnSuccess(address: EmailAddress, now: Date): Promise<void> {
+    const key = this.#key(address);
+    await inTransaction(this.#pool, async (client) => {
+      await client.query(
+        "delete from password_throttle where address_key = $1",
+        [key],
+      );
+      await sweepThrottle(client, now);
+    });
+  }
+}
+
+async function sweepThrottle(client: PoolClient, now: Date): Promise<void> {
+  // The short window can cross the day boundary. Skip busy rows so a sweep
+  // cannot make concurrent attempts for different addresses deadlock.
+  await client.query(
+    `delete from password_throttle where address_key in (
+       select address_key from password_throttle
+       where day_started_at < $1 and window_started_at <= $2
+         and (blocked_until is null or blocked_until <= $3)
+       for update skip locked
+     )`,
+    [
+      new Date(now.getTime() - PASSWORD_DAY_MS),
+      new Date(now.getTime() - PASSWORD_WINDOW_MS),
+      now,
+    ],
+  );
 }
 
 /**
@@ -502,6 +742,8 @@ interface ClaimRow {
   created_at: Date;
   expires_at: Date;
   used_at: Date | null;
+  pending_password_hash: string | null;
+  pending_password_binding: string | null;
 }
 
 // Optional fields are left out when the column is null, never set to
@@ -509,11 +751,16 @@ interface ClaimRow {
 // `email` are not optional: they are always present, and null is their value
 // for no community and no address.
 
-function toVoter(row: VoterRow): Voter {
-  const generation = Number(row.session_generation);
+function parseSessionGeneration(value: string): number {
+  const generation = Number(value);
   if (!Number.isSafeInteger(generation) || generation < 0) {
     throw new Error("stored session generation is out of range");
   }
+  return generation;
+}
+
+function toVoter(row: VoterRow): Voter {
+  const generation = parseSessionGeneration(row.session_generation);
   const voter: Voter = {
     id: row.id,
     email: row.email,
@@ -541,7 +788,17 @@ function toClaim(row: ClaimRow): PendingClaim {
     createdAt: row.created_at,
     expiresAt: row.expires_at,
   };
-  return row.used_at ? { ...claim, usedAt: row.used_at } : claim;
+  if (
+    row.pending_password_hash !== null &&
+    row.pending_password_binding !== null
+  ) {
+    claim.pendingPassword = {
+      hash: row.pending_password_hash,
+      binding: row.pending_password_binding,
+    };
+  }
+  if (row.used_at !== null) claim.usedAt = row.used_at;
+  return claim;
 }
 
 /**
