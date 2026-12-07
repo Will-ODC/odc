@@ -154,18 +154,20 @@ test("identity_may_send_only_v2_registrations_and_403_precedes_every_other_check
       assert.equal(res.status, 403, `${e.type} v${e.version}`);
       assert.deepEqual(await res.json(), { error: "caller_not_allowed" });
     }
-    // v2 passes the caller check; registration appends are not enabled yet.
+    // A malformed body is 400 before the caller is considered.
+    assert.equal((await post(p, "/appends", "{}", "identity")).status, 400);
+    // None of those reached the ledger.
+    assert.doesNotMatch(p.log(), new RegExp(REACHED));
+    // v2 passes the caller and type checks and reaches the (failing) ledger.
     const v2 = await appendAs(
       p,
       chain.participant(key, { version: 2 }),
       "identity",
     );
-    assert.equal(v2.status, 422);
-    assert.deepEqual(await v2.json(), { error: "type_not_accepted" });
-    // A malformed body is 400 before the caller is considered.
-    assert.equal((await post(p, "/appends", "{}", "identity")).status, 400);
-    // Not reached, and the registration's pubkey is never logged.
-    assert.doesNotMatch(p.log(), new RegExp(`${REACHED}|${key.pk}`, "i"));
+    assert.equal(v2.status, 500);
+    assert.match(p.log(), new RegExp(REACHED));
+    // The registration's pubkey is never logged.
+    assert.doesNotMatch(p.log(), new RegExp(key.pk, "i"));
   }));
 
 test("operator_may_not_send_registrations_or_ballots", () =>
