@@ -14,11 +14,17 @@ import Fastify, {
 import type { CreationStore } from "../authoring/store.js";
 import type { PollPictureStore } from "../authoring/poll-picture.js";
 import { hashToken, type ClaimService } from "../identity/claim.js";
+import { InvalidEmailError, parseEmail } from "../identity/email.js";
 import {
   createPasswordHasher,
+  HashGateFullError,
   type PasswordHasher,
 } from "../identity/password.js";
-import type { Voter, VoterStore } from "../identity/store.js";
+import type {
+  PasswordThrottleStore,
+  Voter,
+  VoterStore,
+} from "../identity/store.js";
 import type { ConfirmationKey } from "../voting/confirmation.js";
 import { publicPoll } from "../voting/public-poll.js";
 import { historyPage, parseHistoryQuery } from "../voting/history.js";
@@ -50,7 +56,7 @@ import { requireWebOrigin } from "./origin.js";
 import { notFoundPoll, registerPollPictureRoutes } from "./poll-pictures.js";
 import { registerProfileRoutes } from "./profiles.js";
 import type { MemberProfileStore } from "../profiles/store.js";
-import { cookieNames, SessionSigner } from "./session.js";
+import { cookieNames, SessionSigner, type SessionClaims } from "./session.js";
 
 // Marks a ballot identity so it cannot be mistaken for a voter id.
 const BALLOT_PREFIX = "b:";
@@ -116,7 +122,8 @@ export interface ServerDeps {
   secureCookies?: boolean;
   passwordSignIn?: {
     ownerEmail?: string;
-    hasher?: Pick<PasswordHasher, "hash">;
+    hasher?: PasswordHasher;
+    throttle: PasswordThrottleStore;
   };
   /** Sign-in attempts allowed per client per window. */
   signInRateLimit?: { max: number; timeWindow: string };
@@ -343,8 +350,41 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
     reply.header("Cache-Control", "no-store");
   };
 
+  // Confirm only votes held by this browser, without issuing a ballot cookie.
+  // The votes store receives one-way codes and a lock key, never an account id.
+  const confirmBrowserVotes = async (
+    request: FastifyRequest,
+    accountId: string,
+  ) => {
+    const ballot = heldBallot(request);
+    const key = deps.confirmationKey;
+    if (ballot !== undefined && key) {
+      await deps.votes.confirmVotes(ballot, {
+        codeFor: (poll) => key.codeFor(accountId, poll),
+        lockKey: key.lockKeyFor(accountId),
+      });
+    }
+  };
+
+  const issueSession = (
+    reply: FastifyReply,
+    voterId: string,
+    generation: number,
+    preserved?: SessionClaims,
+  ) => {
+    reply.setCookie(
+      names.session,
+      deps.signer.sign(voterId, generation, preserved),
+      {
+        ...cookieOptions,
+        ...(preserved
+          ? { expires: preserved.expiresAt }
+          : { maxAge: deps.signer.ttlSeconds }),
+      },
+    );
+  };
+
   const signup = deps.passwordSignIn;
-  const hasher = signup && (signup.hasher ?? createPasswordHasher());
   const signupOptions = (request: FastifyRequest) =>
     signup && {
       cookie: request.cookies[names.signup],
@@ -493,7 +533,8 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
     password: signup !== undefined,
   }));
 
-  if (hasher) {
+  if (signup) {
+    const hasher = signup.hasher ?? createPasswordHasher();
     app.post(
       "/api/sign-up",
       {
@@ -503,18 +544,134 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
       },
       requestLink(hasher),
     );
-  } else {
+    const { throttle, ownerEmail } = signup;
     app.post(
-      "/api/sign-up",
+      "/api/sign-in/password",
       {
-        onRequest: async (request, reply) => {
-          await noStore(request, reply);
-          reply.callNotFound();
-          return reply;
-        },
+        onRequest: [
+          noStore,
+          app.rateLimit({
+            max: 20,
+            timeWindow: "15 minutes",
+            onExceeded: (request) => request.log.info("refused:throttled"),
+          }),
+          sameOrigin,
+        ],
+        preParsing: requireJson,
       },
-      async () => undefined,
+      async (request, reply) => {
+        const body = (request.body ?? {}) as {
+          email?: unknown;
+          password?: unknown;
+        };
+        const { email, password } = body;
+        if (typeof email !== "string" || typeof password !== "string") {
+          return reply.code(400).send({
+            error: "bad_request",
+            message: "That request could not be read.",
+          });
+        }
+        let address;
+        try {
+          address = parseEmail(email);
+        } catch (error) {
+          if (!(error instanceof InvalidEmailError)) throw error;
+          return reply.code(400).send({
+            error: "invalid_email",
+            message: "That does not look like an email address.",
+          });
+        }
+
+        const attempt = await throttle.recordAttempt(address, now());
+        if (!attempt.allowed) {
+          request.log.info("refused:throttled");
+          return reply.code(429).send({
+            error: "too_many_attempts",
+            message:
+              "Too many tries. Use 'Forgot your password?' to get an emailed link, or try again later.",
+          });
+        }
+
+        let result;
+        try {
+          result = await hasher.withSlot(async (slot) => {
+            // byCredential and the throttle key both use comparableAddress.
+            const voter = await deps.voters.byCredential(
+              "email",
+              address.value,
+            );
+            // Unknown and link-only addresses both run the password lookup.
+            const snapshot = await deps.voters.getPasswordWithGeneration(
+              voter?.id ?? null,
+            );
+            const matches = await slot.verify(password, snapshot?.hash ?? null);
+            const owner =
+              ownerEmail === undefined
+                ? undefined
+                : await deps.voters.byCredential("email", ownerEmail);
+            if (voter && owner?.id === voter.id)
+              return { status: "refused:owner" } as const;
+            if (!voter || !snapshot || !matches)
+              return { status: "refused:invalid" } as const;
+
+            await throttle.clearOnSuccess(address, now());
+            if (hasher.needsRehash(snapshot.hash)) {
+              // Keep the admitted slot for rehash so it cannot hit a full queue.
+              await deps.voters.rehashPassword(
+                voter.id,
+                snapshot.hash,
+                await slot.hash(password),
+              );
+            }
+            return {
+              status: "signed_in",
+              voter,
+              generation: snapshot.sessionGeneration,
+            } as const;
+          });
+        } catch (error) {
+          if (!(error instanceof HashGateFullError)) throw error;
+          await throttle.refund(address, attempt.reservation);
+          request.log.info("refused:busy");
+          return reply.code(503).send({
+            error: "busy",
+            message: "Too many people are signing in. Try again in a moment.",
+          });
+        }
+
+        if (result.status !== "signed_in") {
+          request.log.info(result.status);
+          return reply.code(401).send({
+            error: "invalid_credentials",
+            message:
+              "That email and password do not match. If you have just created an account, confirm it from the email we sent first.",
+          });
+        }
+
+        await confirmBrowserVotes(request, result.voter.id);
+        issueSession(reply, result.voter.id, result.generation);
+        request.log.info(result.status);
+        return reply.send({
+          status: result.status,
+          voter: publicVoter(result.voter),
+          firstTime: false,
+        });
+      },
     );
+  } else {
+    for (const path of ["/api/sign-up", "/api/sign-in/password"]) {
+      app.post(
+        path,
+        {
+          onRequest: async (request, reply) => {
+            await noStore(request, reply);
+            reply.callNotFound();
+            return reply;
+          },
+        },
+        async () => undefined,
+      );
+    }
   }
 
   /**
@@ -559,22 +716,7 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
       if (result.status !== "signed_in")
         return redeemRefusal(reply, result.status);
 
-      // The browser that voted before signing in now has a person behind its
-      // votes, so they become confirmed (ADR-0040), and the person keeps one
-      // ballot per poll, filed under this browser (ADR-0046). Only a ballot
-      // this browser already holds — none is minted here — and the store is
-      // handed one-way codes and a lock key, never the account id. Before the
-      // cookie is set, so a failure is the ordinary 500 rather than a
-      // signed-in reply hiding it.
-      const ballot = heldBallot(request);
-      const key = deps.confirmationKey;
-      if (ballot !== undefined && key) {
-        const accountId = result.voter.id;
-        await deps.votes.confirmVotes(ballot, {
-          codeFor: (poll) => key.codeFor(accountId, poll),
-          lockKey: key.lockKeyFor(accountId),
-        });
-      }
+      await confirmBrowserVotes(request, result.voter.id);
 
       const generation = result.voter.sessionGeneration ?? 0;
       const preserved =
@@ -585,16 +727,7 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
           ? held
           : undefined;
 
-      reply.setCookie(
-        names.session,
-        deps.signer.sign(result.voter.id, generation, preserved),
-        {
-          ...cookieOptions,
-          ...(preserved
-            ? { expires: preserved.expiresAt }
-            : { maxAge: deps.signer.ttlSeconds }),
-        },
-      );
+      issueSession(reply, result.voter.id, generation, preserved);
       // A confirmation can finish after this browser starts another signup.
       // Let the short-lived binding expire so this response cannot clear it.
       return reply.send({

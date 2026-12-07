@@ -233,7 +233,7 @@ export class PostgresVoterStore implements VoterStore {
   }
 
   async getPasswordWithGeneration(
-    voterId: string,
+    voterId: string | null,
   ): Promise<VoterPasswordSnapshot | undefined> {
     const { rows } = await this.#db.query<
       VoterPassword & { session_generation: string }
