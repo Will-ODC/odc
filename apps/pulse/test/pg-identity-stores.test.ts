@@ -40,7 +40,13 @@ voterStoreConformance(
 );
 claimStoreConformance(
   "postgres",
-  async (_clock, t) => new PostgresClaimStore(await migratedSchema(t)),
+  async (_clock, t) => {
+    const pool = await migratedSchema(t);
+    return {
+      claims: new PostgresClaimStore(pool),
+      voters: new PostgresVoterStore(pool),
+    };
+  },
   { skip: databaseSkip },
 );
 

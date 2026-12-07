@@ -385,7 +385,14 @@ export class PostgresClaimStore implements ClaimStore {
       inTransaction<SignupConfirmation | undefined>(
         this.#pool,
         async (client) => {
-          if (!(await spendClaim(client, claim.tokenHash, account.claimedAt)))
+          if (
+            !(await spendClaim(
+              client,
+              claim.tokenHash,
+              account.claimedAt,
+              "signup",
+            ))
+          )
             return undefined;
 
           const voters = new PostgresVoterStore(this.#pool, client);
@@ -573,14 +580,19 @@ async function spendClaim(
   db: Pool | PoolClient,
   tokenHash: string,
   usedAt: Date,
+  mode: "any" | "signup" = "any",
 ): Promise<boolean> {
   // Delete and leave a hash-only replay marker in one statement. Row locks
   // serialize competing redeems and the expiry sweep; a deleted link cannot
   // be spent from a snapshot the service read before the sweep.
+  const eligible =
+    mode === "signup"
+      ? `pending_password_hash is not null and ${READY_CLAIM}`
+      : READY_CLAIM;
   const { rowCount } = await db.query(
     "with spent as (" +
       "delete from pending_claim" +
-      ` where token_hash = $1 and used_at is null and expires_at > $2 and ${READY_CLAIM}` +
+      ` where token_hash = $1 and used_at is null and expires_at > $2 and ${eligible}` +
       " returning token_hash)" +
       " insert into used_claim (token_hash, used_at)" +
       " select token_hash, $2 from spent",

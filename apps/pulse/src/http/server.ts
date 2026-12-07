@@ -510,6 +510,7 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
         onRequest: async (request, reply) => {
           await noStore(request, reply);
           reply.callNotFound();
+          return reply;
         },
       },
       async () => undefined,

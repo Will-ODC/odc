@@ -209,11 +209,13 @@ link live** until it expires: a timeout or dropped connection, or a 500, 502 or 
 that a gateway may have sent after the provider had already delivered the email
 (P4a in `docs/plans/pulse.md`).
 
-### Planned — not served in production: password sign-up (ADR-0052)
+### `GET /api/sign-in/providers`
 
 `GET /api/sign-in/providers` returns `{ "password": false }` by default,
 or `{ "password": true }` with `PULSE_PASSWORD_SIGN_IN=on`. Responses use
 `Cache-Control: no-store`.
+
+### Planned — not served in production: password sign-up (ADR-0052)
 
 `POST /api/sign-up` accepts JSON with `email`, `password`, and the same
 optional `proofEmailsOptIn` and `community` as sign-in. It requires the

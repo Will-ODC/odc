@@ -120,7 +120,9 @@ export function signupOwner(
   addresses: readonly string[],
   ownerEmail?: string,
 ): boolean {
-  return addresses.some((address) => comparableAddress(address) === ownerEmail);
+  if (ownerEmail === undefined) return false;
+  const owner = comparableAddress(ownerEmail);
+  return addresses.some((address) => comparableAddress(address) === owner);
 }
 
 export type ClaimCap = "link" | "signup";
