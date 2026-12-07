@@ -1,0 +1,92 @@
+# signer
+
+**Status: not started. Phase 1 — builds against the contracts RELEASE CANDIDATE
+(ADR-0007); nothing waits on the freeze.** No code exists yet. This directory
+currently holds its design docs only (`README.md`, `CLAUDE.md`, `API.md`).
+
+## What it is
+
+The signing half of the ballot registrar (ADR-0043, `docs/charter.md` §10 item
+6). `identity` decides eligibility and one ballot per human off-log, then pushes
+unattributed `(issue_id, choice)` entries here. `signer` holds each issue's open
+batch as counts per choice, seals batches for `ledger`, and signs each sealed
+batch's ordered `vote_cast` v1 run once `ledger` fixes its starting log
+position.
+
+`signer` reads `ledger`'s public API (`GET /events?since=`, `contracts/read-api.md`)
+to learn `genesis.registrar_pk` and each issue's `choice_count` and batch
+parameters. It never calls `identity`, never calls `ledger`'s internal port, and
+never reads another service's database.
+
+See `docs/implementation-plan.md` §"signer" and
+`docs/decisions/0043-registrar-signer-and-position-free-registration.md` for the
+architecture, `CLAUDE.md` for non-negotiable agent rules, and `API.md` for the
+planned HTTP interface. On first code commit, consult `odc-service-boundaries`,
+`odc-storage`, `odc-testing`, and `odc-pipeline`: every service ships
+`README.md`, `CLAUDE.md`, `API.md`, `src/`, `tests/`, and `docker-compose.yml`.
+
+## What it holds — and never holds
+
+- **Holds:** the **registrar private key** (matching `registrar_pk` in
+  `genesis`), open-batch counts per choice, sealed-batch records, first
+  sign-call inputs per batch, and per-issue admitted `request_id` sets until
+  released.
+- **Never holds:** the **operator key** (ET-9a, ET-9d), any **participant key**,
+  or the **private linkage map**.
+- **Never receives:** any voter-derived data (`participant_id`, `pubkey`,
+  session, or anything derived from a voter).
+- **Never records:** arrival order or arrival time of any ballot — not in its
+  database, request logs, metrics, or traces.
+- **Ballots only:** accepts `vote_cast` entries only and shares no store or pipe
+  with any sentiment component (`evolution.md` EV-22).
+
+## Storage
+
+`signer` owns its own database, physically separate from `ledger` and
+`identity`. No other service reads it. Migrations follow `odc-storage`:
+explicit, forward-only, reviewed SQL files with a two-role pattern (a migration
+role for DDL, and a runtime role for the service).
+
+Its database stores four things:
+
+1. **Per-issue admitted request-id sets.** Unordered `(issue_id, request_id)`
+   rows with nothing beside them — no batch, no choice, no auto-increment key,
+   and no `created_at` column. Deleted for an issue only when `identity` calls
+   the release-issue endpoint after the issue's last seal.
+2. **Open batch per issue and issue close state.** At most one unsealed batch
+   per issue, stored only as counts per choice (no arrival order, no arrival
+   time), plus whether the issue's last batch has been sealed.
+3. **Sealed batches and `seal_id` records.** Each sealed batch's `batch_id`,
+   `issue_id`, counts per choice, `last` flag, and the `seal_id` that produced
+   it so seal retries are idempotent. Immutable once committed.
+4. **Stored first sign-call inputs per batch.** Durably written before computing
+   or returning any signature for that batch, so identical retries return the
+   identical signed run and differing inputs are refused. Immutable once
+   committed.
+
+It may also cache its `GET /events?since=` cursor and known issues
+(`choice_count`, `ballot_batch_min`, `ballot_batch_interval_ms`,
+`genesis.registrar_pk`) locally; that cache is derived and rebuildable from
+`ledger`.
+
+## How it is run
+
+`signer` is an **operator-run** service on a private network. It is never
+exposed directly to end-user clients. It runs apart from `identity` and `ledger`
+with its own process, database, and two internal HTTP ports (one for `identity`,
+one for `ledger`; see `API.md`).
+
+- **Deterministic Ed25519 (RFC 8032 §5.1.6).** Every `vote_cast` signature uses
+  standard deterministic Ed25519 with no random or caller-supplied nonce, so the
+  signature bytes depend only on the registrar key and the HA-15 signing
+  preimage (ADR-0043 decision 3, Q-F).
+- **Reproducible build.** Production deployments run from a reproducible build
+  of published source whose digest the operator publishes.
+- **Startup key check.** Once `genesis` is on the log, `signer` verifies its
+  loaded private key matches `genesis.registrar_pk` and refuses to sign on any
+  mismatch.
+
+**Stated residual (ADR-0043).** Running `signer` apart from `identity`, and
+running the published build, are operational custody; neither can be verified
+from the log export alone. Threshold signing (for example FROST) is deferred and
+must be reconsidered before the T10 freeze.
