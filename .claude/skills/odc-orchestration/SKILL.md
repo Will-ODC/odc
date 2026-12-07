@@ -264,6 +264,36 @@ Other Codex routes and fallbacks:
   `codex debug models | jq -r '.models[] | select(.visibility != "hide") | .slug'`. Do not edit the operator's `~/.codex/config.toml`.
 - **Taking over as orchestrator** at 90% usage (below).
 
+### Use Antigravity as a third delegate
+
+Google Antigravity (the `agy` CLI) is a delegate beside Codex (operator,
+2026-12-06): consider it for any unit the table routes to Codex, and share
+delegated work between Codex and Antigravity by the usage each has left. Like
+Codex, it has seen nothing of this run, so it can also give a second review.
+Its default model is Neon: pass `--model gemini-4-neon-high` unless the
+operator names another tier (`agy models` lists them).
+
+Run it headless in its own worktree:
+`cd <worktree> && agy -p "<brief>" --model gemini-4-neon-high --sandbox --output-format json < /dev/null > <out>.json`
+
+- **Omit `--mode`.** In print mode `plan` and `accept-edits` deny every shell
+  command, and the run ends with an empty response.
+- **It reads only inside the worktree, and never the worktree's `.git`
+  file.** One denied read ends the run. Paste anything else into the brief
+  (the PR body, the ticket). For a review, write the diff to `REVIEW.diff` at
+  the worktree root and tell it never to open `.git` or run git.
+- **Check the result:** the JSON has `status`, `response` and
+  `denied_actions`; an empty `response` or any denied action means the run
+  did not finish. Continue a run with `agy --resume <conversation_id> -p "…"`.
+- It loads neither `CLAUDE.md` nor `.claude/agents/`, so the brief names the
+  role file to read and follows "Writing a brief that actually works", with
+  the git guardrails and a `Title:` line. The orchestrator commits, pushes
+  and runs anything the sandbox cannot.
+- The same exceptions as Codex apply: never `contracts/`, an ADR or either
+  verifier, and its reviews add to the required fresh `odc-reviewer` and
+  `odc-ui-reviewer` reviews; they never replace them. Post its verdicts on
+  the PR so they are recorded.
+
 ### Wrap up at 90% usage
 
 Check usage (`mcp__ccd_session_mgmt__get_usage`, a deferred tool: load it with
@@ -379,7 +409,9 @@ branches, PRs and merging, `odc-pipeline` is the source; this file follows it.
 ## Routing table
 
 The "~half" rows split about 50/50 between Codex and Claude, shifted by
-usage (operator, 2026-11-14; see "The standing instruction").
+usage (operator, 2026-11-14; see "The standing instruction"). Wherever a row
+names Codex, Antigravity (`agy`, Neon) may take the unit instead (operator,
+2026-12-06; see "Use Antigravity as a third delegate").
 
 | Work                                                           | Model                            | Agent                            |
 | -------------------------------------------------------------- | -------------------------------- | -------------------------------- |
