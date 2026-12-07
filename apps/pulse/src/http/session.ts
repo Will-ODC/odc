@@ -15,13 +15,14 @@ import { createHmac, timingSafeEqual } from "node:crypto";
  * Legacy cookies remain readable for ballot identities, but cannot authorize
  * a voter session because they carry no generation.
  *
- * Select both names together: __Host- cookies require Secure.
+ * Select the names together: __Host- cookies require Secure.
  */
 export function cookieNames(secureCookies: boolean) {
   const prefix = secureCookies ? "__Host-" : "";
   return {
     session: `${prefix}pulse_session`,
     ballot: `${prefix}pulse_ballot`,
+    signup: `${prefix}pulse_signup`,
   };
 }
 
@@ -63,15 +64,19 @@ export class SessionSigner {
   }
 
   /** Session cookies include generation; ballot cookies retain their format. */
-  sign(voterId: string, generation?: number): string {
+  sign(
+    voterId: string,
+    generation?: number,
+    lifetime?: Pick<SessionClaims, "issuedAt" | "expiresAt">,
+  ): string {
     if (
       generation !== undefined &&
       (!Number.isSafeInteger(generation) || generation < 0)
     ) {
       throw new Error("session generation must be a nonnegative safe integer");
     }
-    const iat = this.#clock().getTime();
-    const exp = iat + this.#ttlSeconds * 1000;
+    const iat = lifetime?.issuedAt.getTime() ?? this.#clock().getTime();
+    const exp = lifetime?.expiresAt.getTime() ?? iat + this.#ttlSeconds * 1000;
     const payload =
       generation === undefined
         ? `${voterId}.${iat}.${exp}`

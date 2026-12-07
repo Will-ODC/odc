@@ -1,11 +1,27 @@
 import assert from "node:assert/strict";
 import { describe, test, type TestContext } from "node:test";
-import type { ClaimStore, PendingClaim } from "../../src/identity/store.js";
+import type {
+  ClaimStore,
+  NewVoter,
+  PendingClaim,
+  VoterStore,
+} from "../../src/identity/store.js";
 import type { MakeStore, SuiteOptions } from "./make.js";
 
 /** Milliseconds on purpose: a store that drops them fails the round trips. */
 const AT = new Date("2026-08-09T12:00:00.123Z");
 const LATER = new Date(AT.getTime() + 15 * 60_000);
+const PASSWORD = { hash: "password-hash", setAt: AT };
+
+function account(pending: PendingClaim): NewVoter {
+  return {
+    id: "voter-1",
+    community: pending.community,
+    assurance: "email",
+    claimedAt: AT,
+    proofEmailsOptIn: pending.proofEmailsOptIn,
+  };
+}
 
 function claim(overrides: Partial<PendingClaim> = {}): PendingClaim {
   return {
@@ -37,10 +53,10 @@ async function insertClaim(
  */
 export function claimStoreConformance(
   label: string,
-  make: MakeStore<ClaimStore>,
+  make: MakeStore<{ claims: ClaimStore; voters: VoterStore }>,
   options: SuiteOptions = {},
 ): void {
-  const fresh = (t: TestContext) => make(() => AT, t);
+  const fresh = async (t: TestContext) => (await make(() => AT, t)).claims;
 
   describe(
     `ClaimStore conformance: ${label}`,
@@ -53,6 +69,112 @@ export function claimStoreConformance(
         await insertClaim(store, stored);
         assert.deepEqual(await store.byTokenHash("hash-1"), stored);
         assert.equal(await store.byTokenHash("hash-2"), undefined);
+      });
+
+      for (const path of ["new", "existing"] as const) {
+        test(`discards_the_signup_password_for_the_${path}_owner_with_a_case_variant_address`, async (t) => {
+          const { claims, voters } = await make(() => AT, t);
+          const ownerEmail = "ADA@EXAMPLE.TEST";
+          const pending = claim({
+            subject: "ada@example.test",
+            community: null,
+            pendingPassword: { hash: PASSWORD.hash, binding: "cookie-hash" },
+          });
+          const voter = account(pending);
+          if (path === "existing") {
+            await voters.create(voter, {
+              kind: "email",
+              value: pending.subject,
+              verifiedAt: AT,
+            });
+          }
+          await insertClaim(claims, pending);
+
+          const confirmed = await claims.confirmSignup(
+            pending,
+            voter,
+            PASSWORD,
+            ownerEmail,
+          );
+
+          assert.equal(confirmed?.password, "owner");
+          assert.equal(confirmed.firstTime, path === "new");
+          assert.equal(await voters.getPassword(voter.id), undefined);
+          assert.equal(await claims.wasUsed(pending.tokenHash), true);
+        });
+      }
+
+      test("confirm_signup_leaves_an_ordinary_link_unspent", async (t) => {
+        const store = await fresh(t);
+        const pending = claim({ community: null });
+        await insertClaim(store, pending);
+
+        assert.equal(
+          await store.confirmSignup(pending, account(pending), PASSWORD),
+          undefined,
+        );
+        assert.deepEqual(await store.byTokenHash(pending.tokenHash), pending);
+        assert.equal(await store.wasUsed(pending.tokenHash), false);
+      });
+
+      test("a_signup_reservation_counts_but_is_invisible_until_its_hash_is_committed", async (t) => {
+        const store = await fresh(t);
+        const pending = claim({ subject: "ADA@STUDENT.UBC.CA" });
+        const reserved = (tokenHash: string, createdAt = AT) =>
+          store.reserveSignup(
+            {
+              ...pending,
+              tokenHash,
+              createdAt,
+              expiresAt: new Date(createdAt.getTime() + 15 * 60_000),
+            },
+            "cookie-hash",
+            1,
+          );
+        assert.equal(await reserved("hash-1"), true);
+        assert.equal(await reserved("hash-2"), false);
+        assert.equal(await store.byTokenHash("hash-1"), undefined);
+        assert.equal(
+          await store.confirmSignup(pending, account(pending), PASSWORD),
+          undefined,
+        );
+        assert.equal(await store.markUsed("hash-1", AT), false);
+        assert.equal(await store.wasUsed("hash-1"), false);
+        assert.deepEqual(
+          await store.liveFor("email", pending.subject, AT, "signup"),
+          [],
+        );
+        assert.equal(
+          await store.putIfBelowCap(claim({ tokenHash: "ordinary" }), 1),
+          true,
+        );
+        assert.equal(
+          await store.commitSignupHash("hash-1", "password-hash", AT),
+          true,
+        );
+        assert.equal(
+          await store.commitSignupHash("hash-1", "replacement", AT),
+          false,
+        );
+        assert.deepEqual((await store.byTokenHash("hash-1"))?.pendingPassword, {
+          hash: "password-hash",
+          binding: "cookie-hash",
+        });
+        assert.equal(await reserved("hash-2"), false);
+        assert.equal(await store.markUsed("hash-1", AT), true);
+        assert.equal(await reserved("hash-2"), true);
+        await store.discard("hash-2");
+        assert.equal(
+          await store.commitSignupHash("hash-2", "password-hash", AT),
+          false,
+        );
+        assert.equal(await reserved("hash-3"), true);
+        assert.equal(
+          await store.commitSignupHash("hash-3", "password-hash", LATER),
+          false,
+        );
+        assert.equal(await reserved("hash-4", LATER), true);
+        assert.equal(await store.byTokenHash("hash-3"), undefined);
       });
 
       test("round_trips_a_pending_password_and_caps_each_claim_kind_separately", async (t) => {

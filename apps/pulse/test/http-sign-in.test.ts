@@ -545,6 +545,7 @@ test("a_mail_provider_that_is_down_answers_503_and_never_says_check_your_email",
       sendClaimLink: () => {
         throw new MailSendError("the mail provider could not be reached");
       },
+      sendAccountNotice: async () => undefined,
       sendProofOfAction: async () => undefined,
     },
     linkFor: (token) => `https://pulse.test/claim?token=${token}`,

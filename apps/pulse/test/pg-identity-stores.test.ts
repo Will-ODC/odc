@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DomainAllowlist } from "../src/identity/allowlist.js";
+import {
+  DomainAllowlist,
+  StaticDomainSource,
+} from "../src/identity/allowlist.js";
 import { migrate } from "../src/db/migrate.js";
+import { ClaimService, hashToken } from "../src/identity/claim.js";
+import { ConsoleMailer } from "../src/identity/mailer.js";
 import { parseEmail } from "../src/identity/email.js";
 import {
   PostgresClaimStore,
@@ -35,13 +40,180 @@ voterStoreConformance(
 );
 claimStoreConformance(
   "postgres",
-  async (_clock, t) => new PostgresClaimStore(await migratedSchema(t)),
+  async (_clock, t) => {
+    const pool = await migratedSchema(t);
+    return {
+      claims: new PostgresClaimStore(pool),
+      voters: new PostgresVoterStore(pool),
+    };
+  },
   { skip: databaseSkip },
 );
 
 // What only a database store can get wrong.
 
 const AT = new Date("2026-09-11T12:00:00.123Z");
+const SIGNUP_EMAIL = "signup@example.test";
+
+function signupService(pool: Pool) {
+  const voters = new PostgresVoterStore(pool);
+  const claims = new PostgresClaimStore(pool);
+  const mailer = new ConsoleMailer(() => {});
+  const service = new ClaimService(
+    {
+      membership: new DomainAllowlist(new StaticDomainSource([])),
+      voters,
+      claims,
+      mailer,
+      linkFor: (token) => `https://pulse.test/confirm?token=${token}`,
+    },
+    { clock: () => AT },
+  );
+  const request = async (cookie: string, hash: string) => {
+    const result = await service.requestLink(SIGNUP_EMAIL, {
+      proofEmailsOptIn: true,
+      signup: {
+        password: "Midnight train at 7",
+        binding: hashToken(cookie),
+        hasher: { hash: async () => hash },
+      },
+    });
+    assert.equal(result.status, "sent");
+    const email = mailer.lastTo(SIGNUP_EMAIL);
+    assert.ok(email);
+    const token = new URL(email.body).searchParams.get("token");
+    assert.ok(token);
+    return token;
+  };
+  return { voters, claims, mailer, service, request };
+}
+
+for (const path of ["new", "existing", "owner"] as const) {
+  test(
+    `postgres_${path}_signup_rolls_back_the_claim_spend_on_write_failure_then_retries_once`,
+    { skip: databaseSkip },
+    async (t) => {
+      const pool = await migratedSchema(t);
+      const { voters, claims, mailer, service, request } = signupService(pool);
+      if (path !== "new") {
+        await voters.create(
+          {
+            id: "existing",
+            community: null,
+            assurance: "email",
+            claimedAt: AT,
+            proofEmailsOptIn: false,
+          },
+          { kind: "email", value: SIGNUP_EMAIL, verifiedAt: AT },
+          { hash: "old-password-hash", setAt: AT },
+        );
+      }
+      const cookie = "signup-cookie";
+      const token = await request(cookie, "new-password-hash");
+      const tokenHash = hashToken(token);
+      const options = {
+        cookie,
+        ...(path === "owner" && { ownerEmail: SIGNUP_EMAIL }),
+      };
+      const table = path === "owner" ? "voter" : "voter_password";
+      // NOT VALID leaves existing data alone and rejects the new write.
+      await pool.query(
+        `alter table ${table} add constraint fail_signup check (false) not valid`,
+      );
+      await assert.rejects(service.redeem(token, options), {
+        code: "23514",
+        constraint: "fail_signup",
+      });
+      assert.equal(await claims.wasUsed(tokenHash), false);
+      assert.equal((await service.inspect(token, options)).status, "live");
+      const beforeRetry = await voters.byCredential("email", SIGNUP_EMAIL);
+      if (path === "new") assert.equal(beforeRetry, undefined);
+      else {
+        assert.equal(beforeRetry?.proofEmailsOptIn, false);
+        assert.deepEqual(await voters.getPasswordWithGeneration("existing"), {
+          hash: "old-password-hash",
+          setAt: AT,
+          sessionGeneration: 0,
+        });
+      }
+      assert.equal(mailer.sent.length, 1);
+
+      await pool.query(`alter table ${table} drop constraint fail_signup`);
+      const result = await service.redeem(token, options);
+      assert.equal(result.status, "signed_in");
+      assert.equal(result.firstTime, path === "new");
+      assert.equal(result.password, path === "owner" ? "owner" : "saved");
+      assert.equal(result.voter.proofEmailsOptIn, true);
+      assert.deepEqual(
+        await voters.getPasswordWithGeneration(result.voter.id),
+        {
+          hash: path === "owner" ? "old-password-hash" : "new-password-hash",
+          setAt: AT,
+          sessionGeneration: path === "existing" ? 1 : 0,
+        },
+      );
+      assert.equal(await claims.byTokenHash(tokenHash), undefined);
+      assert.deepEqual((await pool.query("select * from used_claim")).rows, [
+        { token_hash: tokenHash, used_at: AT },
+      ]);
+      assert.deepEqual(await service.redeem(token, options), {
+        status: "already_used",
+      });
+      assert.equal(
+        mailer.sent.filter(({ kind }) => kind === "account-notice").length,
+        path === "existing" ? 1 : 0,
+      );
+    },
+  );
+}
+
+test(
+  "postgres_overlapping_signup_confirmations_use_the_winning_account",
+  { skip: databaseSkip },
+  async (t) => {
+    const pool = await migratedSchema(t);
+    const { voters, claims, service, request } = signupService(pool);
+    const first = await request("first", "first-hash");
+    const second = await request("second", "second-hash");
+    const results = await atBarrier(
+      pool,
+      "lock table voter_credential in share mode",
+      [],
+      2,
+      () =>
+        Promise.all([
+          service.redeem(first, { cookie: "first" }),
+          service.redeem(second, { cookie: "second" }),
+        ]),
+      /insert into voter_credential/,
+    );
+    const account = await voters.byCredential("email", SIGNUP_EMAIL);
+    assert.ok(account);
+    for (const [i, result] of results.entries()) {
+      assert.equal(result.status, "signed_in");
+      assert.equal(result.password, "saved");
+      assert.equal(result.voter.id, account.id);
+      assert.equal(
+        await claims.wasUsed(hashToken(i === 0 ? first : second)),
+        true,
+      );
+    }
+    assert.deepEqual(
+      results
+        .map((result) => result.status === "signed_in" && result.firstTime)
+        .sort(),
+      [false, true],
+    );
+    assert.deepEqual(await voters.getPasswordWithGeneration(account.id), {
+      hash:
+        results[0]?.status === "signed_in" && results[0].firstTime
+          ? "second-hash"
+          : "first-hash",
+      setAt: AT,
+      sessionGeneration: 1,
+    });
+  },
+);
 
 for (const cap of ["link", "signup"] as const) {
   test(
@@ -61,11 +233,6 @@ for (const cap of ["link", "signup"] as const) {
         createdAt: AT,
         expiresAt: new Date(AT.getTime() + 15 * 60_000),
       };
-      if (cap === "signup")
-        claim.pendingPassword = {
-          hash: "password-hash",
-          binding: "cookie-hash",
-        };
       const key = JSON.stringify([
         "pending_claim",
         claim.kind,
@@ -79,16 +246,29 @@ for (const cap of ["link", "signup"] as const) {
         contenders,
         () =>
           Promise.all(
-            Array.from({ length: contenders }, (_, i) =>
-              store.putIfBelowCap(
-                { ...claim, tokenHash: `hash-${i}` },
-                maxLive,
-              ),
-            ),
+            Array.from({ length: contenders }, (_, i) => {
+              const pending = { ...claim, tokenHash: `hash-${i}` };
+              return cap === "signup"
+                ? new PostgresClaimStore(pool).reserveSignup(
+                    pending,
+                    "cookie-hash",
+                    maxLive,
+                  )
+                : store.putIfBelowCap(pending, maxLive);
+            }),
           ),
         /select pg_advisory_xact_lock/,
       );
       assert.equal(results.filter(Boolean).length, maxLive);
+      if (cap === "signup") {
+        for (const [i, reserved] of results.entries()) {
+          assert.equal(await store.byTokenHash(`hash-${i}`), undefined);
+          assert.equal(
+            await store.commitSignupHash(`hash-${i}`, "password-hash", AT),
+            reserved,
+          );
+        }
+      }
       assert.equal(
         (await store.liveFor(claim.kind, claim.subject, AT, cap)).length,
         maxLive,
@@ -593,6 +773,24 @@ test(
   },
 );
 
+test(
+  "a_failed_initial_password_insert_rolls_back_the_voter_and_email",
+  { skip: databaseSkip },
+  async (t) => {
+    const pool = await migratedSchema(t);
+    const store = new PostgresVoterStore(pool);
+    await pool.query(
+      "alter table voter_password add check (hash <> 'refused')",
+    );
+    await assert.rejects(
+      store.create(newVoter("voter-1"), ADA, { hash: "refused", setAt: AT }),
+      { code: "23514" },
+    );
+    assert.equal(await store.byId("voter-1"), undefined);
+    assert.equal(await store.byCredential("email", ADA.value), undefined);
+  },
+);
+
 for (const first of ["detach", "upsertPassword"] as const) {
   test(
     `a_password_write_queued_${first === "detach" ? "behind" : "ahead_of"}_detaching_the_last_address_leaves_no_password`,
@@ -611,7 +809,7 @@ for (const first of ["detach", "upsertPassword"] as const) {
 
       const hold = await pool.connect();
       let detached: Promise<Voter | undefined> | undefined;
-      let written: Promise<boolean> | undefined;
+      let written: Promise<number | undefined> | undefined;
       try {
         await hold.query("begin");
         await hold.query("select 1 from voter where id = 'voter-1' for update");
@@ -633,7 +831,7 @@ for (const first of ["detach", "upsertPassword"] as const) {
         assert.equal((await detached)?.email, null);
         // Behind the detach it finds no address; ahead of it, it wrote one
         // that the detach then removed.
-        assert.equal(await written, first === "upsertPassword");
+        assert.equal(await written, first === "upsertPassword" ? 1 : undefined);
         assert.equal(await store.getPassword("voter-1"), undefined);
         assert.deepEqual(
           (await pool.query("select voter_id from voter_password")).rows,

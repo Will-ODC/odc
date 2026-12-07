@@ -17,6 +17,7 @@
       "env": [
         "PULSE_DATABASE_URL",
         "PULSE_REQUIRE_DATABASE",
+        "PULSE_PASSWORD_SIGN_IN",
         "LEDGER_DATABASE_URL",
         "LEDGER_REQUIRE_DATABASE"
       ]

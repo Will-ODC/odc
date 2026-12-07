@@ -476,6 +476,7 @@ test("a_mail_provider_that_is_down_is_an_answer_the_person_can_act_on", async ()
             "the mail provider refused the message (422): domain is not verified",
           );
         },
+        sendAccountNotice: async () => undefined,
         sendProofOfAction: async () => undefined,
       },
     },
@@ -510,6 +511,7 @@ function flakyMailer(
       }
       mailer.delivered += 1;
     },
+    sendAccountNotice: async () => undefined,
     sendProofOfAction: async () => undefined,
   };
   return mailer;
@@ -577,6 +579,7 @@ for (const status of [500, 502, 504]) {
             tokens.push(new URL(link).searchParams.get("token") as string);
             throw new MailSendError("gateway gave up", { status });
           },
+          sendAccountNotice: async () => undefined,
           sendProofOfAction: async () => undefined,
         },
       },
@@ -670,6 +673,7 @@ test("a_link_whose_send_got_no_answer_still_signs_in_if_it_arrived", async () =>
           tokens.push(new URL(link).searchParams.get("token") as string);
           throw new MailSendError("the mail provider could not be reached");
         },
+        sendAccountNotice: async () => undefined,
         sendProofOfAction: async () => undefined,
       },
     },
@@ -692,6 +696,7 @@ test("a_mailer_fault_that_is_not_a_send_failure_is_still_a_fault", async () => {
         sendClaimLink: () => {
           throw boom;
         },
+        sendAccountNotice: async () => undefined,
         sendProofOfAction: async () => undefined,
       },
     },

@@ -2,7 +2,8 @@
 
 The Pulse server. A community votes on a question and sees the result.
 
-Anyone can vote without an account. Signing in uses a link sent by email. The
+Anyone can vote without an account. Signing in uses a link sent by email.
+ADR-0052 password sign-up is available behind a switch that defaults off. The
 email's domain decides which community, if any, you belong to (ADR-0030). A
 vote made while signed in is **confirmed**. Results show all votes and, beside
 them, confirmed votes counted once per person (ADR-0040).
@@ -184,7 +185,8 @@ The server will not start without these:
 | `PULSE_WEB_ORIGIN`       | a guess would email everyone a link to localhost       |
 | `PULSE_MAIL_FROM`        | the sender, e.g. `pulse <sign-in@your-domain.org>`     |
 
-Optional: `PULSE_MAIL_REPLY_TO`, `PULSE_PORT` (8080), `PULSE_HOST` (`0.0.0.0`),
+Optional: `PULSE_PASSWORD_SIGN_IN` (defaults off, see [DEPLOY.md](./DEPLOY.md)),
+`PULSE_MAIL_REPLY_TO`, `PULSE_PORT` (8080), `PULSE_HOST` (`0.0.0.0`),
 `PULSE_TRUSTED_PROXY_HOPS` (1 with the shipped nginx; valid range 1–4, see
 [the deploy guide](DEPLOY.md#proxy-configuration-required-before-going-live)),
 `PULSE_DATABASE_SCHEMA`, `PULSE_OWNER_EMAIL` (the owner, who may grant
