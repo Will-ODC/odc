@@ -18,7 +18,7 @@ to learn `genesis.registrar_pk` and each issue's `choice_count` and batch
 parameters. It never calls `identity`, never calls `ledger`'s internal port, and
 never reads another service's database.
 
-See `docs/implementation-plan.md` §"signer" and
+See `docs/implementation-plan.md` §"3a. `signer` — Phase 1" and
 `docs/decisions/0043-registrar-signer-and-position-free-registration.md` for the
 architecture, `CLAUDE.md` for non-negotiable agent rules, and `API.md` for the
 planned HTTP interface. On first code commit, consult `odc-service-boundaries`,
@@ -58,7 +58,8 @@ Its database stores four things:
    time), plus whether the issue's last batch has been sealed.
 3. **Sealed batches and `seal_id` records.** Each sealed batch's `batch_id`,
    `issue_id`, counts per choice, `last` flag, and the `seal_id` that produced
-   it so seal retries are idempotent. Immutable once committed.
+   it (`seal_id` idempotency is ledger-proposed; ADR-0043 amendment owed).
+   Immutable once committed.
 4. **Stored first sign-call inputs per batch.** Durably written before computing
    or returning any signature for that batch, so identical retries return the
    identical signed run and differing inputs are refused. Immutable once
@@ -69,13 +70,26 @@ It may also cache its `GET /events?since=` cursor and known issues
 `genesis.registrar_pk`) locally; that cache is derived and rebuildable from
 `ledger`.
 
+**No arrival order or time in storage internals or access logs.** The
+implementation MUST NOT leak ballot arrival order or arrival time through
+Postgres internals (row `xmin`/`ctid` insertion order, old MVCC row versions of
+a counts row, `track_commit_timestamp`, or WAL retention) or through HTTP and
+infrastructure access logs. Add-entry puts `issue_id` in the request body
+(`POST /entries`), never in the URL path. The implementation ticket owes a test
+for this property.
+
 ## How it is run
 
 `signer` is an **operator-run** service on a private network. It is never
 exposed directly to end-user clients. It runs apart from `identity` and `ledger`
-with its own process, database, and two internal HTTP ports (one for `identity`,
-one for `ledger`; see `API.md`).
+with its own process, database, and two private-network HTTPS ports (one for
+`identity`, one for `ledger`; see `API.md`).
 
+- **Mutual TLS from day one.** Both ports require a client certificate for the
+  expected caller (`identity` on the admission port, `ledger` on the ledger
+  port) and refuse any other caller; the two ports remain as defense in depth.
+  Exact certificate handling (issuance and rotation) is set by the
+  service-authentication ADR, owed.
 - **Deterministic Ed25519 (RFC 8032 §5.1.6).** Every `vote_cast` signature uses
   standard deterministic Ed25519 with no random or caller-supplied nonce, so the
   signature bytes depend only on the registrar key and the HA-15 signing
