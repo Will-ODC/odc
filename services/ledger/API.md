@@ -4,10 +4,9 @@ The ledger listens on two ports.
 
 - **Public** (`LEDGER_PUBLIC_PORT`): the read API. Unauthenticated, read-only.
   It exposes only what is already in the export (`contracts/read-api.md`).
-- **Internal** (`LEDGER_INTERNAL_PORT`): the write path and the operator's
-  close call. Bind it to a private network only. It needs no session or token:
-  every request it accepts carries a signature the ledger checks against keys on
-  the log.
+- **Internal** (`LEDGER_INTERNAL_PORT`) serves writes and the operator's
+  close call over a private network. Accepted requests carry signatures checked
+  by the ledger. Callers send no session or token.
 
 Ballots are never submitted to the ledger. They reach the log only through
 batches the ledger seals and the signer signs (see "Calls the ledger makes").
@@ -29,10 +28,9 @@ because they shape the endpoints below.
   `POST /appends`. If the tail has moved, the answer is `409 stale_tail` with
   the current head, and the operator re-signs. The endpoint is on the internal
   port only, and the ledger never holds the operator key.
-- **The internal endpoint currently accepts operator events only.**
-  `POST /appends` answers `422 type_not_accepted` for
-  `participant_registered`. The ledger's checker supports v1 and v2
-  registrations in exports (ADR-0043 decision 2).
+- **Identity submits registrations (ADR-0043 decision 2).**
+  `POST /appends` accepts `participant_registered` v2 writes. The checker
+  continues to verify v1 and v2 registrations in exports.
 - **An operator-signed close call seals an issue's last batch (D4).**
   `POST /issues/{issue_id}/close`, signed by the chain's `operator_pk`, seals
   the issue's open batch as its last (ET-24, ET-25). Without it an issue's
@@ -77,32 +75,48 @@ Exactly `contracts/read-api.md` RA-1 to RA-13.
 
 ### `POST /appends`
 
-Append one operator-signed event (`genesis` or `issue_created`) at the tail.
+Conditionally append one event at the tail. For `genesis` and
+`issue_created`, the operator reads `GET /head`, sets
+`seq = head.seq + 1` and `prev_hash = head.hash`, chooses `ts` and signs
+the event with the operator key (HA-15, HA-16).
 
-The submitter reads the head (`GET /head`), builds the event for
-`seq = head.seq + 1` and `prev_hash = head.hash`, chooses `ts`, signs it with
-the operator key (HA-15, HA-16) and submits it. The ledger never holds the
-operator key.
+Identity is the only authorized caller for `participant_registered` v2.
+Use private ingress restricted to identity for registration traffic. The
+ledger checks the event signature under its `pubkey` against this chain's
+genesis hash (ET-10a, HA-15a). The signature is public and can be replayed,
+so caller authorization relies on private ingress. Identity checks fresh
+proof of possession separately.
+
+Identity sets `type` to `participant_registered` and `version` to `2`.
+The payload contains exactly `pubkey` (64 lowercase hex characters) and
+`sig` (128 lowercase hex characters). Identity sets `seq`, `prev_hash` and
+`ts` as for any conditional append, using the existing signature over the
+position-free preimage. Send only the event. Identity keeps linkage, account,
+session and challenge data private and records linkage only after a confirmed
+append. A retry at a new position with the same signature can append a
+duplicate registration.
 
 - Request, `application/json`: `{ "event": { "seq", "type", "version", "payload", "ts", "prev_hash" } }`.
   No `hash`: the ledger computes it at insert (HA-13).
 - `201`: `{ "seq": <int>, "hash": "<64 hex>" }`.
 - `409 stale_tail`, with `"head": { "seq", "hash" }`: `seq` or `prev_hash` does
-  not match the current tail (another append got there first). Re-read the
-  head, re-sign and retry.
+  not match the current tail. Retry at the returned head. The operator
+  re-signs. Identity reuses the v2 signature.
 - `422 type_not_accepted`: `vote_cast` (ballots arrive only in batches) or
-  `participant_registered` (registration appends are a later change under
-  ADR-0043 decision 2).
+  `participant_registered` with any version other than 2.
 - `422 rejected`, with `"reason"`: the event would not leave the export `VALID`
-  (EV-26), or a line would exceed the EV-25 cap. The reason is advisory text.
+  (EV-26), or a line would exceed the EV-25 cap. For registration this
+  includes missing or extra payload keys, an invalid signature or key, and
+  signatures for another genesis hash or over the v1 preimage. The reason
+  is advisory text.
 - `422 chain_not_valid`: the stored log does not verify `VALID`, so EV-26 bars
   every append.
 - `503 batch_pending`: a ballot batch's sign request is stored but its run is
   not appended yet (for example, the signer is down). That batch is signed for
-  the current tail only, so an operator append would strand its ballots. It is
+  the current tail only, so another append would strand its ballots. It is
   checked under the writer lock, so no sign request can appear between the
-  check and the insert. Retry later; the operator must then re-read the head
-  and re-sign, since the batch has moved the tail.
+  check and the insert. Re-read the head before retrying. The operator
+  re-signs if the tail moved. Identity reuses the v2 signature.
 - `400 bad_request`: the body is not a JSON object of the shape above:
   exactly the key `event`, holding exactly those six keys; `seq` and `version`
   integers up to 2^53 − 1; `type`, `ts` and `prev_hash` strings; `payload` an

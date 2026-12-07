@@ -1,6 +1,7 @@
 // POST /appends over real HTTP (API.md "Internal port").
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { verifyExport } from "../../src/chain/index.js";
 import { REGISTRAR, TestChain, testKey } from "../chain/support/builders.js";
 import { eventRow, insertRaw, skip, ZERO_HASH } from "../db/harness.js";
 import { getBytes, postJson, unhashed } from "./harness.js";
@@ -79,19 +80,143 @@ test("two_submitters_racing_for_one_tail_get_one_201_one_409", { skip }, () =>
   }),
 );
 
-test("ballots_and_registrations_are_type_not_accepted", { skip }, () =>
-  withServers(async ({ submit }) => {
+test(
+  "ballots_and_registrations_other_than_v2_are_type_not_accepted",
+  { skip },
+  () =>
+    withServers(async ({ submit }) => {
+      const chain = new TestChain();
+      await submit(chain.add(chain.genesis()));
+      const issue = chain.add(chain.issue());
+      await submit(issue);
+      const vote = chain.vote(issue.hash, 0, "2026-07-21T00:10:00.000Z");
+      const participant = chain.participant(testKey(0x07));
+      for (const e of [vote, participant, { ...participant, version: 3 }]) {
+        const res = await submit(e);
+        assert.equal(res.status, 422, e.type);
+        assert.deepEqual(await res.json(), { error: "type_not_accepted" });
+      }
+    }),
+);
+
+test(
+  "registration_v2_can_retry_at_a_new_tail_and_append_twice",
+  { skip },
+  () => {
+    const logs: string[] = [];
+    return withServers(
+      async ({ pub, internal, submit }) => {
+        const chain = new TestChain();
+        const g = chain.add(chain.genesis());
+        assert.equal((await submit(g)).status, 201);
+        const key = testKey(0x07);
+        const original = chain.participantV2(key, g.hash);
+        const issue = chain.add(chain.issue());
+        assert.equal((await submit(issue)).status, 201);
+
+        const stale = await submit(original);
+        assert.equal(stale.status, 409);
+        assert.deepEqual(await stale.json(), {
+          error: "stale_tail",
+          head: { seq: issue.seq, hash: issue.hash },
+        });
+
+        const first = chain.add(chain.participantV2(key, g.hash));
+        assert.deepEqual(first.payload, original.payload);
+        const event = unhashed(first);
+        const publicWrite = await postJson(`${pub}/appends`, { event });
+        assert.equal(publicWrite.status, 404);
+        assert.deepEqual(await publicWrite.json(), { error: "not_found" });
+
+        const account = "private-account-marker";
+        const extra = await postJson(`${internal}/appends`, { event, account });
+        assert.equal(extra.status, 400);
+        assert.deepEqual(await extra.json(), { error: "bad_request" });
+
+        const duplicate = chain.add(chain.participantV2(key, g.hash));
+        assert.deepEqual(duplicate.payload, first.payload);
+        for (const e of [first, duplicate]) {
+          const res = await submit(e);
+          assert.equal(res.status, 201);
+          assert.deepEqual(await res.json(), { seq: e.seq, hash: e.hash });
+        }
+
+        const page = await fetch(`${pub}/events?since=${issue.seq}`);
+        assert.equal(page.status, 200);
+        assert.deepEqual(await page.json(), {
+          events: [first, duplicate],
+          next: null,
+          head: duplicate.hash,
+        });
+        const bytes = await getBytes(`${pub}/export`);
+        assert.deepEqual(bytes, chain.exportBytes());
+        assert.ok(verifyExport(bytes).ok);
+
+        const output = logs.join("");
+        assert.match(output, /request completed/);
+        for (const value of [account, key.pk, String(first.payload.sig)]) {
+          assert.ok(!output.includes(value), "request data leaked into logs");
+        }
+      },
+      {
+        logger: {
+          level: "info",
+          stream: { write: (line: string) => logs.push(line) },
+        },
+      },
+    );
+  },
+);
+
+test("invalid_and_unsigned_v2_registrations_are_422_rejected", { skip }, () =>
+  withServers(async ({ pub, submit }) => {
     const chain = new TestChain();
-    await submit(chain.add(chain.genesis()));
-    const issue = chain.add(chain.issue());
-    await submit(issue);
-    const vote = chain.vote(issue.hash, 0, "2026-07-21T00:10:00.000Z");
-    const participant = chain.participant(testKey(0x07));
-    for (const e of [vote, participant]) {
-      const res = await submit(e);
-      assert.equal(res.status, 422, e.type);
-      assert.deepEqual(await res.json(), { error: "type_not_accepted" });
+    const g = chain.add(chain.genesis());
+    assert.equal((await submit(g)).status, 201);
+    const key = testKey(0x07);
+    const reg = chain.participantV2(key, g.hash);
+    const otherKey = testKey(0x08);
+    const otherGenesis = new TestChain().genesis({ contracts: "other-chain" });
+    const cases = [
+      {
+        name: "wrong payload key",
+        event: { ...reg, payload: { key: key.pk, sig: reg.payload.sig! } },
+        reason: /ES-18/,
+      },
+      {
+        name: "extra payload key",
+        event: { ...reg, payload: { ...reg.payload, account: "private" } },
+        reason: /ES-18/,
+      },
+      {
+        name: "missing signature",
+        event: { ...reg, payload: { pubkey: key.pk } },
+        reason: /ES-18/,
+      },
+      {
+        name: "wrong signing key",
+        event: { ...reg, payload: { ...reg.payload, pubkey: otherKey.pk } },
+        reason: /ET-10a/,
+      },
+      {
+        name: "other genesis",
+        event: chain.participantV2(key, otherGenesis.hash),
+        reason: /ET-10a/,
+      },
+      {
+        name: "v1 preimage",
+        event: chain.participant(key, { version: 2 }),
+        reason: /ET-10a/,
+      },
+    ];
+    for (const { name, event, reason } of cases) {
+      const res = await submit(event);
+      assert.equal(res.status, 422, name);
+      const body = (await res.json()) as { error: string; reason: string };
+      assert.equal(body.error, "rejected", name);
+      assert.match(body.reason, reason, name);
     }
+    assert.deepEqual(await getBytes(`${pub}/export`), chain.exportBytes());
   }),
 );
 

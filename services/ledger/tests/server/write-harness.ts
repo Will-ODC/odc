@@ -2,6 +2,7 @@ import type { Pool } from "pg";
 import type { Batcher } from "../../src/batching/batcher.js";
 import type { Event } from "../../src/chain/index.js";
 import { Ledger } from "../../src/ledger.js";
+import type { ServerLogger } from "../../src/server/http.js";
 import { buildServers, type CloseIssue } from "../../src/server/index.js";
 import { withDb, type TestDb } from "../db/harness.js";
 import { postJson, serving, unhashed } from "./harness.js";
@@ -25,6 +26,7 @@ export interface WriteOptions {
   /** Builds a real batcher; it then supplies closeIssue and batchPending. */
   batcher?: (ledger: Ledger, pool: Pool) => Batcher;
   clock?: () => number;
+  logger?: ServerLogger;
   /** Runs before the ledger opens (e.g. to corrupt the stored log). */
   before?: (db: TestDb) => Promise<void>;
 }
@@ -45,6 +47,7 @@ export function withServers(
       closeIssue: batcher ? (id) => batcher.closeIssue(id) : opts.closeIssue,
       batchPending: batcher ? () => batcher.signPending() : opts.batchPending,
       clock: opts.clock ?? Date.now,
+      logger: opts.logger,
     });
     await serving([publicApp, internalApp], async ([pub, internal]) => {
       const base = internal as string;

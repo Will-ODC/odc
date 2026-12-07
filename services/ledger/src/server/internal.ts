@@ -27,7 +27,7 @@ export interface InternalDeps {
   /** Absent in a process with no running batcher: close then answers 503. */
   closeIssue?: CloseIssue | undefined;
   /**
-   * True while a stored sign request has no appended run. An operator append
+   * True while a stored sign request has no appended run. Another append
    * would move the tail past the one position that batch is signed for and
    * strand its ballots, so /appends answers 503 until it is appended.
    */
@@ -53,9 +53,6 @@ export function closeMessage(
     "utf8",
   );
 }
-
-/** Types the internal port refuses outright (API.md, ADR-0043 decision 2). */
-const NOT_ACCEPTED = new Set(["vote_cast", "participant_registered"]);
 
 const EVENT_KEYS = ["payload", "prev_hash", "seq", "ts", "type", "version"];
 
@@ -105,9 +102,9 @@ class StaleTail extends Error {
 }
 
 /**
- * The internal port: the operator's conditional append and close call. No
- * session or token: every request carries a signature checked against keys on
- * the log. Bind it to a private network only.
+ * The internal port: conditional appends and the operator's close call.
+ * The ledger checks event signatures. Private ingress authorizes identity
+ * to forward registrations, as their signatures are public and replayable.
  */
 export function buildInternalApp(deps: InternalDeps): FastifyInstance {
   const { ledger, closeIssue, batchPending } = deps;
@@ -119,7 +116,10 @@ export function buildInternalApp(deps: InternalDeps): FastifyInstance {
   app.post("/appends", async (req, reply) => {
     const event = parseAppend(req.body);
     if (event === null) return reply.code(400).send({ error: "bad_request" });
-    if (NOT_ACCEPTED.has(event.type)) {
+    if (
+      event.type === "vote_cast" ||
+      (event.type === "participant_registered" && event.version !== 2)
+    ) {
       return reply.code(422).send({ error: "type_not_accepted" });
     }
     try {
