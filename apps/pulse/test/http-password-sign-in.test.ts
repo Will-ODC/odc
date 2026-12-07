@@ -81,6 +81,9 @@ async function setup(
       return matches;
     },
   );
+  const hash = t.mock.fn((run: typeof hasher.hash, password: string) =>
+    run(password),
+  );
   const logs: string[] = [];
   const app = sendOriginLikeABrowser(
     await createServer({
@@ -110,7 +113,7 @@ async function setup(
             withSlot: (work) =>
               hasher.withSlot((slot) =>
                 work({
-                  ...slot,
+                  hash: (password) => hash(slot.hash, password),
                   verify: (password, stored) =>
                     verify(slot.verify, password, stored),
                 }),
@@ -157,6 +160,7 @@ async function setup(
     advance,
     clock,
     gate,
+    hash,
     hasher,
     logs,
     mailer,
@@ -180,12 +184,14 @@ test("password sign-in is the ordinary not-found response when switched off", as
   assert.equal(response.headers["cache-control"], "no-store");
   assert.equal(response.body, (await h.app.inject({ url: "/missing" })).body);
   assert.equal(response.cookies.length, 0);
+  assert.equal(h.hash.mock.callCount(), 0);
   assert.equal(h.verify.mock.callCount(), 0);
 });
 
 test("the enabled route issues a fresh session, confirms ballots, and clears the address throttle", async (t) => {
   const h = await setup(t);
-  const voter = await h.account(EMAIL, await h.hasher.hash(PASSWORD));
+  const hash = await h.hasher.hash(PASSWORD);
+  const voter = await h.account(EMAIL, hash);
   await h.votes.createPoll({
     id: "poll",
     question: "Try it?",
@@ -204,6 +210,7 @@ test("the enabled route issues a fresh session, confirms ballots, and clears the
   for (let i = 0; i < 4; i++)
     assert.equal((await h.signIn(EMAIL, "wrong")).statusCode, 401);
   h.advance(1_000);
+  const beforeSuccess = h.logs.length;
   const response = await h.app.inject({
     method: "POST",
     url: PATH,
@@ -211,6 +218,14 @@ test("the enabled route issues a fresh session, confirms ballots, and clears the
     cookies: { [names.ballot]: ballot.value },
   });
   assert.equal(response.statusCode, 200);
+  const successLog = h.logs.slice(beforeSuccess).join("");
+  assert.ok(successLog.includes('"msg":"signed_in"'));
+  for (const privateValue of ["@example.test", PASSWORD, hash, voter.id]) {
+    assert.equal(
+      successLog.toLowerCase().includes(privateValue.toLowerCase()),
+      false,
+    );
+  }
   assert.equal(response.headers["cache-control"], "no-store");
   assert.deepEqual(response.json(), {
     status: "signed_in",
@@ -240,7 +255,7 @@ test("the enabled route issues a fresh session, confirms ballots, and clears the
 test("credential refusals use one verification and identical responses, with private logs", async (t) => {
   const ownerEmail = "owner@example.test";
   const h = await setup(t, { ownerEmail });
-  const hash = await h.hasher.hash(PASSWORD);
+  const hash = await createPasswordHasher({ params: oldCost }).hash(PASSWORD);
   const known = await h.account(EMAIL, hash);
   await h.account("link-only@example.test");
   const owner = await h.account(ownerEmail, hash);
@@ -259,6 +274,8 @@ test("credential refusals use one verification and identical responses, with pri
   assert.equal(signup.statusCode, 200);
   assert.equal(await h.voters.byCredential("email", pending), undefined);
 
+  const lookup = t.mock.method(h.voters, "byCredential");
+  const readPassword = t.mock.method(h.voters, "getPasswordWithGeneration");
   for (const [email, password, stored] of [
     ["unknown@example.test", PASSWORD, null],
     ["link-only@example.test", PASSWORD, null],
@@ -267,6 +284,8 @@ test("credential refusals use one verification and identical responses, with pri
     ["alias@example.test", PASSWORD, hash],
   ] as const) {
     const previous = h.verify.mock.callCount();
+    const previousLookups = lookup.mock.callCount();
+    const previousPasswordReads = readPassword.mock.callCount();
     const refused = await h.signIn(email, password);
     assert.equal(refused.statusCode, 401);
     assert.equal(refused.headers["cache-control"], "no-store");
@@ -276,6 +295,13 @@ test("credential refusals use one verification and identical responses, with pri
         "That email and password do not match. If you have just created an account, confirm it from the email we sent first.",
     });
     assert.deepEqual(refused.cookies, []);
+    assert.equal(lookup.mock.callCount() - previousLookups, 2, email);
+    assert.equal(
+      readPassword.mock.callCount() - previousPasswordReads,
+      1,
+      email,
+    );
+    assert.equal(h.hash.mock.callCount(), 0);
     assert.equal(h.verify.mock.callCount(), previous + 1);
     assert.deepEqual(h.verify.mock.calls[previous]?.arguments.slice(1), [
       password,
@@ -340,7 +366,9 @@ test("IP limit, Origin and body checks run before the address throttle", async (
   assert.equal(limited.statusCode, 429);
   assert.equal(limited.json().error, "too_many_requests");
   assert.equal(limited.headers["cache-control"], "no-store");
+  assert.ok(h.logs.some((line) => line.includes('"msg":"refused:throttled"')));
   assert.equal(attempt.mock.callCount(), 0);
+  assert.equal(h.hash.mock.callCount(), 0);
   assert.equal(h.verify.mock.callCount(), 0);
 });
 
@@ -364,9 +392,14 @@ test("unknown addresses share normalized short and daily limits before the hash 
     "too_many_attempts",
   );
   assert.equal(h.verify.mock.callCount(), 20);
+  assert.equal(
+    h.logs.filter((line) => line.includes('"msg":"refused:throttled"')).length,
+    5,
+  );
   h.advance(PASSWORD_DAY_MS - 4 * PASSWORD_WINDOW_MS);
   assert.equal((await h.signIn(EMAIL, PASSWORD, ip(4))).statusCode, 401);
   assert.equal(h.verify.mock.callCount(), 21);
+  assert.equal(h.hash.mock.callCount(), 0);
 });
 
 test("a shared full hash gate refuses before account lookup and refunds the fifth reservation", async (t) => {
@@ -387,6 +420,7 @@ test("a shared full hash gate refuses before account lookup and refunds the fift
     assert.equal(busy.json().error, "busy");
     assert.equal(busy.headers["cache-control"], "no-store");
     assert.deepEqual(busy.cookies, []);
+    assert.ok(h.logs.some((line) => line.includes('"msg":"refused:busy"')));
     assert.equal(reserve.mock.callCount(), 5);
     assert.equal(refund.mock.callCount(), 1);
     assert.equal(lookup.mock.callCount(), 4);
@@ -398,6 +432,7 @@ test("a shared full hash gate refuses before account lookup and refunds the fift
   assert.equal((await h.signIn()).statusCode, 401);
   assert.equal((await h.signIn()).json().error, "too_many_attempts");
   assert.equal(h.verify.mock.callCount(), 5);
+  assert.equal(h.hash.mock.callCount(), 0);
 });
 
 test("successful sign-in rehashes a supported older hash without changing set time or generation", async (t) => {
@@ -405,15 +440,22 @@ test("successful sign-in rehashes a supported older hash without changing set ti
   const old = await createPasswordHasher({ params: oldCost }).hash(PASSWORD);
   const voter = await h.account(EMAIL, old);
   const before = await h.voters.getPasswordWithGeneration(voter.id);
+  assert.ok(before);
+  const previousSession = h.signer.sign(voter.id, before.sessionGeneration);
   h.advance(1000);
-  assert.equal((await h.signIn()).statusCode, 200);
+  const response = await h.signIn();
+  assert.equal(response.statusCode, 200);
+  const [session] = response.cookies;
+  assert.ok(session);
   const after = await h.voters.getPasswordWithGeneration(voter.id);
   assert.ok(after);
   assert.notEqual(after.hash, old);
   assert.equal(h.hasher.needsRehash(after.hash), false);
   assert.equal(await h.hasher.verify(PASSWORD, after.hash), true);
-  assert.deepEqual(after.setAt, before?.setAt);
-  assert.equal(after.sessionGeneration, before?.sessionGeneration);
+  assert.deepEqual(after.setAt, before.setAt);
+  assert.equal(after.sessionGeneration, before.sessionGeneration);
+  assert.equal((await h.me(session.value)).statusCode, 200);
+  assert.equal((await h.me(previousSession)).statusCode, 200);
 });
 
 test("a password change during verification wins the rehash and revokes the issued session", async (t) => {
@@ -437,4 +479,27 @@ test("a password change during verification wins the rehash and revokes the issu
   assert.equal(h.signer.verify(session.value)?.generation, 2);
   assert.equal((await h.me(session.value)).statusCode, 401);
   assert.equal((await h.voters.getPassword(voter.id))?.hash, nextHash);
+});
+
+test("sign-out everywhere during verification revokes the issued session even when rehash succeeds", async (t) => {
+  const h = await setup(t);
+  const old = await createPasswordHasher({ params: oldCost }).hash(PASSWORD);
+  const voter = await h.account(EMAIL, old);
+  h.duringVerify(async () => {
+    const signedOut = await h.voters.advanceSessionGeneration(voter.id);
+    assert.equal(signedOut?.sessionGeneration, 3);
+    assert.equal((await h.voters.getPassword(voter.id))?.hash, old);
+  });
+
+  const response = await h.signIn();
+  assert.equal(response.statusCode, 200);
+  const [session] = response.cookies;
+  assert.ok(session);
+  assert.equal(h.signer.verify(session.value)?.generation, 2);
+  assert.equal((await h.me(session.value)).statusCode, 401);
+  const current = await h.voters.getPasswordWithGeneration(voter.id);
+  assert.ok(current);
+  assert.equal(current.sessionGeneration, 3);
+  assert.equal(h.hasher.needsRehash(current.hash), false);
+  assert.equal(await h.hasher.verify(PASSWORD, current.hash), true);
 });

@@ -200,10 +200,11 @@ below; it ignores ambient `DATABASE_URL`, `RESEND_API_KEY`, and `PORT`.
 - `PULSE_OWNER_EMAIL` (optional): normalised email of the owner who may grant
   unlimited posting. Unset means no owner; an invalid address stops startup.
 - `PULSE_PASSWORD_SIGN_IN` (optional): defaults off. The exact value `on`
-  enables ADR-0052 password sign-up and sign-in. Keep it off in production until the
-  security audit and Resend verification for `onlinedemocracy.org` are
-  complete. The Resend test sender delivers confirmation and ordinary
-  sign-in links only to the Resend account's own address.
+  enables ADR-0052 password sign-up and sign-in. Keep it off in production
+  until the [Railway password hash timing](#password-hash-timing), security
+  audit, and Resend verification for `onlinedemocracy.org` are complete.
+  The Resend test sender delivers confirmation and ordinary sign-in links
+  only to the Resend account's own address.
 - `PULSE_PORT` (optional): API listen port; defaults to `8080`. The app does not
   read the common host variable `PORT`.
 - `PULSE_HOST` (optional): API bind address; defaults to `0.0.0.0`.
@@ -235,7 +236,51 @@ hasher at the default scrypt settings (`N=32768`, `r=8`, `p=3`) took a median
 of 111 ms to hash (range 110–117 ms) and 111 ms to verify (range 110–116 ms).
 Each operation was timed with `performance.now()` across 12 sequential calls
 after two warm-ups, with one operation in flight and no HTTP or database work.
-This is a local measurement. Railway timing is still pending.
+
+**Required before setting `PULSE_PASSWORD_SIGN_IN=on` in production.**
+Measure both hash and verify time on the running Railway API service.
+Railway timing is pending. Base the production sizing of the two-slot gate
+on those measurements and the service's CPU and memory limits. The gate
+admits two concurrent operations per API process.
+
+Open a shell in the running Railway API container with the intended production
+CPU and memory limits. Run this command in that shell with the switch still off.
+It uses the deployed hasher with default settings and a sample password.
+
+```sh
+cd /app
+node --input-type=module <<'JS'
+import { createPasswordHasher } from './dist/src/identity/password.js';
+
+const hasher = createPasswordHasher();
+const password = 'sample password for Railway timing';
+const hashTimes = [];
+const verifyTimes = [];
+
+for (let i = 0; i < 14; i++) {
+  const hashStart = performance.now();
+  const hash = await hasher.hash(password);
+  const hashMs = performance.now() - hashStart;
+  const verifyStart = performance.now();
+  const matches = await hasher.verify(password, hash);
+  const verifyMs = performance.now() - verifyStart;
+  if (!matches) throw new Error('Benchmark password failed verification');
+  if (i >= 2) {
+    hashTimes.push(hashMs);
+    verifyTimes.push(verifyMs);
+  }
+}
+
+for (const [operation, times] of [['hash', hashTimes], ['verify', verifyTimes]]) {
+  times.sort((a, b) => a - b);
+  const median = (times[5] + times[6]) / 2;
+  console.log(`${operation}: median ${median.toFixed(1)} ms, range ${times[0].toFixed(1)}–${times[11].toFixed(1)} ms`);
+}
+JS
+```
+
+Record the Railway medians and ranges here along with the service's CPU and
+memory limits before enabling the switch.
 
 ## Web image build and port
 

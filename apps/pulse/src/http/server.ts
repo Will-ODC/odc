@@ -600,8 +600,10 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
               "email",
               address.value,
             );
-            const snapshot =
-              voter && (await deps.voters.getPasswordWithGeneration(voter.id));
+            // Unknown and link-only addresses both run the password lookup.
+            const snapshot = await deps.voters.getPasswordWithGeneration(
+              voter?.id ?? null,
+            );
             const matches = await slot.verify(password, snapshot?.hash ?? null);
             const owner =
               ownerEmail === undefined

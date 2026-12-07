@@ -537,7 +537,7 @@ export interface PasswordHasher {
    * gate; throws `HashGateFullError` when it is full.
    */
   verify(password: string, stored: string | null): Promise<boolean>;
-  /** Admit sign-in before its lookup. Await all hashing inside the slot. */
+  /** Admit sign-in before its lookup. Await all hashing before the callback returns. */
   withSlot<T>(
     work: (slot: Pick<PasswordHasher, "hash" | "verify">) => Promise<T>,
   ): Promise<T>;
@@ -619,7 +619,7 @@ export function createPasswordHasher(
     return made;
   };
 
-  const slot: Pick<PasswordHasher, "hash" | "verify"> = {
+  const operations: Pick<PasswordHasher, "hash" | "verify"> = {
     async hash(password) {
       if (!hashableInput(password)) {
         throw new UnusablePasswordInputError();
@@ -651,15 +651,31 @@ export function createPasswordHasher(
       if (!hashableInput(password)) {
         return Promise.reject(new UnusablePasswordInputError());
       }
-      return gate.run(() => slot.hash(password));
+      return gate.run(() => operations.hash(password));
     },
 
     verify(password, stored) {
-      return gate.run(() => slot.verify(password, stored));
+      return gate.run(() => operations.verify(password, stored));
     },
 
     withSlot(work) {
-      return gate.run(() => work(slot));
+      return gate.run(async () => {
+        let active = true;
+        try {
+          return await work({
+            async hash(password) {
+              if (!active) throw new Error("Hash slot has been released");
+              return operations.hash(password);
+            },
+            async verify(password, stored) {
+              if (!active) throw new Error("Hash slot has been released");
+              return operations.verify(password, stored);
+            },
+          });
+        } finally {
+          active = false;
+        }
+      });
     },
 
     supports(stored) {

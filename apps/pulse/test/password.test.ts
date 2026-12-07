@@ -651,3 +651,25 @@ test("hasher_work_goes_through_the_gate", async () => {
   assert.equal(gate.queued, 1);
   await Promise.all(pending);
 });
+
+test("a released hash slot rejects hashing and verification even while a new slot is active", async () => {
+  const gate = new HashGate({ maxConcurrent: 1, maxQueued: 0 });
+  const hasher = createPasswordHasher({ gate, params: FAST });
+  const released = await hasher.withSlot(async (slot) => slot);
+  const password = "quiet harbour lamp";
+  assert.equal(gate.active, 0);
+  await assert.rejects(released.hash(password), /hash slot has been released/i);
+  await assert.rejects(
+    released.verify(password, null),
+    /hash slot has been released/i,
+  );
+
+  await hasher.withSlot(async (slot) => {
+    const hash = await slot.hash(password);
+    await assert.rejects(
+      released.verify(password, hash),
+      /hash slot has been released/i,
+    );
+    assert.equal(await slot.verify(password, hash), true);
+  });
+});

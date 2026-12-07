@@ -278,9 +278,12 @@ export interface VoterStore {
     value: string,
   ): Promise<Voter | undefined>;
   getPassword(voterId: string): Promise<VoterPassword | undefined>;
-  /** Read before verifying and use this generation when issuing the session. */
+  /**
+   * Read before verifying and use this generation when issuing the session.
+   * A null ID runs the same lookup and matches no account.
+   */
   getPasswordWithGeneration(
-    voterId: string,
+    voterId: string | null,
   ): Promise<VoterPasswordSnapshot | undefined>;
   /** Save the password and advance the generation atomically. Undefined without a held email. */
   upsertPassword(
@@ -610,8 +613,9 @@ export class InMemoryVoterStore implements VoterStore {
   }
 
   async getPasswordWithGeneration(
-    voterId: string,
+    voterId: string | null,
   ): Promise<VoterPasswordSnapshot | undefined> {
+    if (voterId === null) return undefined;
     const password = this.#passwords.get(voterId);
     const voter = this.#byId.get(voterId);
     if (!password || !voter) return undefined;
