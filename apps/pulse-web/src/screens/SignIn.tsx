@@ -17,6 +17,9 @@ import "./SignIn.css";
  * and a link only attaches it to a person. Nothing here blocks the run, which
  * is why this screen is somewhere you can go rather than somewhere you land.
  *
+ * Only sign-ins from a poll offer the one-time email opt-in. Other sign-ins
+ * send `proofEmailsOptIn: false`.
+ *
  * **There is no mockup of this screen.** `01-claim.html` was redesigned into
  * the swipe ballot in #97 and nothing replaced the claim design, so the
  * wording and the layout were written from scratch and blessed by the
@@ -66,6 +69,8 @@ export function SignIn({
   useEffect(() => rememberReturn(returnTo, browserStore()), [returnTo]);
   const [email, setEmail] = useState("");
   const [optIn, setOptIn] = useState(false);
+  const showOptIn = returnTo?.kind === "conversation";
+  const proofEmailsOptIn = showOptIn && optIn;
   const [asking, setAsking] = useState<Asking>({ status: "idle" });
   /*
    * Held apart from `asking` because it is about the field rather than the
@@ -110,7 +115,11 @@ export function SignIn({
     const pick = async (community: string) => {
       setAsking({ ...choosing, sending: true, failure: null });
       try {
-        const result = await api.requestLink(choosing.email, optIn, community);
+        const result = await api.requestLink(
+          choosing.email,
+          proofEmailsOptIn,
+          community,
+        );
         if (result.status === "sent") {
           setAsking({ status: "sent", email: choosing.email });
         } else {
@@ -170,7 +179,7 @@ export function SignIn({
     setFieldError(null);
     setAsking({ status: "sending" });
     try {
-      const result = await api.requestLink(address, optIn);
+      const result = await api.requestLink(address, proofEmailsOptIn);
       // Anyone with a valid address gets a link. The one other answer is a
       // question: the address belongs to several communities, and the person
       // picks which one before anything is sent (ADR-0023).
@@ -268,17 +277,19 @@ export function SignIn({
           )}
         </Field>
 
-        <label className="signin__optin" htmlFor={optInId}>
-          <input
-            id={optInId}
-            type="checkbox"
-            name="proofEmailsOptIn"
-            checked={optIn}
-            disabled={sending}
-            onChange={(event) => setOptIn(event.target.checked)}
-          />
-          <span>Email me once when something comes of this.</span>
-        </label>
+        {showOptIn ? (
+          <label className="signin__optin" htmlFor={optInId}>
+            <input
+              id={optInId}
+              type="checkbox"
+              name="proofEmailsOptIn"
+              checked={optIn}
+              disabled={sending}
+              onChange={(event) => setOptIn(event.target.checked)}
+            />
+            <span>Email me once when something comes of this.</span>
+          </label>
+        ) : null}
 
         {failure !== null ? (
           <p className="field__problem" role="alert">

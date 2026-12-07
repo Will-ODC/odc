@@ -9,6 +9,8 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ApiError, type PulseApi } from "../src/api/types.js";
+import { App } from "../src/App.js";
+import { routeFrom } from "../src/flow/route.js";
 import { SignIn } from "../src/screens/SignIn.js";
 import { stubApi } from "./stub-api.js";
 
@@ -16,6 +18,8 @@ afterEach(cleanup);
 
 const field = () => screen.getByLabelText("Your email");
 const go = () => screen.getByRole("button", { name: "Continue" });
+const optIn = { name: "Email me once when something comes of this." };
+const pollSignIn = routeFrom("/sign-in?poll=ads-free");
 
 /*
  * What `POST /api/sign-in` really answers with. The message is a hardcoded
@@ -40,15 +44,41 @@ describe("asking for a link", () => {
     ).toBeTruthy();
   });
 
-  it("sends the address and the opt-in the person actually gave", async () => {
+  it.each([
+    "/sign-in",
+    "/sign-in?next=new",
+    "/sign-in?next=profile",
+    "/sign-in?next=contribution-new",
+    "/sign-in?contribution=project-1",
+  ])("hides the opt-in and sends false for %s", async (path) => {
     const requestLink = vi.fn(() => Promise.resolve(SERVER_SENT));
-    render(<SignIn api={stubApi({ requestLink })} />);
+    render(<App api={stubApi({ requestLink })} route={routeFrom(path)} />);
+
+    expect(screen.queryByRole("checkbox", optIn)).toBeNull();
 
     await userEvent.type(field(), "jo@student.ubc.ca");
-    await userEvent.click(screen.getByLabelText(/Email me once/));
     await userEvent.click(go());
 
-    expect(requestLink).toHaveBeenCalledWith("jo@student.ubc.ca", true);
+    expect(requestLink).toHaveBeenCalledExactlyOnceWith(
+      "jo@student.ubc.ca",
+      false,
+    );
+  });
+
+  it("sends false if the sign-in destination changes away from a poll", async () => {
+    const requestLink = vi.fn(() => Promise.resolve(SERVER_SENT));
+    const api = stubApi({ requestLink });
+    const { rerender } = render(<App api={api} route={pollSignIn} />);
+
+    await userEvent.type(field(), "jo@student.ubc.ca");
+    await userEvent.click(screen.getByRole("checkbox", optIn));
+    rerender(<App api={api} route={routeFrom("/sign-in")} />);
+    await userEvent.click(go());
+
+    expect(requestLink).toHaveBeenCalledExactlyOnceWith(
+      "jo@student.ubc.ca",
+      false,
+    );
   });
 
   /*
@@ -57,7 +87,7 @@ describe("asking for a link", () => {
    */
   it("sends false when the box was never touched", async () => {
     const requestLink = vi.fn(() => Promise.resolve(SERVER_SENT));
-    render(<SignIn api={stubApi({ requestLink })} />);
+    render(<App api={stubApi({ requestLink })} route={pollSignIn} />);
 
     await userEvent.type(field(), "jo@student.ubc.ca");
     await userEvent.click(go());
@@ -495,12 +525,17 @@ describe("when the address belongs to more than one community", () => {
     await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 
-  it("sends the same request again with the pick and the opt-in, then says check your email", async () => {
+  it("keeps the poll sign-in opt-in when sending again with the community pick", async () => {
     const requestLink = asksThenSends();
-    render(<SignIn api={stubApi({ requestLink })} />);
-    await userEvent.type(field(), "jo@ubc.ca");
-    await userEvent.click(screen.getByLabelText(/Email me once/));
-    await userEvent.click(go());
+    render(<App api={stubApi({ requestLink })} route={pollSignIn} />);
+    const user = userEvent.setup();
+    await user.type(field(), "jo@ubc.ca");
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("checkbox", optIn));
+    await user.keyboard(" ");
+    await user.tab();
+    expect(document.activeElement).toBe(go());
+    await user.keyboard("{Enter}");
     await screen.findByRole("heading", { name: QUESTION });
 
     await userEvent.click(screen.getByLabelText("ubc-staff"));
