@@ -7,7 +7,6 @@ import {
   StaticDomainSource,
 } from "../src/identity/allowlist.js";
 import { ClaimService, hashToken } from "../src/identity/claim.js";
-import { parseEmail } from "../src/identity/email.js";
 import { ConsoleMailer, MailSendError } from "../src/identity/mailer.js";
 import {
   createPasswordHasher,
@@ -91,7 +90,9 @@ async function setup(
       ...(enabled && {
         passwordSignIn: {
           ...(ownerEmail && { ownerEmail }),
+          throttle: new InMemoryPasswordThrottleStore(SECRET),
           hasher: {
+            ...hasher,
             async hash(password) {
               hashCalls++;
               await beforeHash?.(hashCalls);
@@ -431,18 +432,10 @@ test("a_full_signup_cap_and_a_paused_password_throttle_leave_an_ordinary_link_us
   for (let i = 0; i < 3; i++) assert.equal((await h.signUp()).statusCode, 200);
   assert.equal((await h.signUp()).json().error, "link_already_sent");
   assert.equal(h.hashCalls(), 3);
-  // Reserve the five wrong guesses at the store seam. The password route is step 4c.
-  const throttle = new InMemoryPasswordThrottleStore(SECRET);
-  const address = parseEmail(EMAIL);
-  for (let i = 0; i < 5; i++)
-    assert.equal(
-      (await throttle.recordAttempt(address, h.clock())).allowed,
-      true,
-    );
-  assert.equal(
-    (await throttle.recordAttempt(address, h.clock())).allowed,
-    false,
-  );
+  const guess = () =>
+    h.post("/api/sign-in/password", { email: EMAIL, password: "wrong" });
+  for (let i = 0; i < 5; i++) assert.equal((await guess()).statusCode, 401);
+  assert.equal((await guess()).json().error, "too_many_attempts");
   h.fillGate();
   const confirmed = await h.signIn();
   assert.equal(confirmed.statusCode, 200);

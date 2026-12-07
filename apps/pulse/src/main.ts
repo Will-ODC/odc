@@ -16,6 +16,7 @@ import type { Mailer } from "./identity/mailer.js";
 import {
   PostgresClaimStore,
   PostgresDomainSource,
+  PostgresPasswordThrottleStore,
   PostgresVoterStore,
 } from "./identity/pg-store.js";
 import { ResendMailer, resendConfig } from "./identity/resend-mailer.js";
@@ -412,10 +413,12 @@ export async function buildServer(
     const app = await createServer({
       claims,
       ...(config.passwordSignIn && {
-        passwordSignIn:
-          config.ownerEmail === undefined
+        passwordSignIn: {
+          throttle: new PostgresPasswordThrottleStore(pool, config.secret),
+          ...(config.ownerEmail === undefined
             ? {}
-            : { ownerEmail: config.ownerEmail },
+            : { ownerEmail: config.ownerEmail }),
+        },
       }),
       images,
       voters: new PostgresVoterStore(pool),

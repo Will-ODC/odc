@@ -3,7 +3,7 @@
 The Pulse server. A community votes on a question and sees the result.
 
 Anyone can vote without an account. Signing in uses a link sent by email.
-ADR-0052 password sign-up is available behind a switch that defaults off. The
+ADR-0052 password sign-up and sign-in are available behind a switch that defaults off. The
 email's domain decides which community, if any, you belong to (ADR-0030). A
 vote made while signed in is **confirmed**. Results show all votes and, beside
 them, confirmed votes counted once per person (ADR-0040).

@@ -265,6 +265,44 @@ With the switch off, pending sign-up links redeem as ordinary links and
 their pending password is discarded. Ordinary links work across browsers
 with either switch setting.
 
+### Planned — not served in production: `POST /api/sign-in/password` (ADR-0052)
+
+With `PULSE_PASSWORD_SIGN_IN=on`, send JSON `{ "email": "…", "password": "…" }`
+with the configured web Origin. Every response uses `Cache-Control: no-store`.
+With the switch off the route returns 404.
+
+The route allows 20 requests per client IP per 15 minutes. After the Origin
+and body checks, it reserves an attempt for the normalized address. The
+address limit is shared across API instances using the same database and
+applies to every address. Five attempts in a fixed 15-minute window pause
+password sign-in for 15 minutes. Twenty attempts in a fixed 24-hour window
+pause it until that window expires. A full shared hash queue refunds the
+reserved attempt. Ordinary emailed links remain available during either
+pause and when the queue is full.
+
+Success returns `200` with `{ status: "signed_in", voter, firstTime: false }`
+using the same voter shape and session cookie as link redemption. It clears
+the address's throttle, upgrades the stored hash if due, and confirms this
+browser's ballots just as link redemption does. The session uses the
+generation read together with the password hash before verification. If that
+generation advances during verification, the returned cookie is already revoked.
+
+| Status | Error                                    | Meaning                                                                                      |
+| ------ | ---------------------------------------- | -------------------------------------------------------------------------------------------- |
+| 400    | `bad_request`, `invalid_email`           | Missing or invalid JSON fields, wrong content type, or invalid address                       |
+| 401    | `invalid_credentials`                    | Unknown or unconfirmed address, account without a password, wrong password, or owner account |
+| 403    | `origin_not_allowed`                     | Missing or foreign Origin                                                                    |
+| 404    | `not_found`                              | Password sign-in is off                                                                      |
+| 413    | `body_too_large`                         | Request exceeds the body limit                                                               |
+| 429    | `too_many_requests`, `too_many_attempts` | Per-IP limit or per-address pause                                                            |
+| 503    | `busy`                                   | Shared hash queue is full                                                                    |
+| 500    | `server_error`                           | Unexpected fault                                                                             |
+
+Every credential refusal performs one verification and returns the same
+message: “That email and password do not match. If you have just created an
+account, confirm it from the email we sent first.” The owner signs in by email
+link. Logs record the outcome without the address, password, hash or account ID.
+
 ### `GET /api/sign-in/redeem?token=…`
 
 Reports whether a link is still good. **Consumes nothing.** Mail scanners and

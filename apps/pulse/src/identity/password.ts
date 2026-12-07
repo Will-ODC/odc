@@ -537,6 +537,10 @@ export interface PasswordHasher {
    * gate; throws `HashGateFullError` when it is full.
    */
   verify(password: string, stored: string | null): Promise<boolean>;
+  /** Admit sign-in before its lookup. Await all hashing inside the slot. */
+  withSlot<T>(
+    work: (slot: Pick<PasswordHasher, "hash" | "verify">) => Promise<T>,
+  ): Promise<T>;
   /**
    * Whether `verify` would really check against `stored`: a well-formed
    * scrypt string whose cost lies between `SCRYPT_FLOOR` and
@@ -615,34 +619,47 @@ export function createPasswordHasher(
     return made;
   };
 
-  return {
-    hash(password) {
+  const slot: Pick<PasswordHasher, "hash" | "verify"> = {
+    async hash(password) {
       if (!hashableInput(password)) {
-        return Promise.reject(new UnusablePasswordInputError());
+        throw new UnusablePasswordInputError();
       }
-      return gate.run(async () => {
-        const salt = randomBytes(SALT_BYTES);
-        const key = await derive(password, salt, params, KEY_BYTES);
-        return encodeHash(params, salt, key);
-      });
+      const salt = randomBytes(SALT_BYTES);
+      const key = await derive(password, salt, params, KEY_BYTES);
+      return encodeHash(params, salt, key);
     },
 
-    verify(password, stored) {
+    async verify(password, stored) {
       // A stored hash this build will not run, and an input no password
       // could be, are never verified: they cost one hash against the dummy
       // and never match (equal work). `supports` tells a caller which.
       const usable = hashableInput(password);
       const real = stored !== null && usable ? readable(stored) : undefined;
-      return gate.run(async () => {
-        const target = real ?? (await dummyHash());
-        const key = await derive(
-          usable ? password : "",
-          target.salt,
-          target.params,
-          target.key.length,
-        );
-        return timingSafeEqual(key, target.key) && real !== undefined;
-      });
+      const target = real ?? (await dummyHash());
+      const key = await derive(
+        usable ? password : "",
+        target.salt,
+        target.params,
+        target.key.length,
+      );
+      return timingSafeEqual(key, target.key) && real !== undefined;
+    },
+  };
+
+  return {
+    hash(password) {
+      if (!hashableInput(password)) {
+        return Promise.reject(new UnusablePasswordInputError());
+      }
+      return gate.run(() => slot.hash(password));
+    },
+
+    verify(password, stored) {
+      return gate.run(() => slot.verify(password, stored));
+    },
+
+    withSlot(work) {
+      return gate.run(() => work(slot));
     },
 
     supports(stored) {

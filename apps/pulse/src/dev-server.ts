@@ -31,11 +31,13 @@ import { ConsoleMailer } from "./identity/mailer.js";
 import {
   PostgresClaimStore,
   PostgresDomainSource,
+  PostgresPasswordThrottleStore,
   PostgresVoterStore,
   allowDomain,
 } from "./identity/pg-store.js";
 import {
   InMemoryClaimStore,
+  InMemoryPasswordThrottleStore,
   InMemoryVoterStore,
   type ClaimStore,
   type VoterStore,
@@ -423,10 +425,12 @@ export async function buildDevServer(
     const app = await createServer({
       claims,
       ...(config.passwordSignIn && {
-        passwordSignIn:
-          config.ownerEmail === undefined
-            ? {}
-            : { ownerEmail: config.ownerEmail },
+        passwordSignIn: {
+          throttle: pool
+            ? new PostgresPasswordThrottleStore(pool, config.secret)
+            : new InMemoryPasswordThrottleStore(config.secret),
+          ...creationOptions,
+        },
       }),
       voters: storage.voters,
       votes: storage.votes,
