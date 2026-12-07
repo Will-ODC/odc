@@ -96,6 +96,7 @@ export function voterStoreConformance(
         const store = await fresh(t);
         const password = { hash: "hash-1", setAt: AT };
         await store.create(voter(), email(), password);
+        assert.equal(await store.getPasswordWithGeneration(null), undefined);
         const snapshot = await store.getPasswordWithGeneration("voter-1");
         await store.advanceSessionGeneration("voter-1");
         assert.deepEqual(snapshot, { ...password, sessionGeneration: 0 });

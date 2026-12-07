@@ -430,7 +430,22 @@ test("a shared full hash gate refuses before account lookup and refunds the fift
     await active;
   }
   assert.equal((await h.signIn()).statusCode, 401);
-  assert.equal((await h.signIn()).json().error, "too_many_attempts");
+
+  const heldAgain = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const activeAgain = h.gate.run(() => heldAgain);
+  const enterGate = t.mock.method(h.gate, "run");
+  try {
+    assert.equal(h.gate.active, h.gate.maxConcurrent);
+    const paused = await h.signIn();
+    assert.equal(paused.statusCode, 429);
+    assert.equal(paused.json().error, "too_many_attempts");
+    assert.equal(enterGate.mock.callCount(), 0);
+  } finally {
+    release();
+    await activeAgain;
+  }
   assert.equal(h.verify.mock.callCount(), 5);
   assert.equal(h.hash.mock.callCount(), 0);
 });

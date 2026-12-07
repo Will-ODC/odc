@@ -660,6 +660,7 @@ export function createPasswordHasher(
 
     withSlot(work) {
       return gate.run(async () => {
+        // The guard rejects hash/verify calls after release. Await all hashing in the callback because started work keeps running.
         let active = true;
         try {
           return await work({
