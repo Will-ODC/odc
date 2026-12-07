@@ -39,7 +39,7 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   ADR-0051 step 2 merged (#757).
   Anonymous or public-vote polls: ADR-0048 steps 1-4a merged, 4b waits on 4a
   being live. A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
-  an ADR-0050 amendment first. No ODC core work for now (operator, 2026-11-30).
+  an ADR-0050 amendment first. ODC core work resumed (operator, 2026-12-06); Claude orchestrates and reviews, Codex and Antigravity implement.
   → `memory/pulse.md`
 
 ## Load order
