@@ -54,9 +54,10 @@ describe("asking for a link", () => {
     const requestLink = vi.fn(() => Promise.resolve(SERVER_SENT));
     render(<App api={stubApi({ requestLink })} route={routeFrom(path)} />);
 
+    const email = await screen.findByLabelText("Your email");
     expect(screen.queryByRole("checkbox", optIn)).toBeNull();
 
-    await userEvent.type(field(), "jo@student.ubc.ca");
+    await userEvent.type(email, "jo@student.ubc.ca");
     await userEvent.click(go());
 
     expect(requestLink).toHaveBeenCalledExactlyOnceWith(
@@ -70,7 +71,10 @@ describe("asking for a link", () => {
     const api = stubApi({ requestLink });
     const { rerender } = render(<App api={api} route={pollSignIn} />);
 
-    await userEvent.type(field(), "jo@student.ubc.ca");
+    await userEvent.type(
+      await screen.findByLabelText("Your email"),
+      "jo@student.ubc.ca",
+    );
     await userEvent.click(screen.getByRole("checkbox", optIn));
     rerender(<App api={api} route={routeFrom("/sign-in")} />);
     await userEvent.click(go());
@@ -89,7 +93,10 @@ describe("asking for a link", () => {
     const requestLink = vi.fn(() => Promise.resolve(SERVER_SENT));
     render(<App api={stubApi({ requestLink })} route={pollSignIn} />);
 
-    await userEvent.type(field(), "jo@student.ubc.ca");
+    await userEvent.type(
+      await screen.findByLabelText("Your email"),
+      "jo@student.ubc.ca",
+    );
     await userEvent.click(go());
 
     expect(requestLink).toHaveBeenCalledWith("jo@student.ubc.ca", false);
@@ -529,7 +536,7 @@ describe("when the address belongs to more than one community", () => {
     const requestLink = asksThenSends();
     render(<App api={stubApi({ requestLink })} route={pollSignIn} />);
     const user = userEvent.setup();
-    await user.type(field(), "jo@ubc.ca");
+    await user.type(await screen.findByLabelText("Your email"), "jo@ubc.ca");
     await user.tab();
     expect(document.activeElement).toBe(screen.getByRole("checkbox", optIn));
     await user.keyboard(" ");

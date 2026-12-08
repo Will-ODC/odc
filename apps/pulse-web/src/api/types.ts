@@ -281,8 +281,20 @@ export interface PulseApi {
    * can ask the person before it signs them in (#681).
    */
   checkLink(token: string): Promise<string>;
+  signInProviders(signal?: AbortSignal): Promise<{ password: boolean }>;
+  signInWithPassword(
+    email: string,
+    password: string,
+    proofEmailsOptIn: boolean,
+  ): Promise<void>;
+  signUp(
+    email: string,
+    password: string,
+    proofEmailsOptIn: boolean,
+    community?: string,
+  ): Promise<RequestLinkResult>;
   /** Redeem the token from the emailed link. Spends it and signs in. */
-  redeem(token: string): Promise<Me>;
+  redeem(token: string): Promise<RedeemedVoter>;
   me(): Promise<Me | null>;
   /**
    * Sign out everywhere, not only in this browser: every session issued before
@@ -311,6 +323,9 @@ export interface PulseApi {
   createPoll(key: string, request: NewPollRequest): Promise<Poll>;
   uploadPicture(file: File, signal: AbortSignal): Promise<string>;
 }
+
+/** The owner can confirm their email, but the pending password is discarded. */
+export type RedeemedVoter = Me & { password?: "owner" };
 
 /** One community an address may sign in to. Mirrors the server's entry. */
 export interface CommunityChoice {

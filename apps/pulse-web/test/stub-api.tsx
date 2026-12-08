@@ -113,6 +113,9 @@ export function stubApi(over: Partial<PulseApi> = {}): PulseApi {
         related: [],
       } satisfies SuggestResult),
     requestLink: unused("requestLink"),
+    signInProviders: async () => ({ password: false }),
+    signInWithPassword: unused("signInWithPassword"),
+    signUp: unused("signUp"),
     checkLink: unused("checkLink"),
     redeem: unused("redeem"),
     // Nobody signed in: what the server says to a browser with no session.

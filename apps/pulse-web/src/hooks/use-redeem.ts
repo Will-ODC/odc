@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Me, PulseApi } from "../api/types.js";
+import type { PulseApi, RedeemedVoter } from "../api/types.js";
 import { ApiError } from "../api/types.js";
 import type { ViewData } from "./view-data.js";
 
@@ -12,8 +12,9 @@ import type { ViewData } from "./view-data.js";
  */
 export type RedeemView =
   | ViewData<{ email: string; signingIn: boolean }>
-  | { status: "signedIn"; me: Me }
-  | { status: "lost"; email: string };
+  | { status: "signedIn"; me: RedeemedVoter }
+  | { status: "lost"; email: string }
+  | { status: "wrongDevice"; message: string };
 
 /**
  * Read the link on arrival; spend it only when the person says so.
@@ -102,7 +103,16 @@ function unanswered(err: unknown): boolean {
   return !(err instanceof ApiError) || err.status === 0;
 }
 
-function failure(err: unknown): ViewData<never> {
+function failure(
+  err: unknown,
+): Extract<RedeemView, { status: "wrongDevice" }> | ViewData<never> {
+  if (
+    err instanceof ApiError &&
+    err.status === 409 &&
+    err.code === "open_on_signup_device"
+  ) {
+    return { status: "wrongDevice", message: err.message };
+  }
   /*
    * A link that is spent, expired or not ours is `empty`: it is an answer
    * about the link rather than a fault, and the server's own sentence already

@@ -39,6 +39,7 @@ In production, nginx serves the page on port 8080 over IPv4 and IPv6 and sends
 | `/profile`             | Create, update, hide or share the signed-in member's public profile.   |
 | `/u/<publicId>`        | A public member profile, or unavailable if it is absent or hidden.     |
 | `/trust`               | "How votes count": a short guide to counting and its limits.           |
+| `/sign-in`             | Sign in by email link or, when enabled, with a password.               |
 | `/sign-in?token=…`     | Confirm the email address to sign in, then return to where you were.   |
 | `/preview/chat`        | A prototype with sample data only.                                     |
 
@@ -59,6 +60,15 @@ It never resends the redemption on its own. The same
 sign-in and redemption flow runs locally and in production; local mail is
 captured instead of delivered. Startup and reset scenarios are documented in
 [the API README](../pulse/README.md#run-it-on-your-computer).
+
+To test password sign-up and sign-in locally, start the API with
+`PULSE_PASSWORD_SIGN_IN=on pnpm --filter @odc/pulse dev` and open
+`http://localhost:5173/sign-in` on the web dev server. Choose **Create an
+account**, then use **Open local mailbox** and confirm the link in the same
+browser. After signing out, sign back in with the password. Open the link in
+a separate browser profile before confirming to see the same-browser recovery
+page. The owner account continues to sign in by email link. If the switch is
+off or the provider check fails, `/sign-in` opens the email-link form.
 
 The vote page, sign-in and question creation call the API. Each question opens
 with its voting popout expanded at the bottom right, on phone and desktop.
