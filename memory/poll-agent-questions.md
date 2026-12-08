@@ -12,12 +12,6 @@ words, simple, concise, and immediately understandable.
 
 ### UI & Conversation Experience
 
-- **Q-001** (`confirm-card-style`) — How should the voter confirm the agent's picked category?
-  - `(Recommended)` Inline card with Confirm / Edit buttons
-  - Reply "yes" in chat
-  - Either button or chat reply
-  - _Active MVP default:_ Inline card with Confirm / Edit buttons
-
 - **Q-002** (`show-options-upfront`) — Should poll choices be visible before the user types?
   - `(Recommended)` Hide choices until agent categorizes
   - Show choices as a subtle list
@@ -80,6 +74,30 @@ words, simple, concise, and immediately understandable.
   - Expandable "Why?" toggle
   - _Active MVP default:_ One-sentence summary on confirm card
 
+- **Q-019** (`tie-breaker-behavior`) — When a voter mentions two options equally, what should happen?
+  - `(Recommended)` Ask which matters more
+  - Show both choices to pick
+  - Count under Other / Unsure
+  - _Active MVP default:_ Ask which matters more
+
+- **Q-020** (`revise-keeps-context`) — If a voter taps Edit on the confirm card, what should happen?
+  - `(Recommended)` Ask what to adjust in chat
+  - Show all categories to pick
+  - Restart the poll chat
+  - _Active MVP default:_ Ask what to adjust in chat
+
+- **Q-021** (`llm-error-fallback`) — If the AI service fails mid-chat, what should the voter see?
+  - `(Recommended)` Retry button with short notice
+  - Switch to manual option picker
+  - Pause until service returns
+  - _Active MVP default:_ Retry button with short notice
+
+- **Q-022** (`post-vote-screen`) — Right after confirming a vote, what should appear next?
+  - `(Recommended)` Confirmation + live results
+  - Confirmation only, tap for results
+  - Confirmation + next poll button
+  - _Active MVP default:_ Confirmation + live results
+
 ### Voting Rules & Tallies
 
 - **Q-012** (`vote-change`) — Can a voter change their vote after confirming?
@@ -130,4 +148,4 @@ words, simple, concise, and immediately understandable.
 
 ## Decided
 
-_No decisions recorded yet. Run `/poll` to start voting on open questions._
+- **Q-001** (`confirm-card-style`, 2026-12-07) — **Inline card with Confirm / Edit buttons** _(matches active MVP default; operator note: ideally style as close to the native options popup interface as possible, inline is fine for MVP)_
