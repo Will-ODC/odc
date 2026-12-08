@@ -194,23 +194,6 @@
   box-shadow: none;
   background: transparent;
 }
-.vote-card__info {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  inline-size: calc(var(--step) * 3);
-  block-size: calc(var(--step) * 3);
-  border: var(--hairline) solid var(--line);
-  border-radius: var(--r-pill);
-  color: var(--ink-soft);
-  font-size: var(--t-small);
-  font-style: normal;
-  text-decoration: none;
-}
-.vote-card__info:hover {
-  background: var(--hover);
-}
 
 /* The phone version (#482): answers and buttons sized for a thumb. */
 @media (max-width: 699px) {
@@ -277,7 +260,7 @@
   background: var(--hover);
 }
 
-/* The results card's footer: How votes count on the left, navigation on the right. */
+/* The results card's footer holds vote actions and navigation. */
 .vote-card--results .vote-card__actions {
   margin-top: calc(var(--step) * 1.5);
 }
@@ -310,9 +293,6 @@
 @media (max-width: 699px) {
   .vote-card__signin {
     min-height: var(--touch);
-  }
-  .vote-card__info {
-    margin: calc((var(--touch) - var(--step) * 3) / 2);
   }
 }
 

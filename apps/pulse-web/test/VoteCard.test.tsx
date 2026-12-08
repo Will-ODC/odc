@@ -292,7 +292,7 @@ describe("status", () => {
       screen.queryByRole("button", { name: "Change my answer" }),
     ).toBeNull();
   });
-  it("links to the trust page once a vote is counted, in a new tab", () => {
+  it("places the trust link inline with the empty result", () => {
     render(
       <VoteCard
         {...base}
@@ -307,12 +307,34 @@ describe("status", () => {
     expect(link.getAttribute("href")).toBe("/trust");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toContain("noopener");
+    expect(link.parentElement).toBe(
+      screen.getByText("Nobody has answered yet."),
+    );
   });
   it("offers no trust link before a vote is counted", () => {
     render(<VoteCard {...base} trustHref="/trust" />);
     expect(screen.queryByRole("link")).toBeNull();
   });
-  it("tabs from Change my answer to the info link, then Next question", async () => {
+  it("keeps the info link inline with the message when results fail", () => {
+    render(
+      <VoteCard
+        {...base}
+        trustHref="/trust"
+        status={{ kind: "answered", changed: false, results: results() }}
+        resultsProblem={{
+          message: "Results are not available.",
+          onRetry: vi.fn(),
+        }}
+      />,
+    );
+    const message = screen.getByText("Results are not available.");
+    expect(message.parentElement?.lastChild).toBe(
+      screen.getByRole("link", {
+        name: "How votes count (opens in a new tab)",
+      }),
+    );
+  });
+  it("tabs from the inline info link to Change my answer, then Next question", async () => {
     const user = userEvent.setup();
     render(
       <VoteCard
@@ -328,11 +350,13 @@ describe("status", () => {
       />,
     );
     expect(screen.getAllByRole("link")).toHaveLength(1);
-    button("Change my answer").focus();
+    screen.getByRole("group", { name: "How people answered" }).focus();
     await user.tab();
     expect(document.activeElement).toBe(
       screen.getByRole("link", { name: /How votes count/ }),
     );
+    await user.tab();
+    expect(document.activeElement).toBe(button("Change my answer"));
     await user.tab();
     expect(document.activeElement).toBe(button("Next question"));
   });
@@ -455,11 +479,13 @@ it.each([
     expect(next.textContent).toBe("Next question ›");
     expect(next.querySelector('[aria-hidden="true"]')?.textContent).toBe(" ›");
     expect(next.className).toBe("vote-card__next");
-    // In the row beside the "i" link, last, and not a block of its own.
+    // Next ends the action row. The info link belongs to the results text.
     const row = next.parentElement;
     expect(row?.className).toBe("vote-card__actions");
     expect(row?.lastElementChild).toBe(next);
-    expect(row?.querySelector(".vote-card__info")).toBeTruthy();
+    expect(
+      row?.contains(screen.getByRole("link", { name: /How votes count/ })),
+    ).toBe(false);
     expect(container.querySelector("div.vote-card__next")).toBeNull();
     next.focus();
     await userEvent.setup().keyboard("{Enter}");

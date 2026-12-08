@@ -11,8 +11,8 @@ import type { Confirmation } from "../flow/vote-card.js";
 import { Button } from "./Button.js";
 import { ClosedNotice } from "./ClosedNotice.js";
 import { QuestionPager, type MyVotesNavigation } from "./QuestionPager.js";
-import { ResultsPanel } from "./ResultsPanel.js";
-import { ViewState } from "./ViewState.js";
+import { ResultsInfoLink, ResultsPanel } from "./ResultsPanel.js";
+import "./ViewState.css";
 import "./VoteCard.css";
 
 const dismissIcon = (
@@ -293,35 +293,25 @@ export function VoteCard({
   }
 
   // What to do next: a quiet "Next question" at the end of the row (#554).
-  const actions = (
-    <div className="vote-card__actions">
-      {onChangeAnswer && !inPage ? (
-        <button type="button" onClick={onChangeAnswer}>
-          Change my answer
-        </button>
-      ) : null}
-      {answerActions}
-      {trustHref ? (
-        <a
-          className="vote-card__info"
-          href={trustHref}
-          aria-label="How votes count (opens in a new tab)"
-          title="How votes count"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <span aria-hidden="true">i</span>
-        </a>
-      ) : null}
-      {myVotesNavigation ? (
-        <QuestionPager navigation={myVotesNavigation} />
-      ) : onNext ? (
-        <button type="button" className="vote-card__next" onClick={onNext}>
-          Next question<span aria-hidden="true"> ›</span>
-        </button>
-      ) : null}
-    </div>
-  );
+  const changeFromActions = onChangeAnswer && !inPage;
+  const actions =
+    changeFromActions || answerActions || myVotesNavigation || onNext ? (
+      <div className="vote-card__actions">
+        {changeFromActions ? (
+          <button type="button" onClick={onChangeAnswer}>
+            Change my answer
+          </button>
+        ) : null}
+        {answerActions}
+        {myVotesNavigation ? (
+          <QuestionPager navigation={myVotesNavigation} />
+        ) : onNext ? (
+          <button type="button" className="vote-card__next" onClick={onNext}>
+            Next question<span aria-hidden="true"> ›</span>
+          </button>
+        ) : null}
+      </div>
+    ) : null;
 
   if (collapsed) {
     return (
@@ -469,12 +459,20 @@ export function VoteCard({
                 ref={panel}
                 tabIndex={-1}
               >
-                <ViewState
-                  data={{ status: "error", message: resultsProblem.message }}
-                  onRetry={resultsProblem.onRetry}
-                >
-                  {() => null}
-                </ViewState>
+                <div className="viewstate">
+                  <p>
+                    <span role="status">{resultsProblem.message}</span>
+                    {trustHref ? <ResultsInfoLink href={trustHref} /> : null}
+                  </p>
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    type="button"
+                    onClick={resultsProblem.onRetry}
+                  >
+                    Try again
+                  </Button>
+                </div>
               </div>
             ) : (
               <ResultsPanel
@@ -483,6 +481,7 @@ export function VoteCard({
                 yourChoices={picked}
                 panelRef={panel}
                 publicVotes={publicVotes}
+                trustHref={trustHref}
                 {...(resultsHidden !== undefined && onResultsHidden
                   ? { hidden: resultsHidden, onHiddenChange: onResultsHidden }
                   : {})}
