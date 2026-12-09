@@ -9,6 +9,7 @@ import {
   takeReturn,
 } from "./flow/sign-in-return.js";
 import { AppShell } from "./components/AppShell.js";
+import { OwnerNoticeContext } from "./components/owner-notice.js";
 import { SiteBanner } from "./components/SiteBanner.js";
 import { usePageBanner } from "./hooks/use-page-banner.js";
 import { useRoute } from "./hooks/use-route.js";
@@ -97,7 +98,7 @@ export function App({
     announceSignIn(store);
     const to = takeReturn(store);
     setRestoreDraft(to?.kind === "newPoll");
-    setAnnounced("Signed in");
+    setAnnounced(notice ? `Signed in. ${notice}` : "Signed in");
     const destination = to ?? { kind: "conversation", pollId: LANDS_ON };
     setOwnerNotice(
       notice ? { message: notice, path: pathOf(destination) } : null,
@@ -110,12 +111,9 @@ export function App({
       <p className="visually-hidden" role="status">
         {announced}
       </p>
-      {ownerNotice ? (
-        <p className="auth__note" role="status">
-          {ownerNotice.message}
-        </p>
-      ) : null}
-      {screenFor()}
+      <OwnerNoticeContext value={ownerNotice?.message ?? null}>
+        {screenFor()}
+      </OwnerNoticeContext>
     </>
   );
 

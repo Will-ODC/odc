@@ -64,7 +64,7 @@ export function usePasswordAuth(
 
     try {
       if (mode === "signIn") {
-        await api.signInWithPassword(email, password, optIn);
+        await api.signInWithPassword(email, password);
         if (live.current) onSignedIn();
         return;
       }

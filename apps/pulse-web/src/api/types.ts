@@ -282,11 +282,7 @@ export interface PulseApi {
    */
   checkLink(token: string): Promise<string>;
   signInProviders(signal?: AbortSignal): Promise<{ password: boolean }>;
-  signInWithPassword(
-    email: string,
-    password: string,
-    proofEmailsOptIn: boolean,
-  ): Promise<void>;
+  signInWithPassword(email: string, password: string): Promise<void>;
   signUp(
     email: string,
     password: string,

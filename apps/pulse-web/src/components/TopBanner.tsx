@@ -1,4 +1,6 @@
+import { useContext } from "react";
 import type { ReactNode, RefObject } from "react";
+import { OwnerNoticeContext } from "./owner-notice.js";
 import { SiteNavigation } from "./SiteNavigation.js";
 import { AccountMenu } from "./AccountMenu.js";
 import "./TopBanner.css";
@@ -35,6 +37,7 @@ export function TopBanner({
   accountTriggerRef?: RefObject<HTMLButtonElement | null>;
   signInRef?: RefObject<HTMLAnchorElement | null>;
 }) {
+  const ownerNotice = useContext(OwnerNoticeContext);
   const mark = (
     <>
       <i aria-hidden="true" />
@@ -80,6 +83,9 @@ export function TopBanner({
           <span className="banner__account-space" aria-hidden="true" />
         )}
       </span>
+      {ownerNotice ? (
+        <p className="banner__owner-notice">{ownerNotice}</p>
+      ) : null}
     </div>
   );
 }

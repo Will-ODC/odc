@@ -3,6 +3,7 @@ import type { CommunityChoice } from "../api/types.js";
 import { Button } from "./Button.js";
 import { Choice } from "./Choice.js";
 import { ScreenFrame } from "./ScreenFrame.js";
+import "../screens/SignIn.css";
 
 /**
  * Which community, when an address belongs to more than one (P2, ADR-0023).
@@ -109,8 +110,7 @@ export function ChooseCommunity({
           variant="primary"
           className="signin__go"
           type="submit"
-          disabled={!signingUp && sending}
-          aria-disabled={signingUp && sending ? true : undefined}
+          aria-disabled={sending || undefined}
         >
           {sending ? "Sending…" : sendLabel}
         </Button>

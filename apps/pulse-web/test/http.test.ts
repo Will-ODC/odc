@@ -767,7 +767,6 @@ describe("password authentication", () => {
     await new HttpPulseApi().signInWithPassword(
       "sam@example.org",
       " maple-river-bench ",
-      false,
     );
     expect(calls[0]).toMatchObject({
       url: "/api/sign-in/password",
@@ -777,7 +776,6 @@ describe("password authentication", () => {
         body: JSON.stringify({
           email: "sam@example.org",
           password: " maple-river-bench ",
-          proofEmailsOptIn: false,
         }),
       },
     });

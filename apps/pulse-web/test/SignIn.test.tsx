@@ -608,7 +608,9 @@ describe("when the address belongs to more than one community", () => {
     await userEvent.click(screen.getByRole("button", { name: "Send my link" }));
 
     const sending = screen.getByRole("button", { name: "Sending…" });
-    expect((sending as HTMLButtonElement).disabled).toBe(true);
+    expect((sending as HTMLButtonElement).disabled).toBe(false);
+    expect(sending.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(sending);
     // Disabled by the fieldset, which `.disabled` on the input does not report.
     expect(screen.getByLabelText("ubc-staff").matches(":disabled")).toBe(true);
     expect(

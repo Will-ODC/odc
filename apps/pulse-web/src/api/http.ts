@@ -89,15 +89,10 @@ export class HttpPulseApi implements PulseApi {
     return { password };
   }
 
-  async signInWithPassword(
-    email: string,
-    password: string,
-    proofEmailsOptIn: boolean,
-  ): Promise<void> {
+  async signInWithPassword(email: string, password: string): Promise<void> {
     const body = await this.#send<unknown>("POST", "/sign-in/password", {
       email,
       password,
-      proofEmailsOptIn,
     });
     if (stringField(body, "status") !== "signed_in")
       throw new ApiError(200, "pulse sent a response the app couldn't read.");

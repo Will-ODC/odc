@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
@@ -20,6 +20,8 @@ const UNREACHABLE =
   "We could not reach Pulse. Check your connection and try again.";
 const BUSY = "Too many people are signing in. Try again in a moment.";
 const INVALID_EMAIL = "That does not look like an email address.";
+const EMAIL_ONLY = /There is no password to make up/;
+const OWNER_NOTICE = "The owner account signs in with an emailed link.";
 const ME: Me = { id: "voter1", email: ADDRESS, community: "general" };
 const sent = { status: "sent", message: SENT } as const;
 const enabled = (over: Partial<PulseApi> = {}) =>
@@ -27,6 +29,7 @@ const enabled = (over: Partial<PulseApi> = {}) =>
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   localStorage.clear();
   history.replaceState(null, "", "/");
 });
@@ -68,27 +71,62 @@ describe("finding the enabled sign-in options", () => {
     expect(screen.queryByLabelText("Password")).toBeNull();
   });
 
-  it.each(["switched off", "unreachable"])(
-    "uses the email-link form when %s",
-    async (state) => {
-      const providers = vi.fn(async () => {
-        if (state === "unreachable") throw new ApiError(0, UNREACHABLE);
-        return { password: false };
-      });
-      const requestLink = vi.fn(async () => ({ status: "sent" }) as const);
-      entry(stubApi({ signInProviders: providers, requestLink }));
-      expect(await heading("Sign in with your email")).toBe(
-        document.activeElement,
-      );
-      expect(screen.queryByLabelText("Password")).toBeNull();
-      const user = userEvent.setup();
-      await user.tab();
-      expect(document.activeElement).toBe(email("Your email"));
-      await user.keyboard(ADDRESS + "{Enter}");
-      expect(requestLink).toHaveBeenCalledExactlyOnceWith(ADDRESS, false);
-      expect(providers).toHaveBeenCalledTimes(1);
-    },
-  );
+  it("uses the email-link form with its original focus when passwords are off", async () => {
+    const requestLink = vi.fn(async () => ({ status: "sent" }) as const);
+    entry(stubApi({ requestLink }));
+    await heading("Sign in with your email");
+    expect(document.activeElement).toBe(document.body);
+    expect(screen.getByText(EMAIL_ONLY)).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Back to sign in" }),
+    ).toBeNull();
+    const user = userEvent.setup();
+    await user.tab();
+    expect(document.activeElement).toBe(email("Your email"));
+    await user.keyboard(ADDRESS + "{Enter}");
+    expect(requestLink).toHaveBeenCalledExactlyOnceWith(ADDRESS, false);
+  });
+
+  it("shows a provider error and checks again on retry", async () => {
+    const providers = vi
+      .fn<PulseApi["signInProviders"]>()
+      .mockRejectedValueOnce(new ApiError(0, UNREACHABLE))
+      .mockResolvedValueOnce({ password: true });
+    entry(stubApi({ signInProviders: providers }));
+    await screen.findByText(UNREACHABLE);
+    expect(screen.queryByLabelText("Your email")).toBeNull();
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    await userEvent.click(button("Try again"));
+    expect(await heading("Sign in to Pulse")).toBe(document.activeElement);
+    expect(providers).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts the provider check after eight seconds and ignores its late result", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let resolveFirst!: (result: { password: boolean }) => void;
+    const first = new Promise<{ password: boolean }>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const providers = vi
+      .fn<PulseApi["signInProviders"]>()
+      .mockReturnValueOnce(first)
+      .mockResolvedValueOnce({ password: false });
+    entry(stubApi({ signInProviders: providers }));
+    const signal = providers.mock.calls[0]?.[0];
+    act(() => vi.advanceTimersByTime(7_999));
+    expect(signal?.aborted).toBe(false);
+    expect(screen.getByRole("status").textContent).toBe("Loading…");
+    act(() => vi.advanceTimersByTime(1));
+    expect(signal?.aborted).toBe(true);
+    expect(screen.getByRole("status").textContent).toBe(UNREACHABLE);
+    await act(() => resolveFirst({ password: true }));
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    expect(screen.queryByLabelText("Your email")).toBeNull();
+    vi.useRealTimers();
+    await userEvent.click(button("Try again"));
+    expect(await heading("Sign in with your email")).toBeTruthy();
+    expect(providers).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("password sign-in", () => {
@@ -121,7 +159,6 @@ describe("password sign-in", () => {
     expect(signInWithPassword).toHaveBeenCalledExactlyOnceWith(
       ADDRESS,
       PASSWORD,
-      false,
     );
     expect(screen.queryByRole("checkbox", { name: OPT_IN })).toBeNull();
   });
@@ -135,8 +172,10 @@ describe("password sign-in", () => {
     expect(screen.queryByText(INVALID_EMAIL)).toBeNull();
     await user.tab();
     expect(screen.getByRole("alert").textContent).toBe(INVALID_EMAIL);
+    await user.click(button("Show password"));
     await user.click(button("Sign in"));
     expect(document.activeElement).toBe(email());
+    expect(password().type).toBe("password");
     expect(signInWithPassword).not.toHaveBeenCalled();
   });
 
@@ -181,10 +220,12 @@ describe("password sign-in", () => {
       const user = userEvent.setup();
       await heading("Sign in to Pulse");
       await fill(user);
+      await user.click(button("Show password"));
       await user.click(button("Sign in"));
       expect((await screen.findByRole("alert")).textContent).toBe(message);
       expect(email().value).toBe(ADDRESS);
       expect(password().value).toBe(PASSWORD);
+      expect(password().type).toBe("password");
       expect(email().getAttribute("aria-invalid")).toBe(
         String(code === "invalid_email"),
       );
@@ -195,6 +236,9 @@ describe("password sign-in", () => {
           document.activeElement,
         );
         expect(email("Your email").value).toBe(ADDRESS);
+        expect(screen.queryByText(EMAIL_ONLY)).toBeNull();
+        await user.click(button("Back to sign in"));
+        expect(await heading("Sign in to Pulse")).toBe(document.activeElement);
       } else {
         expect(button(FALLBACK)).toBeTruthy();
       }
@@ -208,6 +252,7 @@ describe("password sign-in", () => {
     await heading("Sign in to Pulse");
     await user.type(email(), ADDRESS);
     await user.click(button(FALLBACK));
+    expect(screen.queryByText(EMAIL_ONLY)).toBeNull();
     await user.click(screen.getByRole("checkbox", { name: OPT_IN }));
     await user.click(button("Continue"));
     expect(requestLink).toHaveBeenCalledExactlyOnceWith(ADDRESS, true);
@@ -230,7 +275,7 @@ describe("password sign-in", () => {
     const user = userEvent.setup();
     await heading("Sign in to Pulse");
     await fill(user);
-    await user.click(screen.getByRole("checkbox", { name: OPT_IN }));
+    expect(screen.queryByRole("checkbox", { name: OPT_IN })).toBeNull();
     await user.click(button("Sign in"));
     expect(await screen.findByText("Signed in")).toBeTruthy();
     expect(history.state).toBeNull();
@@ -240,7 +285,6 @@ describe("password sign-in", () => {
     expect(signInWithPassword).toHaveBeenCalledExactlyOnceWith(
       ADDRESS,
       PASSWORD,
-      true,
     );
   });
 });
@@ -322,6 +366,7 @@ describe("password sign-up", () => {
       const alert = await screen.findByRole("alert");
       expect(alert.textContent).toBe(message);
       expect(password().getAttribute("aria-invalid")).toBe("true");
+      expect(document.activeElement).toBe(password());
       expect(password().getAttribute("aria-describedby")?.split(" ")).toContain(
         alert.id,
       );
@@ -332,6 +377,13 @@ describe("password sign-up", () => {
     [503, "busy", BUSY],
     [409, undefined, "Try again."],
     [0, undefined, UNREACHABLE],
+    [400, "invalid_email", INVALID_EMAIL],
+    [
+      429,
+      "too_many_requests",
+      "Too many tries just now. Try again a little later.",
+    ],
+    [503, "send_failed", "We could not send that email just now. Try again."],
   ] as const)(
     "allows retry after a %i %s failure",
     async (status, code, message) => {
@@ -350,7 +402,23 @@ describe("password sign-up", () => {
       await signUp(user);
       await fill(user);
       await user.click(button("Create an account"));
-      expect((await screen.findByRole("alert")).textContent).toBe(message);
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe(message);
+      expect(email().getAttribute("aria-invalid")).toBe(
+        String(code === "invalid_email"),
+      );
+      expect(password().getAttribute("aria-invalid")).toBe("false");
+      if (code === "invalid_email") {
+        expect(email().getAttribute("aria-describedby")?.split(" ")).toContain(
+          alert.id,
+        );
+      }
+      expect(screen.queryByRole("heading", { name: SENT })).toBeNull();
+      expect(
+        screen.queryByRole("heading", {
+          name: "No new confirmation link was sent",
+        }),
+      ).toBeNull();
       await user.click(button("Create an account"));
       expect(await heading(SENT)).toBeTruthy();
       expect(signup).toHaveBeenNthCalledWith(
@@ -390,16 +458,23 @@ describe("password sign-up", () => {
     await user.click(button("Create an account"));
     await user.click(button("Get a sign-in link"));
     expect(email("Your email").value).toBe(ADDRESS);
+    expect(screen.queryByText(EMAIL_ONLY)).toBeNull();
+    await user.click(button("Back to sign in"));
+    expect(await heading("Sign in to Pulse")).toBe(document.activeElement);
   });
 
   it("keeps the chosen password and opt-in through a keyboard community pick", async () => {
+    let confirm!: (result: typeof sent) => void;
+    const confirmation = new Promise<typeof sent>((resolve) => {
+      confirm = resolve;
+    });
     const signup = vi
       .fn<PulseApi["signUp"]>()
       .mockResolvedValueOnce({
         status: "choose_community",
         communities: [{ id: "residents" }, { id: "council" }],
       })
-      .mockResolvedValueOnce(sent);
+      .mockReturnValueOnce(confirmation);
     entry(enabled({ signUp: signup }), true);
     const user = userEvent.setup();
     await signUp(user);
@@ -419,8 +494,11 @@ describe("password sign-up", () => {
     await user.keyboard(" ");
     await user.tab();
     expect(document.activeElement).toBe(button("Send confirmation link"));
-    await user.keyboard("{Enter}");
-    expect(await heading(SENT)).toBeTruthy();
+    await user.keyboard("{Enter}{Enter}");
+    const sending = button("Sending…");
+    expect(sending.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(sending);
+    expect(signup).toHaveBeenCalledTimes(2);
     expect(signup).toHaveBeenNthCalledWith(
       2,
       ADDRESS,
@@ -428,6 +506,8 @@ describe("password sign-up", () => {
       true,
       "residents",
     );
+    await act(() => confirm(sent));
+    expect(await heading(SENT)).toBeTruthy();
   });
 });
 
@@ -474,7 +554,12 @@ describe("same-browser sign-up confirmation", () => {
       const redeem = vi.fn(async () =>
         owner ? { ...ME, password: "owner" as const } : ME,
       );
-      render(<App api={enabled({ checkLink: async () => ADDRESS, redeem })} />);
+      const { container } = render(
+        <App api={enabled({ checkLink: async () => ADDRESS, redeem })} />,
+      );
+      const announcement = container.firstElementChild;
+      expect(announcement?.getAttribute("role")).toBe("status");
+      expect(announcement?.textContent).toBe("");
       const user = userEvent.setup();
       const confirm = await screen.findByRole("button", {
         name: "Continue as " + ADDRESS,
@@ -483,14 +568,17 @@ describe("same-browser sign-up confirmation", () => {
       await user.click(confirm);
       await waitFor(() => expect(location.search).not.toContain("token="));
       expect(redeem).toHaveBeenCalledExactlyOnceWith("confirm");
-      expect(screen.getByText("Signed in")).toBeTruthy();
-      expect(
-        Boolean(
-          screen.queryByText(
-            "The owner account signs in with an emailed link.",
-          ),
-        ),
-      ).toBe(owner);
+      expect(container.firstElementChild).toBe(announcement);
+      expect(announcement?.textContent).toBe(
+        owner ? `Signed in. ${OWNER_NOTICE}` : "Signed in",
+      );
+      const notice = screen.queryByText(OWNER_NOTICE, { exact: true });
+      if (owner) {
+        expect(notice?.closest("header")).toBeTruthy();
+        expect(notice?.closest("[role='status'], [aria-live]")).toBeNull();
+      } else {
+        expect(notice).toBeNull();
+      }
     },
   );
 });

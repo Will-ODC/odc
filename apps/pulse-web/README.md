@@ -68,7 +68,8 @@ account**, then use **Open local mailbox** and confirm the link in the same
 browser. After signing out, sign back in with the password. Open the link in
 a separate browser profile before confirming to see the same-browser recovery
 page. The owner account continues to sign in by email link. If the switch is
-off or the provider check fails, `/sign-in` opens the email-link form.
+off, `/sign-in` opens the email-link form. If the provider check fails,
+`/sign-in` shows an error with **Try again**.
 
 The vote page, sign-in and question creation call the API. Each question opens
 with its voting popout expanded at the bottom right, on phone and desktop.

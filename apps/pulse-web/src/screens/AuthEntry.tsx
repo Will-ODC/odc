@@ -18,33 +18,37 @@ export function AuthEntry({
   returnTo?: ReturnTo;
   onSignedIn: () => void;
 }) {
-  const providers = useSignInProviders(api);
+  const { data, retry } = useSignInProviders(api);
   const [mode, setMode] = useState<PasswordMode>("signIn");
   const [fallbackEmail, setFallbackEmail] = useState<string | null>(null);
   useEffect(() => rememberReturn(returnTo, browserStore()), [returnTo]);
 
   const destination = returnTo === undefined ? {} : { returnTo };
-  if (
-    providers.status === "error" ||
-    providers.status === "empty" ||
-    fallbackEmail !== null
-  ) {
+  if (fallbackEmail !== null) {
     return (
       <SignIn
         api={api}
         {...destination}
-        initialEmail={fallbackEmail ?? ""}
+        initialEmail={fallbackEmail}
         focusHeading
+        onBackToSignIn={() => {
+          setMode("signIn");
+          setFallbackEmail(null);
+        }}
       />
     );
   }
-  if (providers.status === "loading") {
+  if (data.status !== "ready") {
     return (
       <ScreenFrame>
-        <ViewState data={providers}>{() => null}</ViewState>
+        <ViewState data={data} onRetry={retry}>
+          {() => null}
+        </ViewState>
       </ScreenFrame>
     );
   }
+  if (!data.value)
+    return <SignIn api={api} {...destination} showPasswordFreeLede />;
 
   return (
     <PasswordAuth

@@ -59,6 +59,8 @@ export function SignIn({
   returnTo,
   initialEmail = "",
   focusHeading = false,
+  showPasswordFreeLede = false,
+  onBackToSignIn,
 }: {
   api: PulseApi;
   /**
@@ -69,6 +71,8 @@ export function SignIn({
   returnTo?: ReturnTo;
   initialEmail?: string;
   focusHeading?: boolean;
+  showPasswordFreeLede?: boolean;
+  onBackToSignIn?: () => void;
 }) {
   useEffect(() => rememberReturn(returnTo, browserStore()), [returnTo]);
   const [email, setEmail] = useState(initialEmail);
@@ -246,8 +250,8 @@ export function SignIn({
         Sign in with your email
       </h1>
       <p className="signin__lede">
-        Enter your email and we will send you a link. There is no password to
-        make up.
+        Enter your email and we will send you a link.
+        {showPasswordFreeLede ? " There is no password to make up." : null}
       </p>
 
       <form className="signin__form" onSubmit={submit} noValidate>
@@ -320,6 +324,16 @@ export function SignIn({
           {sending ? "Sending…" : "Continue"}
         </Button>
       </form>
+      {onBackToSignIn ? (
+        <Button
+          variant="secondary"
+          type="button"
+          disabled={sending}
+          onClick={onBackToSignIn}
+        >
+          Back to sign in
+        </Button>
+      ) : null}
     </ScreenFrame>
   );
 }

@@ -43,6 +43,8 @@ export function PasswordAuth({
   const emailId = useId();
   const passwordId = useId();
   const emailField = useRef<HTMLInputElement>(null);
+  const passwordField = useRef<HTMLInputElement>(null);
+  const problem = view.status === "form" ? view.problem : undefined;
   const address = email.trim();
 
   const clearPassword = () => {
@@ -54,9 +56,15 @@ export function PasswordAuth({
   useEffect(() => {
     if (view.status === "sent" || view.status === "limited") clearPassword();
   }, [view.status]);
+  useEffect(() => {
+    if (!problem) return;
+    if (!signingUp) setVisible(false);
+    if (signingUp && problem.field === "password")
+      passwordField.current?.focus();
+  }, [problem, signingUp]);
 
   function send(community?: string) {
-    void submit(address, password, fromPoll && optIn, community);
+    void submit(address, password, signingUp && fromPoll && optIn, community);
   }
 
   if (view.status === "community") {
@@ -132,7 +140,6 @@ export function PasswordAuth({
     );
   }
 
-  const problem = view.problem;
   const emailProblem = invalidEmail
     ? BAD_EMAIL
     : problem?.field === "email"
@@ -164,6 +171,7 @@ export function PasswordAuth({
     if (pending) return;
     if (!looksLikeEmail(address)) {
       setInvalidEmail(true);
+      if (!signingUp) setVisible(false);
       emailField.current?.focus();
       return;
     }
@@ -229,6 +237,7 @@ export function PasswordAuth({
             <div className="auth__password">
               <input
                 id={passwordId}
+                ref={passwordField}
                 className="field__control"
                 type={visible ? "text" : "password"}
                 name="password"
@@ -256,7 +265,7 @@ export function PasswordAuth({
           )}
         </Field>
 
-        {fromPoll ? (
+        {signingUp && fromPoll ? (
           <label className="signin__optin">
             <input
               type="checkbox"

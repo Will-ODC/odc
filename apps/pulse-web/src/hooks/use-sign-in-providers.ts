@@ -5,40 +5,34 @@ import type { ViewData } from "./view-data.js";
 export const AUTH_UNREACHABLE =
   "We could not reach Pulse. Check your connection and try again.";
 
-export function useSignInProviders(api: PulseApi): ViewData<"password"> {
-  const [view, setView] = useState<ViewData<"password">>({ status: "loading" });
+export function useSignInProviders(api: PulseApi) {
+  const [data, setData] = useState<ViewData<boolean>>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    setData({ status: "loading" });
     const controller = new AbortController();
-    // The email-link form must remain reachable on a slow or broken API.
-    const useEmailLink = () => {
-      setView({ status: "error", message: AUTH_UNREACHABLE });
+    const fail = () => {
+      setData({ status: "error", message: AUTH_UNREACHABLE });
       controller.abort();
     };
-    const timer = setTimeout(useEmailLink, 8_000);
+    const timer = setTimeout(fail, 8_000);
     api.signInProviders(controller.signal).then(
       ({ password }) => {
         if (controller.signal.aborted) return;
         clearTimeout(timer);
-        setView(
-          password
-            ? { status: "ready", value: "password" }
-            : {
-                status: "empty",
-                message: "Sign in with your email",
-              },
-        );
+        setData({ status: "ready", value: password });
       },
       () => {
         if (controller.signal.aborted) return;
         clearTimeout(timer);
-        useEmailLink();
+        fail();
       },
     );
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [api]);
-  return view;
+  }, [api, attempt]);
+  return { data, retry: () => setAttempt((value) => value + 1) };
 }
