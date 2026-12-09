@@ -16,16 +16,25 @@ export interface Poll {
 
 export type SessionState = "conversing" | "confirming" | "recorded";
 
+export interface ChatAttachment {
+  fileId: string;
+  name: string;
+  mediaType: string;
+  url: string;
+}
+
 export interface ChatMessage {
   role: "assistant" | "user";
   content: string;
   createdAt: string;
+  attachments?: ChatAttachment[] | undefined;
 }
 
 export interface Proposal {
   optionId: string;
   optionLabel: string;
   summary: string;
+  isNewOption?: boolean;
 }
 
 export interface UsageStats {
@@ -52,6 +61,52 @@ export interface PollResults {
   pollId: string;
   totalVotes: number;
   counts: Array<{ optionId: string; label: string; count: number }>;
+}
+
+export interface TrendingTheme {
+  optionId: string;
+  label: string;
+  summary: string;
+  rank: number;
+}
+
+const STOP_WORDS = new Set([
+  "a",
+  "an",
+  "the",
+  "and",
+  "or",
+  "for",
+  "to",
+  "of",
+  "in",
+  "on",
+  "at",
+  "with",
+  "new",
+  "more",
+  "add",
+]);
+
+function normalizeLabel(label: string): string {
+  return label.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function extractKeywords(label: string, description: string): string[] {
+  const words = `${label} ${description}`
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
+  return Array.from(new Set(words));
+}
+
+function slugifyLabel(label: string): string {
+  const base = label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  return base || "option";
 }
 
 export const DEFAULT_MAX_TURNS = 6;
@@ -253,6 +308,76 @@ export class InMemoryPollStore {
 
   getPoll(pollId: string): Poll | undefined {
     return this.polls.get(pollId);
+  }
+
+  addOption(
+    pollId: string,
+    input: { label: string; description?: string },
+  ): { option: PollOption; created: boolean } | undefined {
+    const poll = this.polls.get(pollId);
+    if (!poll) return undefined;
+
+    const cleanLabel = input.label.trim().replace(/\s+/g, " ");
+    const norm = normalizeLabel(cleanLabel);
+    const existing = poll.options.find(
+      (opt) => normalizeLabel(opt.label) === norm,
+    );
+    if (existing) {
+      return { option: existing, created: false };
+    }
+
+    const cleanDesc =
+      input.description?.trim() || `Voter-added option: ${cleanLabel}.`;
+    const baseSlug = slugifyLabel(cleanLabel);
+    let id = baseSlug;
+    let suffix = 2;
+    while (poll.options.some((opt) => opt.id === id)) {
+      id = `${baseSlug}-${suffix}`;
+      suffix += 1;
+    }
+
+    const option: PollOption = {
+      id,
+      label: cleanLabel,
+      description: cleanDesc,
+      keywords: extractKeywords(cleanLabel, cleanDesc),
+    };
+    const otherIdx = poll.options.findIndex((opt) => opt.id === "other");
+    if (otherIdx >= 0) {
+      poll.options.splice(otherIdx, 0, option);
+    } else {
+      poll.options.push(option);
+    }
+    return { option, created: true };
+  }
+
+  getTrendingThemes(
+    pollId: string,
+  ): { totalVotes: number; themes: TrendingTheme[] } | undefined {
+    const poll = this.polls.get(pollId);
+    if (!poll) return undefined;
+    const pollVotes = this.votes.get(poll.id) ?? new Map<string, string>();
+    const tally = new Map<string, number>();
+    for (const opt of poll.options) tally.set(opt.id, 0);
+    for (const optionId of pollVotes.values()) {
+      tally.set(optionId, (tally.get(optionId) ?? 0) + 1);
+    }
+    const sorted = [...poll.options].sort((a, b) => {
+      const diff = (tally.get(b.id) ?? 0) - (tally.get(a.id) ?? 0);
+      if (diff !== 0) return diff;
+      if (a.id === "other" && b.id !== "other") return 1;
+      if (b.id === "other" && a.id !== "other") return -1;
+      return 0;
+    });
+    return {
+      totalVotes: pollVotes.size,
+      themes: sorted.map((opt, idx) => ({
+        optionId: opt.id,
+        label: opt.label,
+        summary: opt.description,
+        rank: idx + 1,
+      })),
+    };
   }
 
   createSession(
