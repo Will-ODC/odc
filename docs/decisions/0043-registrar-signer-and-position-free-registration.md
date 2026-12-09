@@ -471,7 +471,7 @@ The steps are:
    The signer checks that the `batch_id`s are `<seal_id>-0` to
    `<seal_id>-<k-1>`, in order; that `k` and
    every part's size follow the rule above; that every part holds at least `m`
-   ballots unless the seal is the last with `N < m` (then `k = 1`); and that the
+   ballots unless the seal is the last with `0 < N < m` (then `k = 1`); and that the
    parts' counts sum, choice by choice, to the sealed counts. It then commits
    the declaration. The call is idempotent: the same declaration again is
    answered the same, and a different declaration for that seal is refused.
@@ -495,7 +495,7 @@ Two properties of the rule:
   4.8 MB. The signer's Sign request limit MUST admit the largest part it can be
   asked to sign for that issue, so a large `m` never strands ballots.
 
-When `N ≤ P` there is one part, whose counts are the sealed counts, so a seal
+When `0 < N ≤ P` there is one part, whose counts are the sealed counts, so a seal
 below the part size is signed exactly as before this amendment (with the one
 added declare call).
 
@@ -665,7 +665,7 @@ satisfied as written.
 3. **Operator tooling: warn on a large `ballot_batch_min`** when building an
    `issue_created` (above `P / 2`). Small; it changes nothing on the log.
 4. **Memory, at merge time:** `memory/STATE.md` "Next" item 2, "ADR-0043 owes
-   one line" (`seal_id`), is settled by 5d once the operator accepts.
+   one line" (`seal_id`), is settled by 5d.
 
 No identity change and no new Add entry refusal code: 5c leaves Add entry as
 it is.
