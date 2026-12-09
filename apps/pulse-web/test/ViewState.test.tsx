@@ -7,7 +7,7 @@ import type { ViewData } from "../src/hooks/view-data.js";
 
 afterEach(cleanup);
 
-it("appends messageEnd inside the error message only", () => {
+it("places messageEnd immediately after the error live region only", () => {
   const view = (data: ViewData<string>) => (
     <ViewState data={data} messageEnd={<a href="/trust">How votes count</a>}>
       {(value) => value}
@@ -16,10 +16,11 @@ it("appends messageEnd inside the error message only", () => {
   const { rerender } = render(
     view({ status: "error", message: "Could not load." }),
   );
-  const message = screen.getByText("Could not load.");
+  const status = screen.getByRole("status");
   const link = screen.getByRole("link", { name: "How votes count" });
-  expect(message.tagName).toBe("P");
-  expect(message.lastChild).toBe(link);
+  expect(status.getAttribute("aria-live")).toBe("polite");
+  expect(status.textContent).toBe("Could not load.");
+  expect(status.nextElementSibling).toBe(link);
 
   for (const data of [
     { status: "loading" },

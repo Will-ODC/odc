@@ -438,6 +438,21 @@ describe("compact question-page results (#453)", () => {
     },
   );
 
+  it("ends the privacy note with the trust link when compact results are minimized", () => {
+    show({
+      compact: true,
+      hidden: true,
+      results: { ...COUNTED, votePrivacy: "anonymous" },
+      trustHref: "/trust",
+    });
+    const note = screen.getByText("Votes are anonymous.");
+    expect(note.lastChild).toBe(
+      screen.getByRole("link", {
+        name: "How votes count (opens in a new tab)",
+      }),
+    );
+  });
+
   it("draws one chart of shares, with both denominators named and read out in full", async () => {
     show({
       compact: true,

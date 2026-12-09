@@ -321,7 +321,7 @@ describe("status", () => {
     render(<VoteCard {...base} trustHref="/trust" />);
     expect(screen.queryByRole("link")).toBeNull();
   });
-  it("keeps the info link inline with the message when results fail", () => {
+  it("keeps the info link outside the live region when results fail", () => {
     render(
       <VoteCard
         {...base}
@@ -336,10 +336,9 @@ describe("status", () => {
     const panel = within(
       screen.getByRole("group", { name: "How people answered" }),
     );
-    const message = within(panel.getByRole("status")).getByText(
-      "Results are not available.",
-    );
-    expect(message.lastChild).toBe(
+    const status = panel.getByRole("status");
+    expect(status.textContent).toBe("Results are not available.");
+    expect(status.nextElementSibling).toBe(
       panel.getByRole("link", {
         name: "How votes count (opens in a new tab)",
       }),
