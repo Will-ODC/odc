@@ -1,11 +1,12 @@
 import { useEffect, useRef } from "react";
+import type { ReactNode } from "react";
 import type { PulseApi } from "../api/types.js";
 import { Button, type ButtonVariant } from "../components/Button.js";
 import { ScreenFrame } from "../components/ScreenFrame.js";
 import { ViewState } from "../components/ViewState.js";
 import { useRedeem } from "../hooks/use-redeem.js";
-import { announceSignIn, browserStore } from "../flow/sign-in-return.js";
 import "./SignIn.css";
+import "./PasswordAuth.css";
 
 /**
  * What the emailed link opens.
@@ -29,21 +30,39 @@ export function Redeem({
 }: {
   api: PulseApi;
   token: string;
-  onSignedIn: () => void;
+  onSignedIn: (notice?: string) => void;
   onAskAgain: () => void;
 }) {
   const { view, confirm, retry } = useRedeem(api, token);
-  // Tell this browser's other pulse tabs, so a vote card waiting there says
-  // "confirmed by email" without a reload (#353).
   const signedIn = view.status === "signedIn";
+  const owner = signedIn && view.me.password === "owner";
   // Once only: `onSignedIn` reads and forgets where to return.
   const gone = useRef(false);
   useEffect(() => {
     if (!signedIn || gone.current) return;
     gone.current = true;
-    announceSignIn(browserStore());
-    onSignedIn();
-  }, [signedIn, onSignedIn]);
+    if (owner) onSignedIn("The owner account signs in with an emailed link.");
+    else onSignedIn();
+  }, [signedIn, owner, onSignedIn]);
+
+  if (view.status === "wrongDevice") {
+    return (
+      <Stopped
+        title="Open this link where you signed up"
+        sentence={view.message}
+        note={
+          <>
+            This link has not been used and stays valid for <b>15 minutes</b>{" "}
+            from sign-up. If a mail app opened this page in its own browser,
+            copy the link and open it in the browser where you signed up.
+          </>
+        }
+        action="Back to sign in"
+        variant="secondary"
+        onAct={onAskAgain}
+      />
+    );
+  }
 
   /*
    * The link ran out: spent, expired, or not one of ours.
@@ -181,12 +200,14 @@ function Confirm({
 function Stopped({
   title,
   sentence,
+  note,
   action,
   variant,
   onAct,
 }: {
   title: string;
   sentence: string;
+  note?: ReactNode;
   action: string;
   variant: ButtonVariant;
   onAct: () => void;
@@ -202,6 +223,7 @@ function Stopped({
         </h1>
         <p className="signin__lede">{sentence}</p>
       </div>
+      {note ? <p className="auth__note">{note}</p> : null}
       <Button
         variant={variant}
         className="signin__go"

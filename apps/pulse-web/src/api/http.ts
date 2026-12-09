@@ -18,6 +18,7 @@ import type {
   RemoveVoteOutcome,
   PulseApi,
   RequestLinkResult,
+  RedeemedVoter,
   Results,
   SuggestResult,
   Suggestion,
@@ -73,6 +74,56 @@ export class HttpPulseApi implements PulseApi {
       : { status: "sent" };
   }
 
+  async signInProviders(signal?: AbortSignal): Promise<{ password: boolean }> {
+    const body = await this.#send<unknown>(
+      "GET",
+      "/sign-in/providers",
+      undefined,
+      undefined,
+      {},
+      signal,
+    );
+    const password = (body as { password?: unknown } | null)?.password;
+    if (typeof password !== "boolean")
+      throw new ApiError(200, "pulse sent a response the app couldn't read.");
+    return { password };
+  }
+
+  async signInWithPassword(email: string, password: string): Promise<void> {
+    const body = await this.#send<unknown>("POST", "/sign-in/password", {
+      email,
+      password,
+    });
+    if (stringField(body, "status") !== "signed_in")
+      throw new ApiError(200, "pulse sent a response the app couldn't read.");
+  }
+
+  async signUp(
+    email: string,
+    password: string,
+    proofEmailsOptIn: boolean,
+    community?: string,
+  ): Promise<RequestLinkResult> {
+    const body = await this.#send<unknown, ChooseCommunity>(
+      "POST",
+      "/sign-up",
+      {
+        email,
+        password,
+        proofEmailsOptIn,
+        ...(community === undefined ? {} : { community }),
+      },
+      chooseCommunity,
+    );
+    if (body instanceof Answered) return body.value;
+    if (stringField(body, "status") !== "sent")
+      throw new ApiError(200, "pulse sent a response the app couldn't read.");
+    const message = stringField(body, "message");
+    return message === undefined
+      ? { status: "sent" }
+      : { status: "sent", message };
+  }
+
   async checkLink(token: string): Promise<string> {
     // The non-consuming GET. The token rides in the query string, as it does
     // in the emailed link; the server and nginx keep query strings out of logs.
@@ -86,13 +137,19 @@ export class HttpPulseApi implements PulseApi {
     return email;
   }
 
-  async redeem(token: string): Promise<Me> {
+  async redeem(token: string): Promise<RedeemedVoter> {
     // The server also reports `firstTime`; nothing in the client's types asks
     // for it yet, so it is read and dropped here rather than half-carried.
-    const body = await this.#send<{ voter: Me }>("POST", "/sign-in/redeem", {
-      token,
-    });
-    return body.voter;
+    const body = await this.#send<{ voter: Me; password?: unknown }>(
+      "POST",
+      "/sign-in/redeem",
+      {
+        token,
+      },
+    );
+    return body.password === "owner"
+      ? { ...body.voter, password: "owner" }
+      : body.voter;
   }
 
   async me(): Promise<Me | null> {

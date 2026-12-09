@@ -3,15 +3,20 @@ import type { ReactNode } from "react";
 import type { PulseApi } from "./api/types.js";
 import type { Route } from "./flow/route.js";
 import { FIRST_POLL_ID, pathOf } from "./flow/route.js";
-import { browserStore, takeReturn } from "./flow/sign-in-return.js";
+import {
+  announceSignIn,
+  browserStore,
+  takeReturn,
+} from "./flow/sign-in-return.js";
 import { AppShell } from "./components/AppShell.js";
+import { OwnerNoticeContext } from "./components/owner-notice.js";
 import { SiteBanner } from "./components/SiteBanner.js";
 import { usePageBanner } from "./hooks/use-page-banner.js";
 import { useRoute } from "./hooks/use-route.js";
 import { Conversation } from "./screens/Conversation.js";
 import { ChatPreview } from "./screens/ChatPreview.js";
 import { Redeem } from "./screens/Redeem.js";
-import { SignIn } from "./screens/SignIn.js";
+import { AuthEntry } from "./screens/AuthEntry.js";
 import { About } from "./screens/About.js";
 import { Progress } from "./screens/Progress.js";
 import {
@@ -67,6 +72,11 @@ export function App({
    * that spent it is gone before anything on it could be read out.
    */
   const [announced, setAnnounced] = useState("");
+  const [ownerNotice, setOwnerNotice] = useState<{
+    message: string;
+    path: string;
+  } | null>(null);
+  if (ownerNotice && ownerNotice.path !== pathOf(at)) setOwnerNotice(null);
   /** The question this browser has just posted, until dismissed or left. */
   const [justPosted, setJustPosted] = useState<string | null>(null);
   if (
@@ -82,12 +92,28 @@ export function App({
   )
     setJustPublished(null);
 
+  function finishSignIn(notice?: string) {
+    const store = browserStore();
+    // Wake the other Pulse tabs. The destination reads the new session on mount.
+    announceSignIn(store);
+    const to = takeReturn(store);
+    setRestoreDraft(to?.kind === "newPoll");
+    setAnnounced(notice ? `Signed in. ${notice}` : "Signed in");
+    const destination = to ?? { kind: "conversation", pollId: LANDS_ON };
+    setOwnerNotice(
+      notice ? { message: notice, path: pathOf(destination) } : null,
+    );
+    browser.replace(destination);
+  }
+
   return (
     <>
       <p className="visually-hidden" role="status">
         {announced}
       </p>
-      {screenFor()}
+      <OwnerNoticeContext value={ownerNotice?.message ?? null}>
+        {screenFor()}
+      </OwnerNoticeContext>
     </>
   );
 
@@ -161,8 +187,9 @@ export function App({
       case "signIn":
         return (
           <SignInPage api={api}>
-            <SignIn
+            <AuthEntry
               api={api}
+              onSignedIn={finishSignIn}
               {...(at.returnTo ? { returnTo: at.returnTo } : {})}
             />
           </SignInPage>
@@ -179,16 +206,7 @@ export function App({
                * redeemed, so leaving that URL in the history would hand the back
                * button a link that can now only answer "already used".
                */
-              onSignedIn={() => {
-                // The question the confirm offer's Sign in (#480) was pressed on, or
-                // the posting form, when this browser remembers one (#353).
-                const to = takeReturn(browserStore());
-                setRestoreDraft(to?.kind === "newPoll");
-                setAnnounced("Signed in");
-                browser.replace(
-                  to ?? { kind: "conversation", pollId: LANDS_ON },
-                );
-              }}
+              onSignedIn={finishSignIn}
               onAskAgain={() => browser.replace({ kind: "signIn" })}
             />
           </SignInPage>
@@ -203,6 +221,7 @@ export function App({
             onNavigate={browser.go}
             onSignedOut={(stayOnPoll) => {
               setAnnounced("");
+              setOwnerNotice(null);
               if (!stayOnPoll) browser.replace({ kind: "signIn" });
             }}
             {...(justPosted === at.pollId

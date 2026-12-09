@@ -735,3 +735,101 @@ it("uses the ordinary email route for the demo address in every build", async ()
     }
   }
 });
+
+describe("password authentication", () => {
+  it.each([false, true])(
+    "reads the password switch when it is %s",
+    async (password) => {
+      const calls = stubFetch({ body: JSON.stringify({ password }) });
+      expect(await new HttpPulseApi().signInProviders()).toEqual({ password });
+      expect(calls[0]).toMatchObject({
+        url: "/api/sign-in/providers",
+        init: { method: "GET", credentials: "same-origin" },
+      });
+    },
+  );
+
+  it("refuses an unreadable provider flag", async () => {
+    stubFetch({ body: JSON.stringify({ password: "true" }) });
+    await expect(new HttpPulseApi().signInProviders()).rejects.toBeInstanceOf(
+      ApiError,
+    );
+  });
+
+  it("posts password sign-in with the same-origin session and preserves spaces", async () => {
+    const calls = stubFetch({
+      body: JSON.stringify({
+        status: "signed_in",
+        voter: { id: "voter1", email: "sam@example.org", community: "general" },
+        firstTime: false,
+      }),
+    });
+    await new HttpPulseApi().signInWithPassword(
+      "sam@example.org",
+      " maple-river-bench ",
+    );
+    expect(calls[0]).toMatchObject({
+      url: "/api/sign-in/password",
+      init: {
+        method: "POST",
+        credentials: "same-origin",
+        body: JSON.stringify({
+          email: "sam@example.org",
+          password: " maple-river-bench ",
+        }),
+      },
+    });
+  });
+
+  it("reads the community question and sends the choice with the sign-up", async () => {
+    const communities = [{ id: "residents" }, { id: "council" }];
+    const api = new HttpPulseApi();
+    stubFetch({
+      status: 422,
+      body: JSON.stringify({ error: "choose_community", communities }),
+    });
+    expect(
+      await api.signUp("sam@example.org", "maple-river-bench", true),
+    ).toEqual({
+      status: "choose_community",
+      communities,
+    });
+
+    const sent = {
+      status: "sent",
+      message: "Check your email on this device to confirm your account.",
+    };
+    const calls = stubFetch({ body: JSON.stringify(sent) });
+    expect(
+      await api.signUp("sam@example.org", "maple-river-bench", true, "council"),
+    ).toEqual(sent);
+    expect(calls[0]).toMatchObject({
+      url: "/api/sign-up",
+      init: {
+        method: "POST",
+        credentials: "same-origin",
+        body: JSON.stringify({
+          email: "sam@example.org",
+          password: "maple-river-bench",
+          proofEmailsOptIn: true,
+          community: "council",
+        }),
+      },
+    });
+  });
+
+  it("carries the owner's password outcome from confirmation", async () => {
+    const voter = {
+      id: "voter1",
+      email: "owner@example.org",
+      community: "general",
+    };
+    stubFetch({
+      body: JSON.stringify({ voter, firstTime: false, password: "owner" }),
+    });
+    expect(await new HttpPulseApi().redeem("confirm")).toEqual({
+      ...voter,
+      password: "owner",
+    });
+  });
+});
