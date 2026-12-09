@@ -3,7 +3,7 @@
 - **Status:** accepted (operator decisions, Will, 2026-10-21), all four
   decisions. Decision 4 needs charter §10 item 6 amended; Will approved that
   amendment on 2026-10-21, and it lands in a separate follow-up PR (see
-  "Charter check"). **Amended 2026-12-09 (proposed, awaiting the operator):**
+  "Charter check"). **Amended 2026-12-09 (accepted by the operator the same day):**
   decision 5, batch sizing and seal idempotency (see "Amendment 2026-12-09"
   at the end); decisions 1 to 4 are unchanged.
 - **Date:** 2026-10-21
@@ -175,7 +175,7 @@ and what crosses each boundary.
   and counts per choice, in part order, drawn by the ledger's shuffle. One
   idempotent call, before any sign call of that seal; the signer checks the
   parts against the rule and the sealed counts (decision 5). _(Seal amended and
-  declare added 2026-12-09; proposed.)_
+  declare added 2026-12-09; accepted.)_
 - **Ledger → signer, sign a batch:** (since decision 5, "batch" and batch id
   here mean one part of a seal, and "that batch's sealed counts" means that
   part's declared counts) one call carrying the batch id, the batch's
@@ -367,8 +367,9 @@ Rules that follow:
 
 ## Amendment 2026-12-09: batch sizing and seal idempotency (decision 5)
 
-- **Status:** proposed. Asked for by the operator (Will) on 2026-12-09; it
-  takes effect when the operator accepts it. Until then nothing below is built.
+- **Status:** accepted. Asked for by the operator (Will) on 2026-12-09 and
+  accepted by him the same day, with P = 10,000 and a tooling warning (not a
+  rule) when `ballot_batch_min` is above P/2.
   Revised the same day after review: the ledger, not the signer, draws the
   split (5b).
 - **Settles:** the two open questions in `services/signer/API.md` ("Open
