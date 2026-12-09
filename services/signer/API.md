@@ -321,26 +321,11 @@ computing `hash` in the ledger's exact order, at **exactly one position**.
 
 ## Open questions (need an ADR-0043 amendment)
 
-- **How large can an open batch grow?** The docs set no upper bound on the
-  ballot count. A very large batch can exceed the proposed Sign request limit
-  and produce a response too large to buffer. The proposed request limit is
-  `4 × 1024 × 1024 = 4,194,304` bytes (4 MiB). In compact JSON, a request uses
-  up to 239 bytes for the envelope and up to 92 bytes per ballot including its
-  comma, so 50,000 ballots can take about `239 + 50,000 × 92 = 4,600,239`
-  bytes. A signed event takes about 480 bytes including its comma, so the
-  response for 50,000 ballots would be about `13 + 50,000 × 480 = 24,000,013`
-  bytes (24 MB). Neither side limits the Sign response yet. Two options remain
-  open:
-  1. Cap admission so the open batch never exceeds a maximum. This needs a
-     new Add entry refusal code. Its cost: eligible voters are turned away
-     until the ledger next seals, and since `identity` rolls back on a definite
-     refusal they must try again, unless the new code is made retryable.
-  2. Have the last seal close admission at once and return a `more` flag.
-     The ledger keeps sealing until the signer reports that the issue has no
-     entries left to seal. This needs changes to the ledger API and client.
-
-  Any ballot-count cap must be at least the issue's `ballot_batch_min`
-  (`contracts/event-types.md`, ET-14b).
-
-- **`seal_id` idempotency.** Record the ledger's existing replay contract,
-  including that a seal refused with `under_min` is evaluated afresh on retry.
+Both questions this section held (how large an open batch can grow, and
+`seal_id` idempotency) are answered by ADR-0043 decision 5 ("Amendment
+2026-12-09", **proposed**, awaiting the operator): a large seal is signed in
+parts that share one batch instant, the ledger draws the split and declares it
+to the signer before signing, admission is never capped, and `seal_id` is
+written in as the ledger already uses it. This document's Seal and Sign
+sections are rewritten for it once the operator accepts (that amendment's
+follow-up 2).
