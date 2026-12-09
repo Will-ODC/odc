@@ -26,8 +26,8 @@ const BarChart = lazy(() =>
  * question ended (operator decision, 2026-10-09).
  *
  * What people chose. How votes are counted, and why the count can be trusted,
- * is explained on its own page (`/trust`, ADR-0039), linked from the vote
- * card; this panel stays about the answers, and must never claim a public
+ * is explained on its own page (`/trust`, ADR-0039), linked from the results.
+ * This panel stays about the answers, and must never claim a public
  * record or a check that pulse does not have yet (`apps/pulse/CLAUDE.md`).
  *
  * Two numbers, side by side (#353, ADR-0040): every vote — one per person
@@ -45,6 +45,7 @@ export function ResultsPanel({
   publicVotes,
   compact = false,
   panelRef,
+  trustHref,
   explainHref,
   hidden: hiddenProp,
   onHiddenChange,
@@ -77,9 +78,15 @@ export function ResultsPanel({
    */
   panelRef?: RefObject<HTMLDivElement | null> | undefined;
   /**
-   * Where "What does this mean?" points: the page that explains what a
-   * confirmed vote is (`/trust`). Opened in a new tab, like the card's own
-   * link, so the conversation's local history survives. Omit to leave it out.
+   * Inline counting guide for an answered vote card. In expanded results it
+   * follows the approval note when present, otherwise the count or empty
+   * sentence. In minimized results it follows the privacy note when present,
+   * otherwise the total or empty sentence. It also shows with zero voters.
+   */
+  trustHref?: string | undefined;
+  /**
+   * Destination for the visible “What does this mean?” link in standalone
+   * and expanded closed results with at least one voter.
    */
   explainHref?: string | undefined;
   /**
@@ -113,24 +120,35 @@ export function ResultsPanel({
         </a>
       </p>
     ) : null;
+  const info = trustHref ? <ResultsInfoLink href={trustHref} /> : null;
+  const hasApprovalNote = results.voters > 0 && results.method === "approval";
+  const approvalNote = hasApprovalNote ? (
+    <p className="results__fine">
+      People could pick more than one, so these add up to more than everybody.
+      {info}
+    </p>
+  ) : null;
+  const count = (
+    <p className="results__count">
+      {howMany(results, ended)}
+      {hasApprovalNote ? null : info}
+    </p>
+  );
   // The question page's results (#453): one chart, not a row per answer. If
   // the chart's code cannot load, the rows still give every figure. Nobody
   // answered: the count says so, and empty bars would only say it again.
   const chart =
     results.voters > 0 ? (
-      <>
-        <LoadBoundary fallback={<Counts results={results} yours={yours} />}>
-          <Suspense
-            fallback={<p className="results__chart-loading">Loading chart…</p>}
-          >
-            <BarChart
-              {...resultsChart(results, yourChoices)}
-              formatValue={percent}
-            />
-          </Suspense>
-        </LoadBoundary>
-        <ApprovalNote results={results} />
-      </>
+      <LoadBoundary fallback={<Counts results={results} yours={yours} />}>
+        <Suspense
+          fallback={<p className="results__chart-loading">Loading chart…</p>}
+        >
+          <BarChart
+            {...resultsChart(results, yourChoices)}
+            formatValue={percent}
+          />
+        </Suspense>
+      </LoadBoundary>
     ) : null;
   return (
     <div
@@ -144,7 +162,10 @@ export function ResultsPanel({
         // One row that stays put in both states, so the toggle keeps focus.
         <div className="results__head">
           {hidden ? (
-            <p className="results__count">{total(results, ended)}</p>
+            <p className="results__count">
+              {total(results, ended)}
+              {results.votePrivacy ? null : info}
+            </p>
           ) : (
             <p className="results__title">How people answered</p>
           )}
@@ -174,17 +195,17 @@ export function ResultsPanel({
       {results.votePrivacy ? (
         <p className="results__fine">
           {votePrivacyNote(results.votePrivacy, ended)}
+          {compact && hidden ? info : null}
         </p>
       ) : null}
       {compact ? null : <p className="ballot__eyebrow">WHERE IT STANDS</p>}
-      {compact ? null : (
-        <p className="results__count">{howMany(results, ended)}</p>
-      )}
+      {compact ? null : count}
       {compact && !hidden ? (
         <div className="results__body" id={bodyId}>
-          <p className="results__count">{howMany(results, ended)}</p>
+          {count}
           {explanation}
           {chart}
+          {approvalNote}
           {publicVotes}
         </div>
       ) : null}
@@ -202,6 +223,7 @@ export function ResultsPanel({
       {results.voters > 0 && !compact ? (
         <Counts results={results} yours={yours} />
       ) : null}
+      {compact ? null : approvalNote}
       {compact ? null : publicVotes}
     </div>
   );
@@ -287,19 +309,27 @@ function Counts({
           </li>
         ))}
       </ul>
-
-      <ApprovalNote results={results} />
     </>
   );
 }
 
-/** Approval shares add up past 100%; say why before anyone wonders. */
-function ApprovalNote({ results }: { results: Results }) {
-  return results.method === "approval" ? (
-    <p className="results__fine">
-      People could pick more than one, so these add up to more than everybody.
-    </p>
-  ) : null;
+/** Appended to the results text, with a full-size target around the glyph. */
+export function ResultsInfoLink({ href }: { href: string }) {
+  return (
+    <>
+      {" "}
+      <a
+        className="results__info"
+        href={href}
+        aria-label="How votes count (opens in a new tab)"
+        title="How votes count"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        <span aria-hidden="true">i</span>
+      </a>
+    </>
+  );
 }
 
 /** "A", "A and B", "A, B and C" - each label in bold. */

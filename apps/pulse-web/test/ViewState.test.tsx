@@ -6,6 +6,32 @@ import { ViewState } from "../src/components/ViewState.js";
 import type { ViewData } from "../src/hooks/view-data.js";
 
 afterEach(cleanup);
+
+it("places messageEnd immediately after the error live region only", () => {
+  const view = (data: ViewData<string>) => (
+    <ViewState data={data} messageEnd={<a href="/trust">How votes count</a>}>
+      {(value) => value}
+    </ViewState>
+  );
+  const { rerender } = render(
+    view({ status: "error", message: "Could not load." }),
+  );
+  const status = screen.getByRole("status");
+  const link = screen.getByRole("link", { name: "How votes count" });
+  expect(status.getAttribute("aria-live")).toBe("polite");
+  expect(status.textContent).toBe("Could not load.");
+  expect(status.nextElementSibling).toBe(link);
+
+  for (const data of [
+    { status: "loading" },
+    { status: "empty", message: "Nothing here." },
+    { status: "ready", value: "Loaded" },
+  ] satisfies ViewData<string>[]) {
+    rerender(view(data));
+    expect(screen.queryByRole("link")).toBeNull();
+  }
+});
+
 it("offers a retry only for errors and calls its handler by keyboard", async () => {
   const onRetry = vi.fn();
   const view = (data: ViewData<string>) => (

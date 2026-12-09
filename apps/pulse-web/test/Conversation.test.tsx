@@ -657,8 +657,12 @@ it("links to /trust once after voting, as 'How votes count'", async () => {
     .filter((link) => link.getAttribute("href") === "/trust");
   expect(links).toHaveLength(1);
   expect(links[0]?.textContent).toBe("i");
-  // First in the results' footer, now that Change my answer is the drawer's.
-  expect(links[0]?.previousElementSibling).toBeNull();
+  // The icon sits at the end of the results sentence.
+  const sentence = within(card()).getByText(
+    "1 vote so far · 0 confirmed by email",
+  );
+  expect(links[0]?.parentElement).toBe(sentence);
+  expect(sentence.lastChild).toBe(links[0]);
   expect(main().queryByText("Only you can see your answer here.")).toBeNull();
   expect(main().queryByText("WHERE IT STANDS")).toBeNull();
   expect(main().queryByRole("button", { name: "Show me how" })).toBeNull();
