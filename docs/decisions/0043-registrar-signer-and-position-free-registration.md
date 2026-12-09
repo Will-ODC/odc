@@ -168,8 +168,8 @@ and what crosses each boundary.
 - **Ledger → signer, seal:** `issue_id`, a `seal_id` the ledger chose and
   stored before the call, and whether this is the issue's last batch. The
   signer atomically closes the issue's open batch and returns its counts per
-  choice, the number of parts `k` the rule fixes, and one id per part
-  (decision 5). After a last seal it refuses every further entry of that
+  choice, the number of parts `k` the rule fixes, and the part size `P` it
+  sealed with; the ledger names the parts from `seal_id` (decision 5). After a last seal it refuses every further entry of that
   issue. The same `seal_id` always returns the same answer (decision 5).
 - **Ledger → signer, declare the parts:** the `seal_id`, and every part's id
   and counts per choice, in part order, drawn by the ledger's shuffle. One
@@ -431,34 +431,53 @@ client a rename; those documents gain one sentence saying so (follow-ups 1 and
 
 **5b. The ledger draws the split; the signer has nothing to choose.** Let `N`
 be the sealed total, `m` the issue's `ballot_batch_min`, and `P` the part size,
-a fixed constant that both services are configured with (the operator chooses
-its value; recommended 10,000). The number of parts and their sizes are a
-function of `N`, `m` and `P` alone:
+a constant that both services are configured with (the operator chooses its
+value; recommended 10,000). The signer stores the `P` it sealed with beside
+each seal and returns it in the Seal response; the ledger checks it equals its
+own `P`, and both sides check every later step of that seal (draw, declare,
+Sign) against the stored `P`, never the current configuration. A mismatch
+raises an ALERT and leaves the seal pending. The operator changes `P` only
+when no seal is outstanding (every stored seal's parts are complete), and on
+both services together. The number of parts and their sizes are a function of
+`N`, `m` and `P` alone:
 
 - `k = min(ceil(N / P), max(1, floor(N / m)))`, and `k = 0` when `N = 0` (a
-  zero-ballot last seal has no parts and nothing to sign, as today);
+  zero-ballot last seal has no parts: nothing is declared or signed, and the
+  ledger closes the issue as soon as it stores that outcome, follow-up 1);
 - sizes differ by at most one, the larger ones first: the first `N mod k`
-  parts hold `ceil(N / k)` ballots and the rest `floor(N / k)`.
+  parts hold `ceil(N / k)` ballots and the rest `floor(N / k)`;
+- part `i` (counting from 0) has the id `<seal_id>-<i>`, with `i` in decimal
+  (for example `…3f-0`, `…3f-1`). The ids follow from the `seal_id` the ledger
+  chose, so the ledger names the parts and nothing about them is left to the
+  signer. The wire name stays `batch_id`, and the form fits the ledger's
+  `[A-Za-z0-9_-]{1,128}` rule.
 
 The steps are:
 
 1. **Seal.** The signer closes the open batch and returns its counts per
-   choice, `k`, and one fresh random `batch_id` per part. It returns no
-   membership, because it chooses none.
+   choice, `k` and the `P` it sealed with. It returns no part ids (they follow
+   from `seal_id`) and no membership, because it chooses neither.
 2. **Draw.** The ledger expands the counts to the multiset of choices, shuffles
    the whole multiset with a cryptographically secure generator (as it shuffles
    a batch today, ET-25), and cuts the shuffled order into `k` consecutive
    parts of the sizes above. The shuffled order fixes both which part a ballot
-   lands in and its order within that part. The ledger stores the whole draw
-   (follow-up 1) before step 3, so a crash can never draw twice.
+   lands in and its order within that part. The ledger checks the draw against
+   the rule (sizes, sums) **before** storing it, then stores the whole draw
+   (follow-up 1) before step 3. **The ledger never draws again for a seal whose
+   draw is stored**, after a crash or after a refusal.
 3. **Declare.** In **one** call keyed by `seal_id`, before any Sign call for the
    seal, the ledger declares every part's `batch_id` and counts, in part order.
-   The signer checks that the `batch_id`s are the seal's, in order; that `k` and
+   The signer checks that the `batch_id`s are `<seal_id>-0` to
+   `<seal_id>-<k-1>`, in order; that `k` and
    every part's size follow the rule above; that every part holds at least `m`
    ballots unless the seal is the last with `N < m` (then `k = 1`); and that the
    parts' counts sum, choice by choice, to the sealed counts. It then commits
    the declaration. The call is idempotent: the same declaration again is
    answered the same, and a different declaration for that seal is refused.
+   **A refused or failed declare is retried with the stored draw, unchanged.**
+   The seal stays pending, with an ALERT on a definite refusal, as a refused
+   last seal is today. Because the ledger never draws again, a signer cannot
+   refuse declarations until it is offered a draw it likes.
 4. **Sign.** Each Sign call is checked exactly against its part's declared
    counts. A Sign call for a part whose seal has no committed declaration is
    refused.
@@ -490,7 +509,7 @@ and the ledger recording the answer, and it keys the declaration (5b step 3).
 
 1. The signer looks up `seal_id` before any other check except framing. A
    `seal_id` committed for the same `(issue_id, last)` returns the stored
-   answer (counts, `k`, part ids), unchanged, even after the issue's last seal.
+   answer (counts, `k`, `P`), unchanged, even after the issue's last seal.
    A `seal_id` committed for a different issue or a different `last` is refused
    `409 seal_conflict`.
 2. A non-last seal below `ballot_batch_min` is refused `409 under_min`, seals
@@ -498,9 +517,9 @@ and the ledger recording the answer, and it keys the declaration (5b step 3).
    decided afresh: it seals if the batch now reaches the minimum and is
    refused `under_min` again if not.
 3. The signer stores each committed `seal_id` with its issue, `last`, counts,
-   part ids and, once declared, each part's counts, and nothing else: no time,
-   no arrival order, nothing about any entry. These records hold only what the
-   log will show about the batch.
+   `k`, `P` and, once declared, each part's counts, and nothing else: no time,
+   no arrival order. These records hold nothing beyond what the ledger already
+   holds about the seal, and nothing about any entry.
 
 This writes down what the ledger already does (`services/ledger/API.md`,
 "Seal") as a decision. It changes no built behaviour.
@@ -510,8 +529,9 @@ tallies can be public: when other events fall between two parts, a reader sees
 each part's tally. The signer sees each Add entry live, so it knows
 `{issue, choice, time}`; a signer that chose membership could, for example,
 put early arrivals in part 1, and no reader could detect it. So the signer
-chooses nothing: `k` and the sizes follow from `N`, `m` and `P`; part ids never
-reach the log; and membership and order come from the ledger's single shuffle,
+chooses nothing: `k` and the sizes follow from `N`, `m` and `P`; the ledger
+names the parts (their ids follow from its `seal_id`); and membership and
+order come from the ledger's single shuffle,
 which the signer checks against the rule but cannot influence. The ledger
 holds no arrival information to leak (it never sees an entry), and its shuffle
 gives the whole batch a uniformly random order, as today.
@@ -595,23 +615,33 @@ satisfied as written.
 
 1. **Ledger: seal parts.**
    - Client (`services/ledger/src/clients/signer.ts`): the new Seal response
-     (counts, `k`, part ids) and the declare call, with their documented
-     refusals.
-   - Checks on the Seal response: `k` matches the rule for the returned total,
-     `m` and `P`; part ids are distinct and well formed; counts have
-     `choice_count` entries. Checks on its own draw before declaring: part
+     (counts, `k`, `P`) and the declare call, with their documented refusals.
+   - Checks on the Seal response: counts have `choice_count` entries; a
+     non-last seal's total is at least `m` (today's check, kept); `P` equals
+     the ledger's own; `k` matches the rule for the returned total, `m` and
+     `P`. Part ids are derived (`<seal_id>-<i>`), so they are distinct and well
+     formed by construction. Checks on its own draw **before storing it**: part
      sizes follow the rule (differ by at most one, larger first) and the parts'
      counts sum to the sealed counts. Any failure alerts and leaves the seal
      pending, as a bad-counts seal does today.
+   - Declare: retried with the stored draw, unchanged, on "no answer" and on a
+     definite refusal alike, with an ALERT on a refusal (at most once a minute
+     per issue, as for a refused last seal). Never redrawn.
    - Storage (a new insert-only migration, `odc-storage`): `batch_seal_results`
      in `migrations/002_batching.sql` has `seal_id` as its primary key and one
      `batch_id` per seal, so it cannot hold parts. Replace it with a table of
-     seal outcomes (`seal_id`, counts, `k`) and a table of parts (`seal_id`,
-     part index, `batch_id`, the part's ordered choices), both written in
-     **one transaction**, so a seal's whole draw is durable at once and "every
-     part of the last seal is complete" is checkable against the stored `k`.
-     `batch_sign_requests` and `batch_completions` then reference a part's
-     `batch_id`.
+     seal outcomes (`seal_id`, counts, `k`, `P`) and a table of parts
+     (`seal_id`, part index, `batch_id`, the part's ordered choices), both
+     written in **one transaction**, so a seal's whole draw is durable at once
+     and "every part of the last seal is complete" is checkable against the
+     stored `k`. `batch_sign_requests` and `batch_completions` then reference a
+     part's `batch_id`.
+   - Zero-ballot last seal: its outcome is stored with `k = 0` and no part
+     rows; no declare and no Sign call are made; the issue is closed as soon as
+     that outcome is stored ("every one of its `k` parts complete" holds with
+     none). Today such a seal closes through `insertCompletion(batchId, false)`
+     on the seal's one `batch_id`; with no part there is no `batch_id` for a
+     `batch_completions` row, so that path goes.
    - Batcher (`src/batching/batcher.ts`, `src/db/batching.ts`): draw, store,
      declare, then sign and append every part at the seal's instant in part
      order, before any later seal of the issue; order `issueProgress.sealed` by
@@ -623,12 +653,14 @@ satisfied as written.
      from `seal_id`). Give the Sign response a size limit sized to a part of
      `max(P, 2m)` ballots.
 2. **Signer docs, before its Seal and Sign code.** Rewrite the Seal section of
-   `services/signer/API.md` for 5b (counts, `k`, part ids), add the declare
+   `services/signer/API.md` for 5b (counts, `k`, `P`; no part ids), add the declare
    endpoint and its refusal codes, add the "declared" check and its refusal to
    Sign, set the Sign request limit per 5b, add the naming sentence of 5a, and
    mark `seal_id` settled. Update `services/signer/CLAUDE.md` (seal semantics,
    the hold on Sign) and `services/signer/README.md` (its status note, which
-   holds the Sign endpoint back for this amendment).
+   holds the Sign endpoint back for this amendment, and "What it stores" items
+   3 and 4: seal records with `k`, `P` and declared part counts, and first
+   sign-call inputs per part).
 3. **Operator tooling: warn on a large `ballot_batch_min`** when building an
    `issue_created` (above `P / 2`). Small; it changes nothing on the log.
 4. **Memory, at merge time:** `memory/STATE.md` "Next" item 2, "ADR-0043 owes
