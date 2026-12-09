@@ -3,6 +3,8 @@
 **Status: not started. Phase 1 — builds against the contracts RELEASE CANDIDATE
 (ADR-0007); nothing waits on the freeze.** No code exists yet. This directory
 currently holds its design docs only (`README.md`, `CLAUDE.md`, `API.md`).
+The Sign endpoint must not be built until the ADR-0043 amendment on batch
+sizing lands (see [Open questions](API.md#open-questions-need-an-adr-0043-amendment)).
 
 ## What it is
 

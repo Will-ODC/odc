@@ -332,7 +332,9 @@ computing `hash` in the ledger's exact order, at **exactly one position**.
   bytes (24 MB). Neither side limits the Sign response yet. Two options remain
   open:
   1. Cap admission so the open batch never exceeds a maximum. This needs a
-     new Add entry refusal code.
+     new Add entry refusal code. Its cost: eligible voters are turned away
+     until the ledger next seals, and since `identity` rolls back on a definite
+     refusal they must try again, unless the new code is made retryable.
   2. Have the last seal close admission at once and return a `more` flag.
      The ledger keeps sealing until the signer reports that the issue has no
      entries left to seal. This needs changes to the ledger API and client.
