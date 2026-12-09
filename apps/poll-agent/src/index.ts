@@ -3,6 +3,7 @@ export {
   DEFAULT_MAX_TURNS,
   InMemoryPollStore,
   SEEDED_POLLS,
+  type ChatAttachment,
   type ChatMessage,
   type Poll,
   type PollOption,
@@ -10,6 +11,7 @@ export {
   type PollSession,
   type Proposal,
   type SessionState,
+  type TrendingTheme,
   type UsageStats,
 } from "./domain.js";
 export {
@@ -21,3 +23,8 @@ export {
   type LlmTurnResult,
   type OpenAiCompatibleConfig,
 } from "./llm.js";
+export {
+  decideCategoryWithLlLamb,
+  LlLambLlmAdapter,
+  type LlLambConfig,
+} from "./ll-lamb.js";

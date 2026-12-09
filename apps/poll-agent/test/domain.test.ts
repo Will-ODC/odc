@@ -57,6 +57,33 @@ describe("InMemoryPollStore", () => {
       /Invalid option/,
     );
   });
+
+  it("adds arbitrary new options with case-insensitive deduplication and ranks trending by votes", () => {
+    const store = new InMemoryPollStore();
+    const first = store.addOption("park-upgrade", {
+      label: "Pickleball courts",
+      description: "Four lighted outdoor courts.",
+    });
+    assert.ok(first);
+    assert.equal(first.created, true);
+
+    const dup = store.addOption("park-upgrade", {
+      label: "  pickleball   COURTS ",
+    });
+    assert.ok(dup);
+    assert.equal(dup.created, false);
+    assert.equal(dup.option.id, first.option.id);
+
+    const sess = store.createSession("park-upgrade", "voter-1");
+    assert.ok(sess);
+    store.recordVote(sess.id, first.option.id);
+
+    const trending = store.getTrendingThemes("park-upgrade");
+    assert.ok(trending);
+    assert.equal(trending.totalVotes, 1);
+    assert.equal(trending.themes[0]?.optionId, first.option.id);
+    assert.equal(trending.themes[0]?.rank, 1);
+  });
 });
 
 describe("MockLlmAdapter", () => {
