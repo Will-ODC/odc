@@ -9,9 +9,10 @@ currently holds its design docs only (`README.md`, `CLAUDE.md`, `API.md`).
 The signing half of the ballot registrar (ADR-0043, `docs/charter.md` §10 item
 6). `identity` decides eligibility and one ballot per human off-log, then pushes
 unattributed `(issue_id, choice)` entries here. `signer` holds each issue's open
-batch as counts per choice, seals batches for `ledger`, and signs each sealed
-batch's ordered `vote_cast` v1 run once `ledger` fixes its starting log
-position.
+batch as counts per choice. A seal from `ledger` closes the entire open batch
+atomically. After the last seal, `signer` refuses further entries for the issue.
+`signer` signs each sealed batch's ordered `vote_cast` v1 run once `ledger`
+fixes its starting log position.
 
 `signer` reads `ledger`'s public API (`GET /events?since=`, `contracts/read-api.md`)
 to learn `genesis.registrar_pk` and each issue's `choice_count` and batch
@@ -58,7 +59,8 @@ Its database stores four things:
    time), plus whether the issue's last batch has been sealed.
 3. **Sealed batches and `seal_id` records.** Each sealed batch's `batch_id`,
    `issue_id`, counts per choice, `last` flag, and the `seal_id` that produced
-   it (`seal_id` idempotency is ledger-proposed; ADR-0043 amendment owed).
+   it (`seal_id` idempotency is ledger-proposed and listed under
+   [Open questions](API.md#open-questions-need-an-adr-0043-amendment)).
    Immutable once committed.
 4. **Stored first sign-call inputs per batch.** Durably written before computing
    or returning any signature for that batch, so identical retries return the
@@ -90,6 +92,9 @@ with its own process, database, and two private-network HTTPS ports (one for
   port) and refuse any other caller; the two ports remain as defense in depth.
   Exact certificate handling (issuance and rotation) is set by the
   service-authentication ADR, owed.
+  The built ledger client uses a single unauthenticated `LEDGER_SIGNER_URL`.
+  The client and “Calls the ledger makes” in `services/ledger/API.md` need an
+  mTLS update pending that ADR.
 - **Deterministic Ed25519 (RFC 8032 §5.1.6).** Every `vote_cast` signature uses
   standard deterministic Ed25519 with no random or caller-supplied nonce, so the
   signature bytes depend only on the registrar key and the HA-15 signing
