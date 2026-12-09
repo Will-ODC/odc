@@ -1,5 +1,4 @@
-import Fastify, { type FastifyInstance } from "fastify";
-
+export { buildServer, type ServerDeps } from "./server.js";
 export {
   DEFAULT_MAX_TURNS,
   InMemoryPollStore,
@@ -22,13 +21,3 @@ export {
   type LlmTurnResult,
   type OpenAiCompatibleConfig,
 } from "./llm.js";
-
-export function buildServer(): FastifyInstance {
-  const app = Fastify({ logger: false });
-
-  app.get("/api/health", async () => {
-    return { status: "ok", service: "poll-agent" };
-  });
-
-  return app;
-}
