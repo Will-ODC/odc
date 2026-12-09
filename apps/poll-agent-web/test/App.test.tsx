@@ -15,16 +15,19 @@ const SAMPLE_POLL = {
   title: "Riverside Park Upgrade",
   prompt: "What should we fund first at Riverside Park?",
   optionCount: 2,
+  totalVotes: 3,
   themes: [
     {
       optionId: "lighting",
       label: "Night trail lighting",
       summary: "Solar LED lamps along the walking loop.",
+      rank: 1,
     },
     {
       optionId: "dog-park",
       label: "Fenced dog park",
       summary: "Off-leash enclosure for pets.",
+      rank: 2,
     },
   ],
 };
@@ -61,8 +64,10 @@ describe("Poll Agent Web UI", () => {
       resolvePolls = resolve;
     });
 
-    const fetchMock = vi.fn(() => pendingPolls);
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => pendingPolls),
+    );
 
     render(<App />);
     expect(screen.getByText("Loading polls…")).toBeTruthy();
@@ -73,27 +78,20 @@ describe("Poll Agent Web UI", () => {
     expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
   });
 
-  it("shows error banner with Retry and recovers when Retry succeeds", async () => {
+  it("shows error banner with Retry and recovers to Home page when Retry succeeds", async () => {
     let attempt = 0;
-    const fetchMock = vi.fn(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url === "/api/polls") {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/polls") {
           attempt += 1;
           if (attempt === 1)
             return jsonResponse({ error: "Backend offline" }, 503);
           return jsonResponse({ polls: [SAMPLE_POLL] });
         }
-        if (
-          url === "/api/polls/park-upgrade/sessions" &&
-          init?.method === "POST"
-        ) {
-          return jsonResponse({ session: makeSession() }, 201);
-        }
         return jsonResponse({ error: "Not found" }, 404);
-      },
+      }),
     );
-    vi.stubGlobal("fetch", fetchMock);
 
     const user = userEvent.setup();
     render(<App />);
@@ -104,12 +102,14 @@ describe("Poll Agent Web UI", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText(SAMPLE_POLL.prompt)).toBeTruthy();
+    expect(await screen.findByText("Riverside Park Upgrade")).toBeTruthy();
+    expect(screen.getByLabelText("Search open polls")).toBeTruthy();
   });
 
-  it("supports keyboard Shift+Enter/Enter, Edit/Clarify revise, confirm card, and inline results without cost UI", async () => {
-    const fetchMock = vi.fn(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
+  it("browses Home page, selects a trending option directly, adds a new option, and confirms inline results", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url === "/api/polls") {
           return jsonResponse({ polls: [SAMPLE_POLL] });
@@ -120,127 +120,153 @@ describe("Poll Agent Web UI", () => {
         ) {
           return jsonResponse({ session: makeSession() }, 201);
         }
-        if (
-          url === "/api/sessions/sess-1/messages" &&
-          init?.method === "POST"
-        ) {
+        if (url === "/api/sessions/sess-1/select" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body ?? "{}")) as {
+            optionId: string;
+          };
+          const label =
+            body.optionId === "pickleball"
+              ? "Pickleball courts"
+              : "Night trail lighting";
           return jsonResponse({
             session: makeSession({
               state: "confirming",
-              turnCount: 1,
-              messages: [
-                {
-                  role: "assistant",
-                  content: SAMPLE_POLL.prompt,
-                  createdAt: "2026-12-07T00:00:00Z",
-                },
-                {
-                  role: "user",
-                  content: "Trail lights\nfor night walks",
-                  createdAt: "2026-12-07T00:00:01Z",
-                },
-                {
-                  role: "assistant",
-                  content: 'Sounds like "Night trail lighting".',
-                  createdAt: "2026-12-07T00:00:02Z",
-                },
-              ],
               proposal: {
-                optionId: "lighting",
-                optionLabel: "Night trail lighting",
-                summary: "Matched your response to Night trail lighting.",
+                optionId: body.optionId,
+                optionLabel: label,
+                summary: `Selected directly: ${label}`,
               },
             }),
           });
         }
-        if (url === "/api/sessions/sess-1/confirm" && init?.method === "POST") {
-          const body = JSON.parse(String(init.body ?? "{}")) as {
-            action?: string;
+        if (
+          url === "/api/polls/park-upgrade/options" &&
+          init?.method === "POST"
+        ) {
+          const newTheme = {
+            optionId: "pickleball",
+            label: "Pickleball courts",
+            summary: "Voter-added option: Pickleball courts.",
+            rank: 3,
           };
-          if (body.action === "revise") {
-            return jsonResponse({
-              session: makeSession({
-                state: "conversing",
-                turnCount: 1,
-                messages: [
-                  {
-                    role: "assistant",
-                    content: "Tell me what I missed.",
-                    createdAt: "2026-12-07T00:00:02Z",
-                  },
-                ],
-              }),
-              results: null,
-            });
-          }
+          return jsonResponse(
+            {
+              option: newTheme,
+              created: true,
+              themes: [...SAMPLE_POLL.themes, newTheme],
+            },
+            201,
+          );
+        }
+        if (url === "/api/sessions/sess-1/confirm" && init?.method === "POST") {
           return jsonResponse({
             session: makeSession({
               state: "recorded",
-              turnCount: 2,
               messages: [
                 {
                   role: "assistant",
-                  content: 'Vote recorded under "Night trail lighting".',
+                  content: 'Vote recorded under "Pickleball courts".',
                   createdAt: "2026-12-07T00:00:03Z",
                 },
               ],
-              recordedOptionId: "lighting",
+              recordedOptionId: "pickleball",
             }),
             results: {
               pollId: "park-upgrade",
               totalVotes: 1,
               counts: [
                 {
-                  optionId: "lighting",
-                  label: "Night trail lighting",
+                  optionId: "pickleball",
+                  label: "Pickleball courts",
                   count: 1,
                 },
-                { optionId: "dog-park", label: "Fenced dog park", count: 0 },
+                {
+                  optionId: "lighting",
+                  label: "Night trail lighting",
+                  count: 0,
+                },
               ],
             },
           });
         }
         return jsonResponse({ error: "Not found" }, 404);
-      },
+      }),
     );
-    vi.stubGlobal("fetch", fetchMock);
 
     const user = userEvent.setup();
     render(<App />);
 
+    // Home page renders open poll cards.
+    const card = await screen.findByRole("button", {
+      name: /Riverside Park Upgrade/i,
+    });
+    await user.click(card);
+
     expect(await screen.findByText(SAMPLE_POLL.prompt)).toBeTruthy();
-    expect(screen.getByText("Emerging themes")).toBeTruthy();
     expect(screen.queryByText(/token|cost|\$/i)).toBeNull();
 
-    const input = screen.getByLabelText("Share your view in your own words");
-    // Shift+Enter inserts a newline without sending; Enter submits.
-    await user.type(
-      input,
-      "Trail lights{Shift>}{Enter}{/Shift}for night walks{Enter}",
+    // Click a trending option directly from the left panel.
+    await user.click(
+      screen.getByRole("button", { name: /#1 Night trail lighting/i }),
     );
-
     expect(
       await screen.findByRole("region", {
         name: "Confirm your categorized vote",
       }),
     ).toBeTruthy();
 
-    // Test Edit / Clarify path.
-    await user.click(screen.getByRole("button", { name: "Edit / Clarify" }));
-    expect(await screen.findByText("Tell me what I missed.")).toBeTruthy();
+    // Add an arbitrary new option via sidebar form.
+    await user.click(screen.getByRole("button", { name: "+ Add new option" }));
+    await user.type(
+      screen.getByLabelText("New option name"),
+      "Pickleball courts",
+    );
+    await user.click(screen.getByRole("button", { name: "Add & select" }));
 
-    // Send again via Enter and confirm vote.
-    await user.type(input, "Definitely night trail lighting.{Enter}");
-    expect(
-      await screen.findByRole("region", {
-        name: "Confirm your categorized vote",
-      }),
-    ).toBeTruthy();
+    expect((await screen.findAllByText("Pickleball courts")).length).toBe(2);
     await user.click(screen.getByRole("button", { name: "Confirm vote" }));
 
     expect(
       await screen.findByRole("region", { name: "Live poll results" }),
     ).toBeTruthy();
-    expect(screen.getByText("1 (100%)")).toBeTruthy();
+    expect(screen.getByText("Your vote")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Switch" })).toBeTruthy();
+  });
+
+  it("mounts LL-Lamb Embedded Chat Bridge with mode switcher when /api/embed/token is enabled", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/polls") return jsonResponse({ polls: [SAMPLE_POLL] });
+        if (
+          url === "/api/polls/park-upgrade/sessions" &&
+          init?.method === "POST"
+        ) {
+          return jsonResponse({ session: makeSession() }, 201);
+        }
+        if (url === "/api/embed/token" && init?.method === "POST") {
+          return jsonResponse({
+            enabled: true,
+            embedToken: "tok_demo",
+            appOrigin: "https://ll-lamb.com",
+            mode: "bridge",
+          });
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(
+      await screen.findByRole("button", { name: /Riverside Park Upgrade/i }),
+    );
+    expect(
+      await screen.findByRole("region", { name: "LL-Lamb embedded poll chat" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "LL-Lamb Chat" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Built-in Chat" })).toBeTruthy();
   });
 });
