@@ -8,19 +8,20 @@
 
 What goes in a GitHub issue, in memory, or in an ADR: see the table at the end.
 
-## Two workstreams, different rules
+## Workstreams, different rules
 
-| Workstream                         | Lives in                                                     | Governed by                                  | Memory entry      |
-| ---------------------------------- | ------------------------------------------------------------ | -------------------------------------------- | ----------------- |
-| **ODC core** (deliberation ledger) | `contracts/`, `services/`, `tools/`                          | `docs/charter.md` — the charter wins, always | `memory/STATE.md` |
-| **Pulse** (community vote product) | `apps/pulse/`, `apps/pulse-web/`, `tests/pulse-integration/` | **Charter-exempt** by operator decision      | `memory/pulse.md` |
+| Workstream                         | Lives in                                                     | Governed by                                  | Memory entry           |
+| ---------------------------------- | ------------------------------------------------------------ | -------------------------------------------- | ---------------------- |
+| **ODC core** (deliberation ledger) | `contracts/`, `services/`, `tools/`                          | `docs/charter.md` — the charter wins, always | `memory/STATE.md`      |
+| **Pulse** (community vote product) | `apps/pulse/`, `apps/pulse-web/`, `tests/pulse-integration/` | **Charter-exempt** by operator decision      | `memory/pulse.md`      |
+| **Poll Agent** (chat poll MVP)     | `apps/poll-agent/`, `apps/poll-agent-web/`                   | **Charter-exempt** by operator decision      | `memory/poll-agent.md` |
 
 The exemption is real and deliberate, not an oversight: see `apps/pulse/CLAUDE.md`.
 Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
 
 ## Where things stand right now (one line each — detail behind the link)
 
-> These two lines duplicate the status sections they link to, which is the one
+> These lines duplicate the status sections they link to, which is the one
 > place this file repeats itself. **If a line here disagrees with the workstream
 > entry, the entry wins — and fix the line.** You read this file first and it is
 > smaller, so on a divergence you would otherwise trust the wrong one.
@@ -41,6 +42,9 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   being live. A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
   an ADR-0050 amendment first. ODC core work resumed (operator, 2026-12-06); Claude orchestrates and reviews, Codex and Antigravity implement.
   → `memory/pulse.md`
+- **Poll Agent:** Scaffolding workstream, `/poll` backlog skill, and MVP
+  skeletons (PR 1). Design backlog in `memory/poll-agent-questions.md`.
+  → `memory/poll-agent.md`
 
 ## Load order
 

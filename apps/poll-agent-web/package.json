@@ -1,0 +1,30 @@
+{
+  "name": "@odc/poll-agent-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Poll Agent — conversational poll web client.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "test": "vitest run",
+    "lint": "eslint src test",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "vite --port 5174",
+    "preview": "vite preview --port 5174"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16",
+    "@testing-library/user-event": "^14",
+    "@types/node": "^20.14.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "jsdom": "^26",
+    "vite": "^7.2.0",
+    "vitest": "^4.1.11"
+  }
+}
