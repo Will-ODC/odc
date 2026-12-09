@@ -28,3 +28,10 @@ export {
   LlLambLlmAdapter,
   type LlLambConfig,
 } from "./ll-lamb.js";
+export {
+  createDefaultEmbedService,
+  LlLambEmbedService,
+  type EmbedService,
+  type EmbedServiceConfig,
+  type EmbedTokenResult,
+} from "./ll-lamb-embed.js";
