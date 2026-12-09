@@ -1,0 +1,149 @@
+export interface PollTheme {
+  optionId: string;
+  label: string;
+  summary: string;
+  rank?: number;
+}
+
+export interface PollSummary {
+  id: string;
+  title: string;
+  prompt: string;
+  optionCount: number;
+  totalVotes?: number;
+  themes: PollTheme[];
+}
+
+export interface ChatAttachment {
+  fileId: string;
+  name: string;
+  mediaType: string;
+  url: string;
+}
+
+export interface ChatMessage {
+  role: "assistant" | "user";
+  content: string;
+  createdAt: string;
+  attachments?: ChatAttachment[];
+}
+
+export interface Proposal {
+  optionId: string;
+  optionLabel: string;
+  summary: string;
+  isNewOption?: boolean;
+}
+
+export interface PollSession {
+  id: string;
+  pollId: string;
+  state: "conversing" | "confirming" | "recorded";
+  turnCount: number;
+  maxTurns: number;
+  messages: ChatMessage[];
+  proposal: Proposal | null;
+  recordedOptionId: string | null;
+}
+
+export interface PollResults {
+  pollId: string;
+  totalVotes: number;
+  counts: Array<{ optionId: string; label: string; count: number }>;
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    credentials: "same-origin",
+    headers: {
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...(init?.headers ?? {}),
+    },
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  if (!res.ok) {
+    throw new Error(data.error ?? `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export function fetchPolls(): Promise<{ polls: PollSummary[] }> {
+  return requestJson("/api/polls");
+}
+
+export function startSession(
+  pollId: string,
+): Promise<{ session: PollSession }> {
+  return requestJson(`/api/polls/${encodeURIComponent(pollId)}/sessions`, {
+    method: "POST",
+  });
+}
+
+export function sendMessage(
+  sessionId: string,
+  content: string,
+): Promise<{ session: PollSession }> {
+  return requestJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
+    {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    },
+  );
+}
+
+export function confirmProposal(
+  sessionId: string,
+  action: "confirm" | "revise",
+): Promise<{
+  session: PollSession;
+  results: PollResults | null;
+  themes?: PollTheme[];
+}> {
+  return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/confirm`, {
+    method: "POST",
+    body: JSON.stringify({ action }),
+  });
+}
+
+export function selectOption(
+  sessionId: string,
+  optionId: string,
+): Promise<{
+  session: PollSession;
+  results?: PollResults | null;
+  themes?: PollTheme[];
+}> {
+  return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/select`, {
+    method: "POST",
+    body: JSON.stringify({ optionId }),
+  });
+}
+
+export interface EmbedTokenResponse {
+  enabled: boolean;
+  embedToken?: string;
+  appOrigin?: string;
+  expiresAt?: string;
+  mode?: "bridge";
+}
+
+export function fetchEmbedToken(): Promise<EmbedTokenResponse> {
+  return requestJson("/api/embed/token", { method: "POST" });
+}
+
+export function addPollOption(
+  pollId: string,
+  label: string,
+  description?: string,
+): Promise<{
+  option: PollTheme;
+  created: boolean;
+  themes: PollTheme[];
+}> {
+  return requestJson(`/api/polls/${encodeURIComponent(pollId)}/options`, {
+    method: "POST",
+    body: JSON.stringify(description ? { label, description } : { label }),
+  });
+}
