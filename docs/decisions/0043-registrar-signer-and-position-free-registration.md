@@ -3,7 +3,9 @@
 - **Status:** accepted (operator decisions, Will, 2026-10-21), all four
   decisions. Decision 4 needs charter §10 item 6 amended; Will approved that
   amendment on 2026-10-21, and it lands in a separate follow-up PR (see
-  "Charter check").
+  "Charter check"). **Amended 2026-12-09 (proposed, awaiting the operator):**
+  decision 5, batch sizing and seal idempotency (see "Amendment 2026-12-09"
+  at the end); decisions 1 to 4 are unchanged.
 - **Date:** 2026-10-21
 - **Phase:** 1
 - **Settles:** S-C and NS-2 (`memory/OPEN-QUESTIONS-archive.md`, "The registrar
@@ -161,10 +163,13 @@ and what crosses each boundary.
   the issue's last seal and once every push for that issue has a definite
   answer. The signer refuses a release before the last seal; otherwise it
   deletes the issue's request-id set.
-- **Ledger → signer, seal:** `issue_id`, and whether this is the issue's last
-  batch. The signer atomically closes the issue's open batch and returns its id
-  and its counts per choice. After a last seal it refuses every further entry
-  of that issue.
+- **Ledger → signer, seal:** `issue_id`, a `seal_id` the ledger chose and
+  stored before the call, and whether this is the issue's last batch. The
+  signer atomically closes the issue's open batch and returns it as one or more
+  parts, each with its own id and counts per choice (decision 5). After a last
+  seal it refuses every further entry of that issue. The same `seal_id` always
+  returns the same parts (decision 5). _(Amended 2026-12-09: `seal_id` and
+  parts; proposed.)_
 - **Ledger → signer, sign a batch:** one call carrying the batch id, the batch's
   unsigned `vote_cast` payloads in the ledger's chosen append order, the first
   `seq`, the batch's `ts`, and the `prev_hash` of the first ballot (the hash of
@@ -347,3 +352,232 @@ Rules that follow:
   lands in the follow-up PR with the CLAUDE.md files, before any ledger or
   identity lead starts. Until that PR merges, the charter's current wording
   stands and no code may be built against decision 4.
+
+## Amendment 2026-12-09: batch sizing and seal idempotency (decision 5)
+
+- **Status:** proposed. Asked for by the operator (Will) on 2026-12-09; it
+  takes effect when the operator accepts it. Until then nothing below is built.
+- **Settles:** the two open questions in `services/signer/API.md` ("Open
+  questions (need an ADR-0043 amendment)") and `memory/STATE.md`'s "ADR-0043
+  owes one line" (`seal_id`).
+
+### Context
+
+Batching exists for privacy, not for efficiency. Ballots wait in an open batch
+that the signer stores only as counts per choice, so the log never shows when a
+ballot arrived or in what order. `ballot_batch_min` keeps each batch large
+enough that its members cannot be guessed (ET-21, ET-24, ET-25). The design
+sets that minimum and no maximum.
+
+That leaves one batch able to grow without limit. The ledger seals an issue at
+most once per `ballot_batch_interval_ms`, and that interval has only a lower
+bound (ET-14b, at least one minute), so a community may choose an hour or a
+day. A non-last batch then holds every ballot of one interval. A ledger outage
+while the signer still admits ballots adds the whole outage to it. The last
+batch holds everything since the previous seal. None of these is bounded.
+
+The size matters in one place: the Sign call carries every ballot of a batch
+both ways. `services/signer/API.md` measures about 92 bytes per ballot in the
+request and about 480 in the response, so 50,000 ballots exceed the proposed
+4 MiB request limit and need a response of about 24 MB. The ledger holds its
+writer lock for the whole call and appends the run in one transaction, so a
+very large batch also lengthens the time every other append waits.
+
+Two options were recorded:
+
+- **(a) Cap admission.** The signer refuses new entries once the open batch is
+  full, until the ledger seals. It needs a new Add entry refusal code. A
+  definite refusal makes identity roll back, so the voter must vote again; a
+  retryable code instead keeps the voter pending while identity retries.
+- **(b) The last seal closes admission at once and returns a `more` flag**, and
+  the ledger keeps sealing until the signer reports nothing left. It needs
+  ledger API, client and storage changes.
+
+### Decision 5
+
+**5a. One seal may return several parts; the log still sees one batch.** A seal
+closes the issue's entire open batch, as today. The signer then splits the
+sealed ballots into `k` parts and returns each part with its own `batch_id` and
+its own counts per choice. Each part is signed by its own Sign call, exactly as
+a batch is signed today, so every rule of the Sign call holds per part: the
+choice multiset must equal that part's sealed counts exactly, and each part is
+signed at exactly one position. The ledger gives every part of one seal the
+**same batch instant** (`ts`) and appends the parts one after another, in the
+order the seal returned them, before any ballot of a later seal of that issue.
+On the log, a batch is the maximal run of an issue's ballots that share one
+`ts` (ET-24, ET-24a), so all parts of one seal are **one batch**: same size,
+same tally, same instant as an unsplit seal would have produced. Events of
+other issues, or operator events, MAY fall between two parts, as ET-24 already
+allows between any batch's members.
+
+**5b. How the signer splits.** Let `N` be the sealed total, `m` the issue's
+`ballot_batch_min`, and `P` the signer's part size, a fixed signer constant
+(the operator chooses its value; recommended 10,000). The signer uses
+
+`k = min(ceil(N / P), max(1, floor(N / m)))` parts (and `k = 1` when `N = 0`),
+
+and assigns ballots to parts by a uniformly random partition drawn with a
+cryptographically secure generator, with part sizes differing by at most one.
+Two properties follow:
+
+- **Every part holds at least `m` ballots whenever `N ≥ m`.** So any prefix of
+  a seal's parts is itself a legal batch under ET-24: if a later part is
+  stranded (a signer that refuses it forever), the parts already on the log
+  never form an under-size batch that is not the issue's last. A non-last seal
+  always has `N ≥ m` (the signer refuses it `409 under_min` otherwise), so this
+  holds for every non-last seal. A last seal with `N < m` has one part, as
+  today.
+- **No part holds more than `max(P, 2m)` ballots.** When `m ≤ P / 2`, which
+  holds for every value an operator is likely to choose, no part exceeds `P`.
+  At `P = 10,000` a Sign request is at most about 0.92 MB and its response
+  about 4.8 MB. The signer's Sign request limit MUST admit the largest part it
+  can return for that issue, so a large `m` never strands ballots.
+
+When `N ≤ P` the seal returns one part, so a seal below the part size behaves
+exactly as before this amendment.
+
+**5c. Admission is never capped.** The signer never refuses an entry because a
+batch is large. Add entry gains no refusal code, identity's rules are
+unchanged, and no voter is turned away or kept waiting because of batch size.
+
+**5d. `seal_id`.** The Seal call carries a `seal_id`: 128 random bits as 32
+lowercase hex characters, chosen by the ledger and durably stored before the
+call. It makes the seal idempotent across a crash between the signer sealing
+and the ledger recording the answer.
+
+1. The signer looks up `seal_id` before any other check except framing. A
+   `seal_id` committed for the same `(issue_id, last)` returns the stored
+   parts, unchanged, even after the issue's last seal. A `seal_id` committed
+   for a different issue or a different `last` is refused
+   `409 seal_conflict`.
+2. A non-last seal below `ballot_batch_min` is refused `409 under_min`, seals
+   nothing and records nothing, so a later call with the same `seal_id` is
+   decided afresh: it seals if the batch now reaches the minimum and is
+   refused `under_min` again if not.
+3. The signer stores each committed `seal_id` with its issue, `last` and parts
+   (ids and counts), and nothing else: no time, no arrival order, nothing about
+   any entry. These records hold only what the log will show about the batch.
+
+This writes down what the ledger already does (`services/ledger/API.md`,
+"Seal") as a decision. It changes no built behaviour.
+
+**5e. The order is still not arrival.** The signer holds counts only, so no
+partition it can draw depends on arrival; the uniform random partition plus
+the ledger's shuffle within each part gives a uniformly random order of the
+whole batch, the same distribution the ledger's single shuffle gives today.
+The ledger still chooses the order within each part and appends the parts in
+the order the seal returned them, so "the ledger chooses the order" in "How
+the append is coordinated" (the Sign bullet) and "The ledger stays the
+producer" now means the order within each part.
+
+### Why 5a, not (a) or (b)
+
+- **(a) caps how fast an issue can take votes.** Every log batch of an issue
+  needs its own instant (ET-24a), and the ledger seals at most once per
+  interval, so an admission cap of `C` limits the issue to `C` ballots per
+  interval. On a day-long interval that is `C` votes a day. Voters past it are
+  either refused (and must vote again) or held pending for up to an interval,
+  with identity retrying the whole time. Both are worse for voters.
+- **(b) covers only the last seal.** A non-last batch can also exceed any limit,
+  within one long interval or after a ledger outage. Extending (b) to non-last
+  seals means sealing part of the open pool and leaving the rest open. Each
+  part would then be a separate log batch at its own instant, so the log could
+  still take at most one capped batch per interval, and draining a backlog
+  after the last seal would need one new instant per batch: either waiting
+  real intervals or stamping instants in the future. It also strains ET-25's
+  "every ballot admitted to it" (a batch sealed with ballots left behind) and
+  rule 1 (one open batch per issue).
+- **5a changes nothing a voter or a reader sees.** The log batch, its instant,
+  its size and its tally are what an unsplit seal would have produced, so no
+  contract, vector or verifier changes. The split happens only between two
+  operator-run services, and only the transport is bounded. Its cost is the
+  same ledger work as (b): the Seal response, the ledger's seal storage, and
+  the batcher.
+
+Also considered: **the ledger splits, at Sign time.** Seal stays as it is; the
+ledger shuffles the whole batch and sends it to the signer in pieces, and the
+signer checks each piece against the counts still unsigned. It keeps the
+whole order with the ledger, but the signer could check the full multiset only
+at the last piece, where today it checks every call exactly. 5a keeps that
+exact check on every call. **Compressing the Sign request** (choices as a bare
+integer array) cuts the request about thirtyfold but not the response, and
+moves the limit rather than removing it.
+
+### Consequences
+
+- The privacy properties hold. The signer still stores counts only, with no
+  arrival order or time. Nothing new reaches identity, so there is still no
+  receipt (ET-21a). Each part is signed at exactly one position. The log batch
+  is unchanged, so `ballot_batch_min` and ET-21's bounds mean what they meant.
+  Identity's residual in decision 1 is unchanged: it can tell which batch a
+  ballot is in, never which part.
+- A batch's size is no longer limited by transport. What remains is the
+  ledger's own work: appending many parts takes the writer lock once per part,
+  not once for the whole batch, which shortens each wait.
+- **Residual: a very large `ballot_batch_min`.** Contracts set no upper bound
+  on `ballot_batch_min`, and none can be added (ET-22a makes the parameters
+  permanent per issue; narrowing a field is not additive). An issue whose
+  minimum exceeds `P / 2` gets parts up to `2m` ballots. The operator's own
+  issue-creation tooling should warn on such a value; nothing on the log
+  changes.
+- A part stranded after earlier parts of its seal were appended loses its
+  ballots, as a stranded batch does today, and the parts already appended stay
+  a legal batch (5b).
+
+### Contracts
+
+**No change to `contracts/`.** Parts are a property of the call between the
+ledger and the signer; the log carries the same batches, instants, sizes and
+order rules as before. ET-24, ET-24a and ET-25 (including rule 3, which bars
+only ballots of another batch of the same issue between a batch's members) are
+satisfied as written.
+
+### Follow-up tickets this implies (none done here)
+
+1. **Ledger: seal parts.** Change the Seal response in
+   `services/ledger/src/clients/signer.ts` to a list of parts; store one seal
+   result per part with its index (a new insert-only migration under
+   `odc-storage`; `src/db/batching.ts`); in `src/batching/batcher.ts` sign and
+   append every part at the seal's instant, in order, before any later seal
+   of the issue; order `issueProgress.sealed` by instant, then part index; and
+   make `issueProgress.closed` true only when **every** part of the last seal
+   is complete (today it becomes true on the first completed part of a last
+   seal, which would leave later parts unappended). The ledger checks that
+   every part has `choice_count` counts and holds at least `ballot_batch_min`
+   ballots unless the seal is the last with one part, and alerts otherwise.
+   Update `tests/support/fake-signer.ts` and `services/ledger/API.md` ("Seal",
+   and drop "ledger-proposed" from `seal_id`). Give the Sign response a size
+   limit sized to a part of `max(P, 2m)` ballots.
+2. **Signer API and lead.** Rewrite the Seal section of
+   `services/signer/API.md` and `services/signer/CLAUDE.md` for parts, the
+   split rule and `P`; set the Sign request limit per 5b; mark `seal_id` as
+   settled. This lands before or with the signer's Seal and Sign code, which
+   `services/signer/CLAUDE.md` already holds back for this amendment.
+3. **Operator tooling: warn on a large `ballot_batch_min`** when building an
+   `issue_created` (above `P / 2`). Small; it changes nothing on the log.
+4. **Memory, at merge time:** `memory/STATE.md` "ADR-0043 owes one line"
+   (`seal_id`) is settled by 5d once the operator accepts.
+
+No identity change and no new refusal code: 5c leaves Add entry as it is.
+
+### Documents reconciled (this amendment)
+
+- `services/signer/API.md`, "Open questions (need an ADR-0043 amendment)":
+  now points at this decision. **Updated in this PR.** Its Seal section, and
+  `services/signer/CLAUDE.md`, still describe one batch per seal and call
+  `seal_id` ledger-proposed; **owed**, follow-up 2.
+- `services/ledger/API.md` ("Seal") and the ledger source: one batch per seal;
+  `seal_id` marked "ADR-0043 does not name it". **Owed**, follow-up 1.
+- `memory/STATE.md`: **owed at merge time** (follow-up 4), by its owner.
+- `contracts/`, `docs/charter.md`, `docs/implementation-plan.md`,
+  `services/identity/CLAUDE.md`: checked; none states a batch's maximum size,
+  the Seal call's shape or `seal_id`, so none needs changing.
+
+### Charter check (this amendment)
+
+- **P1.** Unchanged: the log and its verification are untouched.
+- **P2.** Unchanged: ballots still carry no voter fingerprint, the signer
+  still holds counts only, and the parts' split cannot depend on arrival.
+- **§5 receipt-freeness.** Holds as before: nothing new reaches identity or a
+  voter, and the batch a ballot lands in is the one it would have landed in.
+- **P3, P4.** Untouched.
