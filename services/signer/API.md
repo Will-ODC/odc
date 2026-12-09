@@ -323,8 +323,9 @@ computing `hash` in the ledger's exact order, at **exactly one position**.
 
 Both questions this section held (how large an open batch can grow, and
 `seal_id` idempotency) are answered by ADR-0043 decision 5 ("Amendment
-2026-12-09", **proposed**, awaiting the operator): a seal may return several
-parts that share one batch instant, admission is never capped, and `seal_id`
-is written in as the ledger already uses it. This document's Seal and Sign
+2026-12-09", **proposed**, awaiting the operator): a large seal is signed in
+parts that share one batch instant, the ledger draws the split and declares it
+to the signer before signing, admission is never capped, and `seal_id` is
+written in as the ledger already uses it. This document's Seal and Sign
 sections are rewritten for it once the operator accepts (that amendment's
 follow-up 2).
