@@ -1,14 +1,22 @@
 import { z } from "zod";
-import type { ChatMessage, Poll, UsageStats } from "./domain.js";
+import type {
+  ChatAttachment,
+  ChatMessage,
+  Poll,
+  UsageStats,
+} from "./domain.js";
+import { LlLambLlmAdapter } from "./ll-lamb.js";
 
 export interface LlmProposal {
   optionId: string;
   summary: string;
+  newOptionLabel?: string | undefined;
 }
 
 export interface LlmTurnResult {
   reply: string;
   proposal: LlmProposal | null;
+  attachments?: ChatAttachment[] | undefined;
   usage: UsageStats;
 }
 
@@ -25,6 +33,7 @@ const LlmJsonSchema = z.object({
     .object({
       optionId: z.string().min(1),
       summary: z.string().min(1).max(200),
+      newOptionLabel: z.string().trim().min(2).max(80).optional(),
     })
     .nullable(),
 });
@@ -93,6 +102,37 @@ export class MockLlmAdapter implements LlmAdapter {
           model: "mock-flash-lite",
         },
       };
+    }
+
+    const latestUserText =
+      userMessages[userMessages.length - 1]?.content.trim() ?? "";
+    const newOptionMatch = latestUserText.match(
+      /^(?:add|suggest|propose|new option:?|what about|how about|i(?:'d| would)? (?:want|like|prefer|vote for)|we (?:need|should (?:build|add|fund|create|have|get|install)))\s+(?:a |an |some |to )?(.+)/i,
+    );
+    if (bestScore === 0 && newOptionMatch?.[1]) {
+      const candidate = newOptionMatch[1]
+        .replace(/[.!?]+$/, "")
+        .trim()
+        .slice(0, 60);
+      if (candidate.length >= 3) {
+        const label = candidate.charAt(0).toUpperCase() + candidate.slice(1);
+        const reply = `That sounds like a new idea not yet on the list: "${label}". Confirm below to add it as a new option and cast your vote for it.`;
+        const outputTokens = estimateTokens(reply) + 28;
+        return {
+          reply,
+          proposal: {
+            optionId: "__new__",
+            newOptionLabel: label,
+            summary: `Add "${label}" as a new poll option and count your vote for it.`,
+          },
+          usage: {
+            inputTokens,
+            outputTokens,
+            estimatedCostUsd: estimateFlashLiteCost(inputTokens, outputTokens),
+            model: "mock-flash-lite",
+          },
+        };
+      }
     }
 
     const reply =
@@ -199,6 +239,18 @@ export class OpenAiCompatibleLlmAdapter implements LlmAdapter {
 export function createDefaultLlmAdapter(
   env: NodeJS.ProcessEnv = process.env,
 ): LlmAdapter {
+  const onStepKey = env.ON_STEP_API_KEY?.trim();
+  const onStepAgent = env.ON_STEP_AGENT_ID?.trim();
+  const onStepWebhook = env.ON_STEP_WEBHOOK_ID?.trim();
+  if (onStepKey && (onStepAgent || onStepWebhook)) {
+    return new LlLambLlmAdapter({
+      apiKey: onStepKey,
+      baseUrl: env.ON_STEP_BASE_URL?.trim() || "https://ll.lambapi.com",
+      agentId: onStepAgent || undefined,
+      webhookId: onStepWebhook || undefined,
+    });
+  }
+
   const apiKey = env.POLL_AGENT_API_KEY?.trim();
   if (apiKey) {
     return new OpenAiCompatibleLlmAdapter({
