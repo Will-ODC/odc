@@ -133,6 +133,22 @@
   grid-area: confirmed-figure;
 }
 
+.results__explain {
+  margin: 0;
+  font-size: var(--t-small);
+  line-height: 1.5;
+}
+
+.results__link {
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.results__link:hover {
+  color: var(--green-hover);
+}
+
 .results__info {
   display: inline-grid;
   place-items: center;

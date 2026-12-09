@@ -77,9 +77,17 @@ export function ResultsPanel({
    * contents, which is what a live region would have been standing in for.
    */
   panelRef?: RefObject<HTMLDivElement | null> | undefined;
-  /** Counting guide for a saved vote, including minimized results. */
+  /**
+   * Inline counting guide for an answered vote card. In expanded results it
+   * follows the approval note when present, otherwise the count or empty
+   * sentence. In minimized results it follows the privacy note when present,
+   * otherwise the total or empty sentence. It also shows with zero voters.
+   */
   trustHref?: string | undefined;
-  /** Counting guide for standalone results, shown with an expanded count. */
+  /**
+   * Destination for the visible “What does this mean?” link in standalone
+   * and expanded closed results with at least one voter.
+   */
   explainHref?: string | undefined;
   /**
    * Whether the compact results are minimized to one line (#478). Give both
@@ -99,8 +107,20 @@ export function ResultsPanel({
   const yours = results.choices.filter((choice) =>
     yourChoices.includes(choice.index),
   );
-  const infoHref = trustHref ?? (results.voters > 0 ? explainHref : undefined);
-  const info = infoHref ? <ResultsInfoLink href={infoHref} /> : null;
+  const explanation =
+    explainHref && results.voters > 0 ? (
+      <p className="results__explain">
+        <a
+          className="results__link"
+          href={explainHref}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          What does this mean? (opens in a new tab)
+        </a>
+      </p>
+    ) : null;
+  const info = trustHref ? <ResultsInfoLink href={trustHref} /> : null;
   const hasApprovalNote = results.voters > 0 && results.method === "approval";
   const approvalNote = hasApprovalNote ? (
     <p className="results__fine">
@@ -114,8 +134,6 @@ export function ResultsPanel({
       {hasApprovalNote ? null : info}
     </p>
   );
-  const minimizedInfo =
-    hidden && trustHref ? <ResultsInfoLink href={trustHref} /> : null;
   // The question page's results (#453): one chart, not a row per answer. If
   // the chart's code cannot load, the rows still give every figure. Nobody
   // answered: the count says so, and empty bars would only say it again.
@@ -146,7 +164,7 @@ export function ResultsPanel({
           {hidden ? (
             <p className="results__count">
               {total(results, ended)}
-              {results.votePrivacy ? null : minimizedInfo}
+              {results.votePrivacy ? null : info}
             </p>
           ) : (
             <p className="results__title">How people answered</p>
@@ -177,7 +195,7 @@ export function ResultsPanel({
       {results.votePrivacy ? (
         <p className="results__fine">
           {votePrivacyNote(results.votePrivacy, ended)}
-          {compact ? minimizedInfo : null}
+          {compact && hidden ? info : null}
         </p>
       ) : null}
       {compact ? null : <p className="ballot__eyebrow">WHERE IT STANDS</p>}
@@ -185,6 +203,7 @@ export function ResultsPanel({
       {compact && !hidden ? (
         <div className="results__body" id={bodyId}>
           {count}
+          {explanation}
           {chart}
           {approvalNote}
           {publicVotes}
@@ -196,6 +215,7 @@ export function ResultsPanel({
           <div id={bodyId} hidden />
         ) : null
       ) : null}
+      {compact ? null : explanation}
       {/*
         Nobody answered: the sentence above says so, and a list of empty bars
         under it would only say it again, worse. The way out stays.

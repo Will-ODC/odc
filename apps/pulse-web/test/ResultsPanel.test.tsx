@@ -343,7 +343,7 @@ describe("confirmed by email (#353)", () => {
 
   /* An email address is not a person: never claim more than an address. */
   it("never calls a confirmed vote verified or a person's only vote", () => {
-    show({ results: CONFIRMED, trustHref: "/trust" });
+    show({ results: CONFIRMED, explainHref: "/trust" });
     const text = (document.body.textContent ?? "").toLowerCase();
     for (const word of ["verif", "one per person", "unique", "human"]) {
       expect(text).not.toContain(word);
@@ -354,6 +354,25 @@ describe("confirmed by email (#353)", () => {
     show({ results: CONFIRMED });
     expect(screen.queryByRole("link")).toBeNull();
   });
+
+  it.each([false, true])(
+    "keeps the visible explanation link in expanded results (compact=%s)",
+    async (compact) => {
+      show({ results: CONFIRMED, compact, ended: true, explainHref: "/trust" });
+      const label = "What does this mean? (opens in a new tab)";
+      const link = screen.getByRole("link", { name: label });
+      expect(link.textContent).toBe(label);
+      expect(link.getAttribute("href")).toBe("/trust");
+      expect(link.getAttribute("target")).toBe("_blank");
+      expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+      if (compact) {
+        await userEvent.click(
+          screen.getByRole("button", { name: "Hide results" }),
+        );
+        expect(screen.queryByRole("link")).toBeNull();
+      }
+    },
+  );
 
   it("has nothing to explain when nobody has answered", () => {
     show({
@@ -392,7 +411,7 @@ describe("compact question-page results (#453)", () => {
         compact: true,
         ended,
         results: { ...COUNTED, method },
-        ...(ended ? { explainHref: "/trust" } : { trustHref: "/trust" }),
+        trustHref: "/trust",
       });
       const link = screen.getByRole("link", {
         name: "How votes count (opens in a new tab)",
@@ -409,13 +428,13 @@ describe("compact question-page results (#453)", () => {
       await user.tab();
       expect(document.activeElement).toBe(link);
       await user.click(screen.getByRole("button", { name: "Hide results" }));
-      if (ended) {
-        expect(screen.queryByRole("link")).toBeNull();
-      } else {
-        expect(screen.getByText("10 votes so far").lastChild).toBe(
-          screen.getByRole("link"),
-        );
-      }
+      expect(
+        screen.getByText(ended ? "10 votes" : "10 votes so far").lastChild,
+      ).toBe(
+        screen.getByRole("link", {
+          name: "How votes count (opens in a new tab)",
+        }),
+      );
     },
   );
 

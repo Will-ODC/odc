@@ -34,7 +34,7 @@ export function ClosedResults({
   onClose: () => void;
   /** Focus lands here on open, and on each change of state while open. */
   panelRef: RefObject<HTMLDivElement | null>;
-  /** Where "How votes count" points (`/trust`); omit to leave it out. */
+  /** Where "What does this mean?" points (`/trust`); omit to leave it out. */
   explainHref?: string;
   ended?: boolean;
   publicVotes?: ReactNode;

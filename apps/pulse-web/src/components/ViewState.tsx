@@ -18,9 +18,12 @@ export function ViewState<T>({
   persistent = false,
   readyNote,
   onRetry,
+  messageEnd,
 }: {
   data: ViewData<T>;
   onRetry?: () => void;
+  /** Inline content appended to the error message. */
+  messageEnd?: ReactNode;
   children: (value: T) => ReactNode;
   variant?: "default" | "compact";
   /**
@@ -51,7 +54,10 @@ export function ViewState<T>({
                 <p>Loading…</p>
               </>
             ) : (
-              <p>{data.message}</p>
+              <p>
+                {data.message}
+                {data.status === "error" ? messageEnd : null}
+              </p>
             )}
           </div>
           {data.status === "error" && onRetry ? (

@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import {
@@ -327,9 +333,14 @@ describe("status", () => {
         }}
       />,
     );
-    const message = screen.getByText("Results are not available.");
-    expect(message.parentElement?.lastChild).toBe(
-      screen.getByRole("link", {
+    const panel = within(
+      screen.getByRole("group", { name: "How people answered" }),
+    );
+    const message = within(panel.getByRole("status")).getByText(
+      "Results are not available.",
+    );
+    expect(message.lastChild).toBe(
+      panel.getByRole("link", {
         name: "How votes count (opens in a new tab)",
       }),
     );

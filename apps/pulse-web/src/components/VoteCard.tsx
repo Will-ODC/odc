@@ -12,7 +12,7 @@ import { Button } from "./Button.js";
 import { ClosedNotice } from "./ClosedNotice.js";
 import { QuestionPager, type MyVotesNavigation } from "./QuestionPager.js";
 import { ResultsInfoLink, ResultsPanel } from "./ResultsPanel.js";
-import "./ViewState.css";
+import { ViewState } from "./ViewState.js";
 import "./VoteCard.css";
 
 const dismissIcon = (
@@ -459,20 +459,15 @@ export function VoteCard({
                 ref={panel}
                 tabIndex={-1}
               >
-                <div className="viewstate">
-                  <p>
-                    <span role="status">{resultsProblem.message}</span>
-                    {trustHref ? <ResultsInfoLink href={trustHref} /> : null}
-                  </p>
-                  <Button
-                    variant="secondary"
-                    size="small"
-                    type="button"
-                    onClick={resultsProblem.onRetry}
-                  >
-                    Try again
-                  </Button>
-                </div>
+                <ViewState
+                  data={{ status: "error", message: resultsProblem.message }}
+                  onRetry={resultsProblem.onRetry}
+                  messageEnd={
+                    trustHref ? <ResultsInfoLink href={trustHref} /> : null
+                  }
+                >
+                  {() => null}
+                </ViewState>
               </div>
             ) : (
               <ResultsPanel
