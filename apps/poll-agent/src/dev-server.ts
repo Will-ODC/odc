@@ -11,5 +11,11 @@ const host = process.env.POLL_AGENT_HOST?.trim() || "127.0.0.1";
 
 const app = buildServer();
 await app.listen({ port, host });
-const mode = process.env.POLL_AGENT_API_KEY ? "live-llm" : "mock-llm";
+const mode =
+  process.env.ON_STEP_API_KEY &&
+  (process.env.ON_STEP_AGENT_ID || process.env.ON_STEP_WEBHOOK_ID)
+    ? "ll-lamb"
+    : process.env.POLL_AGENT_API_KEY
+      ? "openai-compat"
+      : "mock-llm";
 console.log(`Poll Agent API listening on http://${host}:${port} (${mode})`);

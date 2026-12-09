@@ -311,4 +311,126 @@ describe("Poll Agent HTTP API", () => {
       await app.close();
     }
   });
+
+  it("supports adding arbitrary options, direct trending selection, and confirming an agent-proposed new option", async () => {
+    const app = buildServer();
+    try {
+      // 1. Add an arbitrary new option via POST /options (201) + dedupe (200) + validation (400).
+      const badOpt = await app.inject({
+        method: "POST",
+        url: "/api/polls/park-upgrade/options",
+        payload: { label: "x" },
+      });
+      assert.equal(badOpt.statusCode, 400);
+
+      const addedRes = await app.inject({
+        method: "POST",
+        url: "/api/polls/park-upgrade/options",
+        payload: {
+          label: "Community garden",
+          description: "Raised beds for neighbors.",
+        },
+      });
+      assert.equal(addedRes.statusCode, 201);
+      const added = addedRes.json() as {
+        option: { optionId: string; label: string };
+        created: boolean;
+      };
+      assert.equal(added.created, true);
+
+      const dupRes = await app.inject({
+        method: "POST",
+        url: "/api/polls/park-upgrade/options",
+        payload: { label: "community garden" },
+      });
+      assert.equal(dupRes.statusCode, 200);
+      assert.equal((dupRes.json() as { created: boolean }).created, false);
+
+      // 2. Direct select trending option -> confirm.
+      const s1Res = await app.inject({
+        method: "POST",
+        url: "/api/polls/park-upgrade/sessions",
+      });
+      const c1 = extractCookie(s1Res.headers["set-cookie"]);
+      const { session: s1 } = s1Res.json() as { session: { id: string } };
+
+      const selRes = await app.inject({
+        method: "POST",
+        url: `/api/sessions/${s1.id}/select`,
+        headers: { cookie: c1 },
+        payload: { optionId: added.option.optionId },
+      });
+      assert.equal(selRes.statusCode, 200);
+      const selected = selRes.json() as {
+        session: { state: string; proposal: { optionId: string } | null };
+      };
+      assert.equal(selected.session.state, "confirming");
+      assert.equal(selected.session.proposal?.optionId, added.option.optionId);
+
+      // 3. Agent proposes a brand-new option from free-form chat -> confirm adds & counts it.
+      const s2Res = await app.inject({
+        method: "POST",
+        url: "/api/polls/park-upgrade/sessions",
+      });
+      const c2 = extractCookie(s2Res.headers["set-cookie"]);
+      const { session: s2 } = s2Res.json() as { session: { id: string } };
+
+      const msgRes = await app.inject({
+        method: "POST",
+        url: `/api/sessions/${s2.id}/messages`,
+        headers: { cookie: c2 },
+        payload: {
+          content: "What about a splash pad near the south entrance?",
+        },
+      });
+      assert.equal(msgRes.statusCode, 200);
+      const proposed = msgRes.json() as {
+        session: {
+          state: string;
+          proposal: { isNewOption?: boolean; optionLabel: string } | null;
+        };
+      };
+      assert.equal(proposed.session.state, "confirming");
+      assert.equal(proposed.session.proposal?.isNewOption, true);
+
+      const confirmNewRes = await app.inject({
+        method: "POST",
+        url: `/api/sessions/${s2.id}/confirm`,
+        headers: { cookie: c2 },
+        payload: { action: "confirm" },
+      });
+      assert.equal(confirmNewRes.statusCode, 200);
+      const confirmed = confirmNewRes.json() as {
+        session: { state: string; recordedOptionId: string };
+        results: { totalVotes: number };
+      };
+      assert.equal(confirmed.session.state, "recorded");
+      assert.equal(confirmed.results.totalVotes, 1);
+
+      // 4. Switch vote directly after seeing results via POST /select.
+      const switchRes = await app.inject({
+        method: "POST",
+        url: `/api/sessions/${s2.id}/select`,
+        headers: { cookie: c2 },
+        payload: { optionId: "lighting" },
+      });
+      assert.equal(switchRes.statusCode, 200);
+      const switched = switchRes.json() as {
+        session: { state: string; recordedOptionId: string };
+        results: {
+          totalVotes: number;
+          counts: Array<{ optionId: string; count: number }>;
+        };
+      };
+      assert.equal(switched.session.state, "recorded");
+      assert.equal(switched.session.recordedOptionId, "lighting");
+      assert.equal(switched.results.totalVotes, 1);
+      assert.equal(
+        switched.results.counts.find((c) => c.optionId === "lighting")?.count,
+        1,
+      );
+    } finally {
+      await app.close();
+    }
+  });
 });

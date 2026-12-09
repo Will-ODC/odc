@@ -6,6 +6,10 @@ import Fastify, {
 } from "fastify";
 import { z } from "zod";
 import { InMemoryPollStore, type PollSession } from "./domain.js";
+import {
+  createDefaultEmbedService,
+  type EmbedService,
+} from "./ll-lamb-embed.js";
 import { createDefaultLlmAdapter, type LlmAdapter } from "./llm.js";
 
 const MessageBodySchema = z.object({
@@ -14,6 +18,15 @@ const MessageBodySchema = z.object({
 
 const ConfirmBodySchema = z.object({
   action: z.enum(["confirm", "revise"]),
+});
+
+const AddOptionBodySchema = z.object({
+  label: z.string().trim().min(2).max(80),
+  description: z.string().trim().max(200).optional(),
+});
+
+const SelectOptionBodySchema = z.object({
+  optionId: z.string().trim().min(1).max(80),
 });
 
 const VOTER_COOKIE = "poll_voter_id";
@@ -80,9 +93,32 @@ function toPublicSession(session: PollSession) {
   };
 }
 
+const DEFAULT_ALLOWED_EMBED_ORIGINS = [
+  "http://127.0.0.1:5174",
+  "http://localhost:5174",
+];
+
+function resolveAllowedEmbedOrigins(
+  custom: string[] | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): Set<string> {
+  if (custom && custom.length > 0) return new Set(custom);
+  const raw = env.POLL_AGENT_ALLOWED_ORIGINS?.trim();
+  if (raw) {
+    const parsed = raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parsed.length > 0) return new Set(parsed);
+  }
+  return new Set(DEFAULT_ALLOWED_EMBED_ORIGINS);
+}
+
 export interface ServerDeps {
   store?: InMemoryPollStore;
   llm?: LlmAdapter;
+  embed?: EmbedService | null;
+  allowedEmbedOrigins?: string[];
   /** Test-only escape hatch; production/dev always use the HttpOnly cookie. */
   allowHeaderVoterId?: boolean;
 }
@@ -90,6 +126,11 @@ export interface ServerDeps {
 export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   const store = deps.store ?? new InMemoryPollStore();
   const llm = deps.llm ?? createDefaultLlmAdapter();
+  const embed =
+    deps.embed !== undefined ? deps.embed : createDefaultEmbedService();
+  const allowedEmbedOrigins = resolveAllowedEmbedOrigins(
+    deps.allowedEmbedOrigins,
+  );
   const allowHeaderVoterId = deps.allowHeaderVoterId ?? false;
   const inFlightSessions = new Set<string>();
   const app = Fastify({ logger: false });
@@ -98,22 +139,81 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     return { status: "ok", service: "poll-agent" };
   });
 
+  app.post("/api/embed/token", async (req, reply) => {
+    if (!embed) {
+      return { enabled: false };
+    }
+    const rawOrigin =
+      typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+    const candidateOrigin =
+      rawOrigin ||
+      (allowedEmbedOrigins.values().next().value ?? "http://127.0.0.1:5174");
+    if (!allowedEmbedOrigins.has(candidateOrigin)) {
+      return reply.code(403).send({ error: "Origin not allowed for embed" });
+    }
+    const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
+    try {
+      const minted = await embed.mintBridgeToken({
+        voterId,
+        allowedOrigin: candidateOrigin,
+      });
+      return { enabled: true, ...minted };
+    } catch {
+      return reply
+        .code(502)
+        .send({ error: "Could not initialize embedded LL-Lamb chat" });
+    }
+  });
+
   app.get("/api/polls", async () => {
     return {
-      polls: store.listPolls().map((p) => ({
-        id: p.id,
-        title: p.title,
-        prompt: p.prompt,
-        optionCount: p.options.length,
-        // Per Q-002: subtle preview of explicit categories and example themes.
-        themes: p.options.map((o) => ({
-          optionId: o.id,
-          label: o.label,
-          summary: o.description,
-        })),
-      })),
+      polls: store.listPolls().map((p) => {
+        const trending = store.getTrendingThemes(p.id);
+        return {
+          id: p.id,
+          title: p.title,
+          prompt: p.prompt,
+          optionCount: p.options.length,
+          totalVotes: trending?.totalVotes ?? 0,
+          themes: trending?.themes ?? [],
+        };
+      }),
     };
   });
+
+  app.post<{ Params: { pollId: string } }>(
+    "/api/polls/:pollId/options",
+    async (req, reply) => {
+      if (!store.getPoll(req.params.pollId)) {
+        return reply.code(404).send({ error: "Poll not found" });
+      }
+      const parsed = AddOptionBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply
+          .code(400)
+          .send({ error: "Option label must be 2 to 80 characters" });
+      }
+      const added = store.addOption(req.params.pollId, {
+        label: parsed.data.label,
+        ...(parsed.data.description !== undefined
+          ? { description: parsed.data.description }
+          : {}),
+      });
+      if (!added) {
+        return reply.code(404).send({ error: "Poll not found" });
+      }
+      const trending = store.getTrendingThemes(req.params.pollId);
+      return reply.code(added.created ? 201 : 200).send({
+        option: {
+          optionId: added.option.id,
+          label: added.option.label,
+          summary: added.option.description,
+        },
+        created: added.created,
+        themes: trending?.themes ?? [],
+      });
+    },
+  );
 
   app.post<{ Params: { pollId: string } }>(
     "/api/polls/:pollId/sessions",
@@ -211,13 +311,20 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           .send({ error: "Vote already recorded for this session" });
       }
 
-      // Server-side invariant: never trust an LLM-returned optionId without checking poll.options.
-      const matchedOption = llmResult.proposal
-        ? poll.options.find((opt) => opt.id === llmResult.proposal?.optionId)
-        : undefined;
+      // Server-side invariant: never trust an LLM-returned optionId without checking poll.options
+      // (or allowing explicit "__new__" with a valid newOptionLabel).
+      const isNewProposal =
+        llmResult.proposal?.optionId === "__new__" &&
+        typeof llmResult.proposal.newOptionLabel === "string" &&
+        llmResult.proposal.newOptionLabel.trim().length >= 2 &&
+        llmResult.proposal.newOptionLabel.trim().length <= 80;
+      const matchedOption =
+        !isNewProposal && llmResult.proposal
+          ? poll.options.find((opt) => opt.id === llmResult.proposal?.optionId)
+          : undefined;
 
       const assistantReply =
-        llmResult.proposal && !matchedOption
+        llmResult.proposal && !matchedOption && !isNewProposal
           ? "I couldn't match that to a valid poll option yet. Could you clarify your main priority?"
           : llmResult.reply;
 
@@ -225,6 +332,9 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         role: "assistant",
         content: assistantReply,
         createdAt: new Date().toISOString(),
+        ...(llmResult.attachments && llmResult.attachments.length > 0
+          ? { attachments: llmResult.attachments }
+          : {}),
       });
       session.turnCount += 1;
 
@@ -239,7 +349,15 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         model: llmResult.usage.model,
       };
 
-      if (matchedOption && llmResult.proposal) {
+      if (isNewProposal && llmResult.proposal?.newOptionLabel) {
+        session.proposal = {
+          optionId: "__new__",
+          optionLabel: llmResult.proposal.newOptionLabel.trim(),
+          summary: llmResult.proposal.summary,
+          isNewOption: true,
+        };
+        session.state = "confirming";
+      } else if (matchedOption && llmResult.proposal) {
         session.proposal = {
           optionId: matchedOption.id,
           optionLabel: matchedOption.label,
@@ -296,9 +414,78 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         return { session: toPublicSession(session), results: null };
       }
 
-      const updated = store.recordVote(session.id, session.proposal.optionId);
+      let optionIdToRecord = session.proposal.optionId;
+      if (session.proposal.isNewOption) {
+        const added = store.addOption(session.pollId, {
+          label: session.proposal.optionLabel,
+          description: session.proposal.summary,
+        });
+        if (!added) {
+          return reply.code(404).send({ error: "Poll not found" });
+        }
+        optionIdToRecord = added.option.id;
+      }
+
+      const updated = store.recordVote(session.id, optionIdToRecord);
       const results = store.getResults(session.pollId);
-      return { session: toPublicSession(updated), results };
+      const trending = store.getTrendingThemes(session.pollId);
+      return {
+        session: toPublicSession(updated),
+        results,
+        themes: trending?.themes ?? [],
+      };
+    },
+  );
+
+  app.post<{ Params: { sessionId: string } }>(
+    "/api/sessions/:sessionId/select",
+    async (req, reply) => {
+      const session = store.getSession(req.params.sessionId);
+      if (!session) {
+        return reply.code(404).send({ error: "Session not found" });
+      }
+      if (readCallerVoterId(req, allowHeaderVoterId) !== session.voterId) {
+        return reply.code(403).send({ error: "Forbidden" });
+      }
+      if (inFlightSessions.has(session.id)) {
+        return reply
+          .code(409)
+          .send({ error: "Another message is already in progress" });
+      }
+      const parsed = SelectOptionBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Valid optionId is required" });
+      }
+      const poll = store.getPoll(session.pollId);
+      if (!poll) {
+        return reply.code(404).send({ error: "Poll not found" });
+      }
+      const option = poll.options.find(
+        (opt) => opt.id === parsed.data.optionId,
+      );
+      if (!option) {
+        return reply.code(400).send({ error: "Option not found on this poll" });
+      }
+
+      // Per Q-012 (Decided): once results are shown (recorded), picking another option switches the vote immediately.
+      if (session.state === "recorded") {
+        const updated = store.recordVote(session.id, option.id);
+        const results = store.getResults(session.pollId);
+        const trending = store.getTrendingThemes(session.pollId);
+        return {
+          session: toPublicSession(updated),
+          results,
+          themes: trending?.themes ?? [],
+        };
+      }
+
+      session.proposal = {
+        optionId: option.id,
+        optionLabel: option.label,
+        summary: `Selected directly: ${option.description}`,
+      };
+      session.state = "confirming";
+      return { session: toPublicSession(session), results: null };
     },
   );
 
@@ -310,6 +497,47 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         return reply.code(404).send({ error: "Poll not found" });
       }
       return { results };
+    },
+  );
+
+  // Server-side media proxy for LL-Lamb generated_file attachments so X-API-Key never reaches browsers.
+  app.get<{ Params: { fileId: string } }>(
+    "/api/media/:fileId",
+    async (req, reply) => {
+      const apiKey = process.env.ON_STEP_API_KEY?.trim();
+      if (!apiKey) {
+        return reply.code(404).send({ error: "Media proxy not configured" });
+      }
+      const fileId = req.params.fileId.trim();
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(fileId)) {
+        return reply.code(400).send({ error: "Invalid file id" });
+      }
+      const baseUrl = (
+        process.env.ON_STEP_BASE_URL?.trim() || "https://ll.lambapi.com"
+      ).replace(/\/$/, "");
+      try {
+        const upstream = await fetch(
+          `${baseUrl}/api/v1/files/${encodeURIComponent(fileId)}`,
+          {
+            headers: { "X-API-Key": apiKey },
+            signal: AbortSignal.timeout(30_000),
+          },
+        );
+        if (!upstream.ok) {
+          return reply.code(upstream.status).send({ error: "Media not found" });
+        }
+        const contentType =
+          upstream.headers.get("content-type") ?? "application/octet-stream";
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        return reply
+          .header("Content-Type", contentType)
+          .header("X-Content-Type-Options", "nosniff")
+          .header("Content-Security-Policy", "default-src 'none'; sandbox")
+          .header("Cache-Control", "private, max-age=300")
+          .send(buf);
+      } catch {
+        return reply.code(502).send({ error: "Could not load media" });
+      }
     },
   );
 
