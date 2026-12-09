@@ -40,14 +40,14 @@ export function App() {
   const [embedInfo, setEmbedInfo] = useState<EmbedTokenResponse | null>(null);
   const [chatMode, setChatMode] = useState<"builtin" | "embed">("builtin");
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const sidebarRef = useRef<HTMLElement | null>(null);
   const openDrawerBtnRef = useRef<HTMLButtonElement | null>(null);
   const closeDrawerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const restoreDrawerFocusRef = useRef(false);
 
   const closeDrawer = useCallback((restoreFocus = false) => {
+    restoreDrawerFocusRef.current = restoreFocus;
     setDrawerOpen(false);
-    if (restoreFocus) {
-      openDrawerBtnRef.current?.focus();
-    }
   }, []);
 
   const updatePollThemes = useCallback(
@@ -127,10 +127,33 @@ export function App() {
   }, [session?.messages.length, session?.state, busy, results]);
 
   useEffect(() => {
-    if (!drawerOpen) return;
+    if (!drawerOpen) {
+      if (restoreDrawerFocusRef.current) {
+        restoreDrawerFocusRef.current = false;
+        openDrawerBtnRef.current?.focus();
+      }
+      return;
+    }
     closeDrawerBtnRef.current?.focus();
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") closeDrawer(true);
+      if (e.key === "Escape") {
+        closeDrawer(true);
+        return;
+      }
+      if (e.key !== "Tab" || !sidebarRef.current) return;
+      const focusables = sidebarRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -426,120 +449,143 @@ export function App() {
         <button
           type="button"
           className="drawer-backdrop"
+          tabIndex={-1}
           aria-label="Close polls menu"
           onClick={() => closeDrawer(true)}
         />
       )}
       <aside
+        ref={sidebarRef}
         className={`sidebar${drawerOpen ? " open" : ""}`}
         aria-label="Polls and trending options"
       >
         <div className="sidebar-top">
-          <h1 className="brand">Poll Agent</h1>
+          <button
+            type="button"
+            className="back-link"
+            onClick={() => {
+              setDrawerOpen(false);
+              setView("home");
+            }}
+          >
+            <span aria-hidden="true">←</span>
+            <span>All polls</span>
+          </button>
+          <span className="sidebar-brand">Poll Agent</span>
           <button
             ref={closeDrawerBtnRef}
             type="button"
-            className="btn btn-secondary mobile-only"
+            className="ghost-btn mobile-only"
             onClick={() => closeDrawer(true)}
           >
             Close
           </button>
         </div>
 
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={() => {
-            setDrawerOpen(false);
-            setView("home");
-          }}
-        >
-          ← All polls
-        </button>
+        <div className="sidebar-body">
+          {activePoll && (
+            <section className="rail-section" aria-label="Trending options">
+              <div className="section-head">
+                <p className="section-label">Trending</p>
+                <span className="section-count">
+                  {activePoll.themes.length}
+                </span>
+              </div>
+              <ul className="theme-list">
+                {activePoll.themes.map((theme, idx) => {
+                  const isActive =
+                    session?.recordedOptionId === theme.optionId ||
+                    session?.proposal?.optionId === theme.optionId;
+                  return (
+                    <li key={theme.optionId}>
+                      <button
+                        type="button"
+                        className={`theme-item${isActive ? " selected" : ""}`}
+                        aria-pressed={isActive}
+                        disabled={busy || !session}
+                        onClick={() =>
+                          void handleSelectTrending(theme.optionId)
+                        }
+                      >
+                        <span className="theme-row">
+                          <span className="theme-rank">
+                            #{theme.rank ?? idx + 1}
+                          </span>
+                          <span className="theme-copy">
+                            <span className="theme-label">{theme.label}</span>
+                            <span className="theme-summary">
+                              {theme.summary}
+                            </span>
+                          </span>
+                          <span className="theme-chevron" aria-hidden="true">
+                            {isActive ? "✓" : "→"}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
 
-        {activePoll && (
-          <section className="themes-box" aria-label="Trending options">
-            <p className="section-label">Trending options</p>
-            <p className="section-sub">
-              Click any option to select it directly, or add a new one.
-            </p>
-            <ul className="theme-list">
-              {activePoll.themes.map((theme, idx) => (
-                <li key={theme.optionId}>
+              <div className="add-option-box">
+                {showAddOption ? (
+                  <form
+                    className="add-option-form"
+                    onSubmit={(e) => void handleAddOption(e)}
+                  >
+                    <input
+                      type="text"
+                      className="add-option-input"
+                      aria-label="New option name"
+                      placeholder="New option (2–80 chars)"
+                      value={newOptionLabel}
+                      onChange={(e) => setNewOptionLabel(e.target.value)}
+                      maxLength={80}
+                      required
+                    />
+                    <input
+                      type="text"
+                      className="add-option-input"
+                      aria-label="Short description (optional)"
+                      placeholder="Short note (optional)"
+                      value={newOptionDesc}
+                      onChange={(e) => setNewOptionDesc(e.target.value)}
+                      maxLength={200}
+                    />
+                    <div className="add-option-actions">
+                      <button
+                        type="submit"
+                        className="btn btn-primary btn-sm"
+                        disabled={busy || newOptionLabel.trim().length < 2}
+                      >
+                        Add &amp; select
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost-btn btn-sm"
+                        onClick={() => setShowAddOption(false)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
                   <button
                     type="button"
-                    className="theme-item"
+                    className="add-option-trigger"
                     disabled={busy || !session}
-                    onClick={() => void handleSelectTrending(theme.optionId)}
+                    onClick={() => setShowAddOption(true)}
                   >
-                    <span className="theme-head">
-                      <span className="theme-rank">
-                        #{theme.rank ?? idx + 1}
-                      </span>
-                      <span className="theme-label">{theme.label}</span>
-                    </span>
-                    <p className="theme-summary">{theme.summary}</p>
+                    + Add new option
                   </button>
-                </li>
-              ))}
-            </ul>
+                )}
+              </div>
+            </section>
+          )}
+        </div>
 
-            <div className="add-option-box">
-              {showAddOption ? (
-                <form onSubmit={(e) => void handleAddOption(e)}>
-                  <input
-                    type="text"
-                    className="add-option-input"
-                    aria-label="New option name"
-                    placeholder="New option (2–80 chars)"
-                    value={newOptionLabel}
-                    onChange={(e) => setNewOptionLabel(e.target.value)}
-                    maxLength={80}
-                    required
-                  />
-                  <input
-                    type="text"
-                    className="add-option-input"
-                    aria-label="Short description (optional)"
-                    placeholder="Short note (optional)"
-                    value={newOptionDesc}
-                    onChange={(e) => setNewOptionDesc(e.target.value)}
-                    maxLength={200}
-                    style={{ marginTop: 6 }}
-                  />
-                  <div className="card-actions" style={{ marginTop: 8 }}>
-                    <button
-                      type="submit"
-                      className="btn btn-primary"
-                      disabled={busy || newOptionLabel.trim().length < 2}
-                    >
-                      Add &amp; select
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => setShowAddOption(false)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={busy || !session}
-                  onClick={() => setShowAddOption(true)}
-                >
-                  + Add new option
-                </button>
-              )}
-            </div>
-          </section>
-        )}
-
-        <nav className="themes-box" aria-label="Switch poll">
-          <p className="section-label">Switch poll</p>
+        <nav className="sidebar-footer" aria-label="Switch poll">
+          <p className="section-label">Polls</p>
           <ul className="poll-list">
             {polls.map((poll) => (
               <li key={poll.id}>
@@ -550,7 +596,8 @@ export function App() {
                   onClick={() => void openPollSession(poll.id)}
                   disabled={busy}
                 >
-                  {poll.title}
+                  <span className="poll-dot" aria-hidden="true" />
+                  <span className="poll-item-title">{poll.title}</span>
                 </button>
               </li>
             ))}
@@ -564,13 +611,13 @@ export function App() {
             <button
               ref={openDrawerBtnRef}
               type="button"
-              className="btn btn-secondary mobile-only"
+              className="ghost-btn mobile-only"
               aria-expanded={drawerOpen}
               onClick={() => setDrawerOpen(true)}
             >
               Options
             </button>
-            <h2 className="chat-title">{activePoll?.title ?? "Poll"}</h2>
+            <h1 className="chat-title">{activePoll?.title ?? "Poll"}</h1>
           </div>
           <div className="header-actions">
             {embedInfo?.enabled &&
@@ -584,6 +631,7 @@ export function App() {
                   <button
                     type="button"
                     className={`mode-pill${chatMode === "embed" ? " active" : ""}`}
+                    aria-pressed={chatMode === "embed"}
                     onClick={() => setChatMode("embed")}
                   >
                     LL-Lamb Chat
@@ -591,6 +639,7 @@ export function App() {
                   <button
                     type="button"
                     className={`mode-pill${chatMode === "builtin" ? " active" : ""}`}
+                    aria-pressed={chatMode === "builtin"}
                     onClick={() => setChatMode("builtin")}
                   >
                     Built-in Chat
@@ -605,7 +654,7 @@ export function App() {
             {activePoll && (
               <button
                 type="button"
-                className="btn btn-secondary"
+                className="ghost-btn"
                 onClick={() => void openPollSession(activePoll.id)}
                 disabled={busy}
               >
@@ -903,23 +952,25 @@ export function App() {
             </section>
 
             <form className="composer" onSubmit={handleSubmit}>
-              <textarea
-                className="composer-input"
-                rows={2}
-                aria-label="Share your view in your own words"
-                placeholder={composerPlaceholder}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={handleKeyDown}
-                disabled={inputDisabled}
-              />
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={inputDisabled || draft.trim().length === 0}
-              >
-                Send
-              </button>
+              <div className="composer-box">
+                <textarea
+                  className="composer-input"
+                  rows={2}
+                  aria-label="Share your view in your own words"
+                  placeholder={composerPlaceholder}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  disabled={inputDisabled}
+                />
+                <button
+                  type="submit"
+                  className="btn btn-primary composer-send"
+                  disabled={inputDisabled || draft.trim().length === 0}
+                >
+                  Send
+                </button>
+              </div>
             </form>
           </>
         )}
