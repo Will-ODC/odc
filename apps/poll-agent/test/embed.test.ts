@@ -1,0 +1,199 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import { buildServer, LlLambEmbedService } from "../src/index.js";
+
+const originalFetch = globalThis.fetch;
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
+
+describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
+  it("returns enabled: false when ON_STEP_API_KEY is not configured", async () => {
+    const app = buildServer({ embed: null });
+    try {
+      const res = await app.inject({ method: "POST", url: "/api/embed/token" });
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(res.json(), { enabled: false });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("lazily creates a child account per voter and mints Bridge tokens with allowed_origins", async () => {
+    let childCreates = 0;
+    let tokenMints = 0;
+    globalThis.fetch = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/children")) {
+        childCreates += 1;
+        return new Response(JSON.stringify({ id: "child_abc" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/auth/embed-token")) {
+        tokenMints += 1;
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          child_id?: string;
+          config?: { mode?: string; allowed_origins?: string[] };
+        };
+        assert.equal(body.child_id, "child_abc");
+        assert.equal(body.config?.mode, "bridge");
+        assert.deepEqual(body.config?.allowed_origins, [
+          "http://127.0.0.1:5174",
+        ]);
+        return new Response(
+          JSON.stringify({
+            embed_token: `tok_${tokenMints}`,
+            expires_at: "2026-12-09T22:00:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const embed = new LlLambEmbedService({
+      apiKey: "server-secret",
+      baseUrl: "https://ll.lambapi.com",
+      appOrigin: "https://ll-lamb.com",
+      childAllowance: 0.5,
+    });
+    const app = buildServer({ embed });
+    try {
+      const first = await app.inject({
+        method: "POST",
+        url: "/api/embed/token",
+        headers: { origin: "http://127.0.0.1:5174" },
+      });
+      assert.equal(first.statusCode, 200);
+      const cookie = String(first.headers["set-cookie"]).split(";")[0] ?? "";
+      const body1 = first.json() as {
+        enabled: boolean;
+        embedToken: string;
+        appOrigin: string;
+        mode: string;
+      };
+      assert.equal(body1.enabled, true);
+      assert.equal(body1.embedToken, "tok_1");
+      assert.equal(body1.appOrigin, "https://ll-lamb.com");
+      assert.equal(body1.mode, "bridge");
+
+      // Second page load for same voter reuses child_abc and mints a fresh token.
+      const second = await app.inject({
+        method: "POST",
+        url: "/api/embed/token",
+        headers: { origin: "http://127.0.0.1:5174", cookie },
+      });
+      assert.equal(second.statusCode, 200);
+      assert.equal(
+        (second.json() as { embedToken: string }).embedToken,
+        "tok_2",
+      );
+      assert.equal(childCreates, 1);
+      assert.equal(tokenMints, 2);
+
+      // Untrusted origin is rejected with 403.
+      const badOrigin = await app.inject({
+        method: "POST",
+        url: "/api/embed/token",
+        headers: { origin: "https://evil.example", cookie },
+      });
+      assert.equal(badOrigin.statusCode, 403);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("returns 502 on upstream embed error and proxies /api/media/:fileId with nosniff + sandbox CSP", async () => {
+    globalThis.fetch = (async () =>
+      new Response("down", { status: 503 })) as typeof fetch;
+    const failingEmbed = new LlLambEmbedService({
+      apiKey: "server-secret",
+      baseUrl: "https://ll.lambapi.com",
+      appOrigin: "https://ll-lamb.com",
+      childAllowance: 1,
+    });
+    const app = buildServer({ embed: failingEmbed });
+    const prevKey = process.env.ON_STEP_API_KEY;
+    try {
+      const failRes = await app.inject({
+        method: "POST",
+        url: "/api/embed/token",
+        headers: { origin: "http://127.0.0.1:5174" },
+      });
+      assert.equal(failRes.statusCode, 502);
+
+      delete process.env.ON_STEP_API_KEY;
+      const unconfigured = await app.inject({
+        method: "GET",
+        url: "/api/media/file_1",
+      });
+      assert.equal(unconfigured.statusCode, 404);
+
+      process.env.ON_STEP_API_KEY = "secret-key";
+      const badId = await app.inject({
+        method: "GET",
+        url: "/api/media/bad%20id!",
+      });
+      assert.equal(badId.statusCode, 400);
+
+      globalThis.fetch = (async () =>
+        new Response(new Uint8Array([137, 80, 78, 71]), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        })) as typeof fetch;
+      const okMedia = await app.inject({
+        method: "GET",
+        url: "/api/media/file_png_1",
+      });
+      assert.equal(okMedia.statusCode, 200);
+      assert.equal(okMedia.headers["content-type"], "image/png");
+      assert.equal(okMedia.headers["x-content-type-options"], "nosniff");
+      assert.equal(
+        okMedia.headers["content-security-policy"],
+        "default-src 'none'; sandbox",
+      );
+      assert.equal(okMedia.headers["x-api-key"], undefined);
+
+      // Select error coverage (400 unknown option, 403 wrong voter, 404 unknown session).
+      const missingSel = await app.inject({
+        method: "POST",
+        url: "/api/sessions/nope/select",
+        payload: { optionId: "lighting" },
+      });
+      assert.equal(missingSel.statusCode, 404);
+
+      const created = await app.inject({
+        method: "POST",
+        url: "/api/polls/park-upgrade/sessions",
+      });
+      const cookie = String(created.headers["set-cookie"]).split(";")[0] ?? "";
+      const { session } = created.json() as { session: { id: string } };
+
+      const wrongVoter = await app.inject({
+        method: "POST",
+        url: `/api/sessions/${session.id}/select`,
+        headers: { cookie: "poll_voter_id=other" },
+        payload: { optionId: "lighting" },
+      });
+      assert.equal(wrongVoter.statusCode, 403);
+
+      const badOpt = await app.inject({
+        method: "POST",
+        url: `/api/sessions/${session.id}/select`,
+        headers: { cookie },
+        payload: { optionId: "does-not-exist" },
+      });
+      assert.equal(badOpt.statusCode, 400);
+    } finally {
+      if (prevKey === undefined) delete process.env.ON_STEP_API_KEY;
+      else process.env.ON_STEP_API_KEY = prevKey;
+      await app.close();
+    }
+  });
+});

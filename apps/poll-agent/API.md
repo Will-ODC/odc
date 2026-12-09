@@ -16,9 +16,56 @@ Liveness check for `@odc/poll-agent`.
 
 ### `GET /api/polls`
 
-Lists available polls with subtle category themes (`Q-002`).
+Lists available polls with `totalVotes` and trending themes ranked by popularity
+(`Q-002`, `Q-037`).
 
-- **200 OK:** `{ "polls": [{ "id", "title", "prompt", "optionCount", "themes": [{ "optionId", "label", "summary" }] }] }`
+- **200 OK:** `{ "polls": [{ "id", "title", "prompt", "optionCount", "totalVotes", "themes": [{ "optionId", "label", "summary", "rank" }] }] }`
+
+### `POST /api/polls/:pollId/options`
+
+Adds an arbitrary new option to a poll (`{ "label": string (2–80 chars), "description"?: string }`).
+Deduplicates case-insensitively by normalized label.
+
+- **201 Created:** New option added (`{ "option", "created": true, "themes" }`).
+- **200 OK:** Matching option already existed (`{ "option", "created": false, "themes" }`).
+- **400 Bad Request:** Invalid label.
+- **404 Not Found:** Unknown `pollId`.
+
+### `POST /api/sessions/:sessionId/select`
+
+Directly selects an existing trending option (`{ "optionId": string }`).
+Before voting, opens `"confirming"` without consuming a chat turn. Once the
+session is `"recorded"`, immediately switches the voter's recorded vote and
+returns updated `results` and `themes` (`Q-012`).
+
+- **200 OK:** `{ "session": { ... }, "results": { ... } | null, "themes"?: [...] }`
+- **400 Bad Request:** Missing or unknown `optionId` for this poll.
+- **403 Forbidden:** Caller does not own the session.
+- **404 Not Found:** Unknown `sessionId`.
+- **409 Conflict:** Another message is currently in flight.
+
+### `POST /api/embed/token`
+
+Mints a per-page-load LL-Lamb Bridge embed token (`config.mode: "bridge"`) for
+the caller's voter session cookie, validating `Origin` against
+`POLL_AGENT_ALLOWED_ORIGINS` (defaults to `http://127.0.0.1:5174`,
+`http://localhost:5174`). Returns `{ "enabled": false }` when `ON_STEP_API_KEY`
+is unset.
+
+- **200 OK:** `{ "enabled": false }` or `{ "enabled": true, "embedToken", "appOrigin", "expiresAt", "mode": "bridge" }`
+- **403 Forbidden:** Untrusted `Origin` header.
+- **502 Bad Gateway:** Upstream LL-Lamb child/token mint failure.
+
+### `GET /api/media/:fileId`
+
+Server-side proxy for LL-Lamb `generated_file` media attachments so
+`ON_STEP_API_KEY` never reaches browsers. Adds `X-Content-Type-Options: nosniff`
+and `Content-Security-Policy: default-src 'none'; sandbox`.
+
+- **200 OK:** Raw media bytes with upstream `Content-Type`.
+- **400 Bad Request:** Invalid `fileId`.
+- **404 Not Found:** Media proxy unconfigured or upstream file not found.
+- **502 Bad Gateway:** Upstream media fetch error.
 
 ### `POST /api/polls/:pollId/sessions`
 
