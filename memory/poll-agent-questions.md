@@ -12,24 +12,6 @@ words, simple, concise, and immediately understandable.
 
 ### UI & Conversation Experience
 
-- **Q-002** (`show-options-upfront`) — Should poll choices be visible before the user types?
-  - `(Recommended)` Hide choices until agent categorizes
-  - Show choices as a subtle list
-  - Let each poll choose
-  - _Active MVP default:_ Hide choices until agent categorizes
-
-- **Q-003** (`tally-visibility`) — When should live poll results appear?
-  - `(Recommended)` Only after you vote
-  - Always visible in sidebar
-  - Hidden until poll closes
-  - _Active MVP default:_ Only after you vote
-
-- **Q-004** (`show-cost-meter`) — Should the demo UI show live token and cost usage?
-  - `(Recommended)` Yes, in a small debug badge
-  - Only in developer console
-  - Hide completely
-  - _Active MVP default:_ Yes, in a small debug badge
-
 - **Q-005** (`mobile-layout`) — How should the poll list and tally appear on small screens?
   - `(Recommended)` Slide-out drawer
   - Tabs at top
@@ -41,6 +23,48 @@ words, simple, concise, and immediately understandable.
   - Typing dots then full reply
   - Instant pop-in
   - _Active MVP default:_ Stream word by word
+
+- **Q-024** (`chat-theme`) — What visual theme should the poll chat use?
+  - `(Recommended)` Clean light mode
+  - Dark mode
+  - Match device setting
+  - _Active MVP default:_ Clean light mode
+
+- **Q-025** (`starter-prompts`) — Should an empty chat show sample starter phrases?
+  - `(Recommended)` No, keep input blank
+  - Show 2–3 neutral examples
+  - Short placeholder hint only
+  - _Active MVP default:_ Short placeholder hint only
+
+- **Q-027** (`trending-option-click`) — What happens when you click a trending option in the sidebar?
+  - `(Recommended)` Open confirm card right away
+  - Pre-fill the chat input
+  - Cast vote in one click
+  - _Active MVP default:_ Open confirm card right away
+
+- **Q-029** (`use-steve-ui`) — Should we adopt LL-Lamb's `@onstep-ui` component library?
+  - `(Recommended)` Yes, after MVP features land
+  - Yes, right away
+  - No, keep lightweight custom CSS
+  - _Active MVP default:_ Yes, after MVP features land
+
+- **Q-039** (`landing-view`) — What should visitors see first when opening the app?
+  - `(Recommended)` Home page with open polls
+  - Straight into featured poll
+  - Last poll they visited
+  - _Active MVP default:_ Home page with open polls
+
+- **Q-040** (`poll-search-filter`) — Should the home page let voters search or filter polls?
+  - `(Recommended)` Search bar + Active/Closed tabs
+  - Topic tags only
+  - Simple list, no filter
+  - _Active MVP default:_ Search bar + Active/Closed tabs
+
+- **Q-044** (`dark-mode-default`) — If we adopt `@onstep-ui`, how should dark mode work?
+  - `(Recommended)` Match device + manual toggle
+  - Light mode only
+  - Dark mode default
+  - _Active MVP default:_ Match device + manual toggle
 
 ### Agent Behaviour & Categorization
 
@@ -98,13 +122,37 @@ words, simple, concise, and immediately understandable.
   - Confirmation + next poll button
   - _Active MVP default:_ Confirmation + live results
 
-### Voting Rules & Tallies
+- **Q-030** (`ll-lamb-mode`) — How should LL-Lamb power the poll chat?
+  - `(Recommended)` Backend engine behind our UI
+  - Embedded chat inside our page
+  - Decisions API for voting only
+  - _Active MVP default:_ Backend engine behind our UI
 
-- **Q-012** (`vote-change`) — Can a voter change their vote after confirming?
-  - `(Recommended)` Yes, by starting a new chat
-  - Yes, in the same chat
-  - No, votes are final
-  - _Active MVP default:_ Yes, by starting a new chat
+- **Q-031** (`inline-media-types`) — Which inline visuals should the agent generate in chat?
+  - `(Recommended)` Charts and short research cards
+  - Live results charts only
+  - None, keep chat text-only
+  - _Active MVP default:_ Charts and short research cards
+
+- **Q-032** (`research-in-chat`) — Should voters be able to ask the agent for issue background?
+  - `(Recommended)` Yes, neutral pros and cons
+  - Yes, with web links
+  - No, stay strictly on voting
+  - _Active MVP default:_ Yes, neutral pros and cons
+
+- **Q-033** (`decisions-confidence-gate`) — When the AI is unsure of a category, what should happen?
+  - `(Recommended)` Ask a short follow-up
+  - Show top 2 choices to pick
+  - Suggest creating a new option
+  - _Active MVP default:_ Ask a short follow-up
+
+- **Q-034** (`scheduled-digests`) — Should we run scheduled summaries of poll activity?
+  - `(Recommended)` Daily summary reports
+  - Weekly summary reports
+  - No scheduled summaries
+  - _Active MVP default:_ No scheduled summaries (for MVP)
+
+### Voting Rules & Tallies
 
 - **Q-013** (`multi-question-polls`) — Should one chat cover one poll or a multi-question survey?
   - `(Recommended)` One poll per chat first
@@ -117,6 +165,36 @@ words, simple, concise, and immediately understandable.
   - Seeded demo polls only
   - Upload a poll file
   - _Active MVP default:_ Seeded demo polls only (for MVP)
+
+- **Q-035** (`new-option-limit`) — Should there be a cap on how many options a poll can add?
+  - `(Recommended)` No cap, sort by trending
+  - Cap at 20 options
+  - Cap at 50 options
+  - _Active MVP default:_ No cap, sort by trending
+
+- **Q-036** (`option-dedup-timing`) — How should duplicate voter-added options be prevented?
+  - `(Recommended)` AI checks before adding one
+  - Merge similar ones on schedule
+  - Let voters flag duplicates
+  - _Active MVP default:_ AI checks before adding one
+
+- **Q-037** (`trending-sort-order`) — How should trending options in the left panel be ordered?
+  - `(Recommended)` Most votes first
+  - Most recent activity first
+  - Newest ideas first
+  - _Active MVP default:_ Most votes first
+
+- **Q-038** (`trending-count-visible`) — Should trending options show vote counts before you vote?
+  - `(Recommended)` Show rank only, hide counts
+  - Show counts right away
+  - Hide trending until you vote
+  - _Active MVP default:_ Show rank only, hide counts
+
+- **Q-041** (`user-created-polls`) — Who should be able to create new polls?
+  - `(Recommended)` Admins only for now
+  - Any signed-in voter
+  - Anyone in the demo
+  - _Active MVP default:_ Admins only for now
 
 ### Privacy, Identity & Cost Guardrails
 
@@ -144,8 +222,32 @@ words, simple, concise, and immediately understandable.
   - Anthropic API directly
   - _Active MVP default:_ OpenAI-compatible API (plus deterministic local mock)
 
+- **Q-023** (`example-comment-privacy`) — How should similar voter comments appear on the subtle list?
+  - `(Recommended)` Short AI-paraphrased themes
+  - Opt-in anonymized real quotes
+  - Category counts only
+  - _Active MVP default:_ Short AI-paraphrased themes
+
+- **Q-042** (`storage-backend`) — How should polls and votes be stored next?
+  - `(Recommended)` Postgres database
+  - Keep in-memory for demo
+  - Local SQLite file
+  - _Active MVP default:_ Keep in-memory for demo
+
+- **Q-043** (`per-voter-spend-cap`) — How should we cap AI spend per voter?
+  - `(Recommended)` Turn cap + daily session limit
+  - LL-Lamb child dollar cap
+  - Both turn and dollar caps
+  - _Active MVP default:_ Turn cap + daily session limit
+
 ---
 
 ## Decided
 
 - **Q-001** (`confirm-card-style`, 2026-12-07) — **Inline card with Confirm / Edit buttons** _(matches active MVP default; operator note: ideally style as close to the native options popup interface as possible, inline is fine for MVP)_
+- **Q-002** (`show-options-upfront`, 2026-12-07) — **Show choices as a subtle list** _(operator note: display as results with semantically similar real free-input comments from others, rather than rigid buttons, while keeping the categorized result explicit)_
+- **Q-003** (`tally-visibility`, 2026-12-07) — **Show in the chat interface, after you vote**
+- **Q-004** (`show-cost-meter`, 2026-12-07) — **Hide completely** _(operator confirmed voters use our API credits, so hide token/cost meter from voter UI; keep usage tracking server-side only)_
+- **Q-028** (`home-page-cards`, 2026-12-08) — **Title, question, votes, top themes** _(confirmed during live demo: "poll cards are good")_
+- **Q-026** (`new-option-creation`, 2026-12-08) — **Both chat and `+ Add option` button** _(matches live MVP)_
+- **Q-012** (`vote-change`, 2026-12-08) — **Yes, switch directly from live results or trending sidebar** _(implemented in PR 6)_
