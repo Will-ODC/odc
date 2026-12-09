@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { ResultsPanel } from "../src/components/ResultsPanel.js";
@@ -349,28 +350,109 @@ describe("confirmed by email (#353)", () => {
     }
   });
 
-  it("links 'What does this mean?' to the trust page in a new tab", () => {
-    show({ results: CONFIRMED, explainHref: "/trust" });
-    const link = screen.getByRole("link", {
-      name: "What does this mean? (opens in a new tab)",
-    });
-    expect(link.getAttribute("href")).toBe("/trust");
-    expect(link.getAttribute("target")).toBe("_blank");
-    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
-  });
-
   it("has no explanation link unless given somewhere to point it", () => {
     show({ results: CONFIRMED });
     expect(screen.queryByRole("link")).toBeNull();
   });
 
+  it.each([false, true])(
+    "keeps the visible explanation link in expanded results (compact=%s)",
+    async (compact) => {
+      show({ results: CONFIRMED, compact, ended: true, explainHref: "/trust" });
+      const label = "What does this mean? (opens in a new tab)";
+      const link = screen.getByRole("link", { name: label });
+      expect(link.textContent).toBe(label);
+      expect(link.getAttribute("href")).toBe("/trust");
+      expect(link.getAttribute("target")).toBe("_blank");
+      expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+      if (compact) {
+        await userEvent.click(
+          screen.getByRole("button", { name: "Hide results" }),
+        );
+        expect(screen.queryByRole("link")).toBeNull();
+      }
+    },
+  );
+
   it("has nothing to explain when nobody has answered", () => {
-    show({ results: results({ voters: 0 }), explainHref: "/trust" });
+    show({
+      results: results({ voters: 0 }),
+      compact: true,
+      ended: true,
+      explainHref: "/trust",
+    });
     expect(screen.queryByRole("link")).toBeNull();
   });
 });
 
 describe("compact question-page results (#453)", () => {
+  it.each([
+    {
+      method: "single",
+      ended: false,
+      text: "10 votes so far · 0 confirmed by email",
+    },
+    { method: "single", ended: true, text: "10 votes · 0 confirmed by email" },
+    {
+      method: "approval",
+      ended: false,
+      text: "People could pick more than one, so these add up to more than everybody.",
+    },
+    {
+      method: "approval",
+      ended: true,
+      text: "People could pick more than one, so these add up to more than everybody.",
+    },
+  ] as const)(
+    "places the trust link inline ($method, ended=$ended)",
+    async ({ method, ended, text }) => {
+      const user = userEvent.setup();
+      show({
+        compact: true,
+        ended,
+        results: { ...COUNTED, method },
+        trustHref: "/trust",
+      });
+      const link = screen.getByRole("link", {
+        name: "How votes count (opens in a new tab)",
+      });
+      const sentence = screen.getByText(text);
+      expect(sentence.lastChild).toBe(link);
+      expect(link.getAttribute("href")).toBe("/trust");
+      expect(link.getAttribute("target")).toBe("_blank");
+      expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+      await user.tab();
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Hide results" }),
+      );
+      await user.tab();
+      expect(document.activeElement).toBe(link);
+      await user.click(screen.getByRole("button", { name: "Hide results" }));
+      expect(
+        screen.getByText(ended ? "10 votes" : "10 votes so far").lastChild,
+      ).toBe(
+        screen.getByRole("link", {
+          name: "How votes count (opens in a new tab)",
+        }),
+      );
+    },
+  );
+
+  it("ends the privacy note with the trust link when compact results are minimized", () => {
+    show({
+      compact: true,
+      hidden: true,
+      results: { ...COUNTED, votePrivacy: "anonymous" },
+      trustHref: "/trust",
+    });
+    const note = screen.getByText("Votes are anonymous.");
+    expect(note.lastChild).toBe(
+      screen.getByRole("link", {
+        name: "How votes count (opens in a new tab)",
+      }),
+    );
+  });
+
   it("draws one chart of shares, with both denominators named and read out in full", async () => {
     show({
       compact: true,

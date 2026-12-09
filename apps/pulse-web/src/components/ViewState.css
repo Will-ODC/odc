@@ -9,10 +9,14 @@
   text-align: center;
 }
 
-.viewstate p {
-  margin: 0;
+.viewstate__message {
+  align-items: inherit;
   font-size: var(--t-body);
   line-height: 1.5;
+}
+
+.viewstate__message p {
+  margin: 0;
 }
 
 .viewstate--compact {
@@ -51,9 +55,14 @@
   }
 }
 
-.viewstate > [role="status"] {
+.viewstate__message > [role="status"] {
   display: flex;
   flex-direction: column;
   align-items: inherit;
   gap: var(--step);
+}
+
+.viewstate__message--error > [role="status"],
+.viewstate__message--error > [role="status"] > p {
+  display: inline;
 }

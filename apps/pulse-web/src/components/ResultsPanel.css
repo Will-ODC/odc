@@ -149,6 +149,34 @@
   color: var(--green-hover);
 }
 
+.results__info {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: calc(var(--step) * 3);
+  min-block-size: calc(var(--step) * 3);
+  vertical-align: middle;
+  border-radius: var(--r-pill);
+  color: var(--muted);
+  font-size: var(--t-small);
+  font-weight: 400;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.results__info span {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  inline-size: calc(var(--step) * 2);
+  block-size: calc(var(--step) * 2);
+  border: var(--hairline) solid currentColor;
+  border-radius: var(--r-pill);
+}
+
+.results__info:hover {
+  background: var(--hover);
+}
+
 .results__fine {
   margin: var(--step) 0 0;
   font-size: var(--t-small);

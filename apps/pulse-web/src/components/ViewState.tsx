@@ -18,9 +18,12 @@ export function ViewState<T>({
   persistent = false,
   readyNote,
   onRetry,
+  messageEnd,
 }: {
   data: ViewData<T>;
   onRetry?: () => void;
+  /** Inline content after the error message, outside the live region. */
+  messageEnd?: ReactNode;
   children: (value: T) => ReactNode;
   variant?: "default" | "compact";
   /**
@@ -34,27 +37,33 @@ export function ViewState<T>({
 }) {
   const className = `viewstate${variant === "compact" ? " viewstate--compact" : ""}`;
   const ready = data.status === "ready";
+  const error = data.status === "error";
   // One shape in every state, so a persistent region is the same node throughout.
   return (
     <>
       {ready ? children(data.value) : null}
       {ready && !persistent ? null : (
         <div className={className}>
-          <div role="status" aria-live="polite">
-            {data.status === "ready" ? (
-              readyNote ? (
-                <p className="visually-hidden">{readyNote}</p>
-              ) : null
-            ) : data.status === "loading" ? (
-              <>
-                <div className="viewstate__pulse" aria-hidden="true" />
-                <p>Loading…</p>
-              </>
-            ) : (
-              <p>{data.message}</p>
-            )}
+          <div
+            className={`viewstate__message${error ? " viewstate__message--error" : ""}`}
+          >
+            <div role="status" aria-live="polite">
+              {data.status === "ready" ? (
+                readyNote ? (
+                  <p className="visually-hidden">{readyNote}</p>
+                ) : null
+              ) : data.status === "loading" ? (
+                <>
+                  <div className="viewstate__pulse" aria-hidden="true" />
+                  <p>Loading…</p>
+                </>
+              ) : (
+                <p>{data.message}</p>
+              )}
+            </div>
+            {error ? messageEnd : null}
           </div>
-          {data.status === "error" && onRetry ? (
+          {error && onRetry ? (
             <Button
               variant="secondary"
               size="small"
