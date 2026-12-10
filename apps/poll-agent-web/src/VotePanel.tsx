@@ -22,7 +22,7 @@ export interface VotePanelProps {
   busy: boolean;
   onSelectSingle: (optionId: string) => Promise<unknown>;
   onConfirmProposal: (action: "confirm" | "revise") => Promise<unknown>;
-  onSubmitBallot: (pairs: VotePair[]) => Promise<unknown>;
+  onSubmitBallot: (pairs: VotePair[]) => Promise<boolean>;
 }
 
 export function VotePanel({
@@ -38,10 +38,12 @@ export function VotePanel({
   const method: VotingMethodName = poll.method ?? "single";
   const minScore = poll.methodParams?.minScore ?? 1;
   const maxScore = poll.methodParams?.maxScore ?? 5;
+  const maxSelections = poll.methodParams?.maxSelections;
   const scoreValues = Array.from(
     { length: maxScore - minScore + 1 },
     (_, i) => minScore + i,
   );
+  const controlsDisabled = busy || !session;
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [scores, setScores] = useState<Record<string, number>>({});
@@ -49,9 +51,16 @@ export function VotePanel({
 
   // Sync local draft state when switching polls or receiving an agent-proposed ballot.
   useEffect(() => {
-    setEditing(false);
-    const seed = draftPairs ?? session?.recordedBallot ?? null;
-    if (!seed || seed.length === 0) {
+    const validIds = new Set(poll.themes.map((t) => t.optionId));
+    const filteredDraft = (draftPairs ?? []).filter((p) =>
+      validIds.has(p.optionId),
+    );
+    const hasDraft = filteredDraft.length > 0;
+    setEditing(hasDraft);
+    const seed = hasDraft
+      ? filteredDraft
+      : (session?.recordedBallot ?? []).filter((p) => validIds.has(p.optionId));
+    if (seed.length === 0) {
       setSelectedIds([]);
       setScores({});
       return;
@@ -70,18 +79,22 @@ export function VotePanel({
       setSelectedIds(seed.map((p) => p.optionId));
       setScores({});
     }
-  }, [poll.id, method, draftPairs, session?.recordedBallot]);
+  }, [poll.id, poll.themes, method, draftPairs, session?.recordedBallot]);
 
   const showResults = session?.state === "recorded" && results && !editing;
   const showConfirm =
     session?.state === "confirming" && session.proposal && method === "single";
 
   function toggleOption(optionId: string) {
-    setSelectedIds((prev) =>
-      prev.includes(optionId)
-        ? prev.filter((id) => id !== optionId)
-        : [...prev, optionId],
-    );
+    setSelectedIds((prev) => {
+      if (prev.includes(optionId)) {
+        return prev.filter((id) => id !== optionId);
+      }
+      if (maxSelections !== undefined && prev.length >= maxSelections) {
+        return prev;
+      }
+      return [...prev, optionId];
+    });
   }
 
   async function handleCastMulti() {
@@ -100,8 +113,8 @@ export function VotePanel({
       }));
     }
     if (pairs.length === 0) return;
-    await onSubmitBallot(pairs);
-    setEditing(false);
+    const ok = await onSubmitBallot(pairs);
+    if (ok) setEditing(false);
   }
 
   const canSubmitMulti =
@@ -109,15 +122,19 @@ export function VotePanel({
       ? Object.keys(scores).length > 0
       : selectedIds.length > 0;
 
+  const methodBadge =
+    method === "score"
+      ? `Rate ${minScore}–${maxScore}`
+      : maxSelections !== undefined &&
+          (method === "approval" || method === "ranked")
+        ? `${METHOD_LABEL[method]} (up to ${maxSelections})`
+        : METHOD_LABEL[method];
+
   return (
     <aside className="vote-panel" aria-label="Vote and live results">
       <div className="vote-panel-head">
         <span className="card-eyebrow">{showResults ? "Results" : "Vote"}</span>
-        <span className="method-tag">
-          {method === "score"
-            ? `Rate ${minScore}–${maxScore}`
-            : METHOD_LABEL[method]}
-        </span>
+        <span className="method-tag">{methodBadge}</span>
       </div>
 
       {showConfirm && session.proposal && (
@@ -235,73 +252,85 @@ export function VotePanel({
         </div>
       ) : (
         <div className="ballot-list">
-          {poll.themes.map((opt) => {
-            if (method === "single") {
+          {poll.themes.length === 0 ? (
+            <p className="card-summary">
+              No options yet. Suggest one in chat or from the sidebar.
+            </p>
+          ) : (
+            poll.themes.map((opt) => {
+              if (method === "single") {
+                return (
+                  <button
+                    key={opt.optionId}
+                    type="button"
+                    className="ballot-option"
+                    disabled={controlsDisabled}
+                    onClick={() => void onSelectSingle(opt.optionId)}
+                  >
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              }
+              if (method === "approval" || method === "ranked") {
+                const rankIdx = selectedIds.indexOf(opt.optionId);
+                const checked = rankIdx >= 0;
+                return (
+                  <button
+                    key={opt.optionId}
+                    type="button"
+                    className={`ballot-option${checked ? " selected" : ""}`}
+                    aria-pressed={checked}
+                    disabled={controlsDisabled}
+                    onClick={() => toggleOption(opt.optionId)}
+                  >
+                    <span>{opt.label}</span>
+                    {checked && (
+                      <span
+                        className="ballot-badge"
+                        aria-hidden={method === "approval" ? "true" : undefined}
+                      >
+                        {method === "ranked" ? `#${rankIdx + 1}` : "✓"}
+                      </span>
+                    )}
+                  </button>
+                );
+              }
+              const currentScore = scores[opt.optionId];
               return (
-                <button
-                  key={opt.optionId}
-                  type="button"
-                  className="ballot-option"
-                  disabled={busy}
-                  onClick={() => void onSelectSingle(opt.optionId)}
-                >
-                  <span>{opt.label}</span>
-                </button>
-              );
-            }
-            if (method === "approval" || method === "ranked") {
-              const rankIdx = selectedIds.indexOf(opt.optionId);
-              const checked = rankIdx >= 0;
-              return (
-                <button
-                  key={opt.optionId}
-                  type="button"
-                  className={`ballot-option${checked ? " selected" : ""}`}
-                  aria-pressed={checked}
-                  disabled={busy}
-                  onClick={() => toggleOption(opt.optionId)}
-                >
-                  <span>{opt.label}</span>
-                  {checked && (
-                    <span className="ballot-badge">
-                      {method === "ranked" ? `#${rankIdx + 1}` : "✓"}
-                    </span>
-                  )}
-                </button>
-              );
-            }
-            const currentScore = scores[opt.optionId];
-            return (
-              <div key={opt.optionId} className="score-row">
-                <span className="score-label">{opt.label}</span>
-                <div
-                  className="score-scale"
-                  role="group"
-                  aria-label={`Rate ${opt.label}`}
-                >
-                  {scoreValues.map((val) => (
-                    <button
-                      key={val}
-                      type="button"
-                      className={`score-btn${currentScore === val ? " selected" : ""}`}
-                      aria-pressed={currentScore === val}
-                      disabled={busy}
-                      onClick={() =>
-                        setScores((prev) => ({ ...prev, [opt.optionId]: val }))
-                      }
-                    >
-                      {val}
-                    </button>
-                  ))}
+                <div key={opt.optionId} className="score-row">
+                  <span className="score-label">{opt.label}</span>
+                  <div
+                    className="score-scale"
+                    role="group"
+                    aria-label={`Rate ${opt.label}`}
+                  >
+                    {scoreValues.map((val) => (
+                      <button
+                        key={val}
+                        type="button"
+                        className={`score-btn${currentScore === val ? " selected" : ""}`}
+                        aria-pressed={currentScore === val}
+                        disabled={controlsDisabled}
+                        onClick={() =>
+                          setScores((prev) => ({
+                            ...prev,
+                            [opt.optionId]: val,
+                          }))
+                        }
+                      >
+                        {val}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-          {method !== "single" && (
+              );
+            })
+          )}
+          {method !== "single" && poll.themes.length > 0 && (
             <button
               type="button"
               className="btn btn-primary ballot-submit"
-              disabled={busy || !canSubmitMulti}
+              disabled={controlsDisabled || !canSubmitMulti}
               onClick={() => void handleCastMulti()}
             >
               Cast vote

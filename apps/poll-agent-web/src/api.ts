@@ -209,11 +209,3 @@ export function fetchResults(
 ): Promise<{ results: PollResults }> {
   return requestJson(`/api/polls/${encodeURIComponent(pollId)}/results`);
 }
-
-export function fetchMyVote(pollId: string): Promise<{
-  pollId: string;
-  method: VotingMethodName;
-  ballot: VotePair[] | null;
-}> {
-  return requestJson(`/api/polls/${encodeURIComponent(pollId)}/my-vote`);
-}

@@ -77,6 +77,7 @@ export function App() {
     setBusy(true);
     setError(null);
     setResults(null);
+    setDraftBallot(null);
     setDraft("");
     setShowAddOption(false);
     setDrawerOpen(false);
@@ -282,8 +283,8 @@ export function App() {
     }
   };
 
-  const handleSubmitBallot = async (pairs: VotePair[]) => {
-    if (!session || busy) return;
+  const handleSubmitBallot = async (pairs: VotePair[]): Promise<boolean> => {
+    if (!session || busy) return false;
     setBusy(true);
     setError(null);
     try {
@@ -294,10 +295,12 @@ export function App() {
       if (res.themes && activePollId) {
         updatePollThemes(activePollId, res.themes, res.results.totalVotes);
       }
+      return true;
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not record your vote.",
       );
+      return false;
     } finally {
       setBusy(false);
     }
