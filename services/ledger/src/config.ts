@@ -1,5 +1,6 @@
 import { ConfigError } from "./config-error.js";
 import { databaseUrl } from "./db/config.js";
+import { tlsConfig, type TlsConfig } from "./tls/config.js";
 
 export { ConfigError } from "./config-error.js";
 
@@ -13,6 +14,8 @@ export { ConfigError } from "./config-error.js";
  *   every interface.
  * - LEDGER_INTERNAL_PORT / LEDGER_INTERNAL_HOST: the write path. Default 8091
  *   on loopback; set the host to a private interface only, never a public one.
+ * - LEDGER_TLS_CERT / _KEY / _CA / _DENY, ODC_ALLOW_TEST_CERTS: the internal
+ *   port's mutual TLS (src/tls/config.ts, API.md "Internal port").
  * - LEDGER_SIGNER_URL: required. The signer's base URL (ADR-0043); the
  *   ledger's only outbound call, on the ballot write path.
  */
@@ -25,6 +28,7 @@ export interface ServerConfig {
   internalPort: number;
   internalHost: string;
   signerUrl: string;
+  tls: TlsConfig;
 }
 
 function port(env: Env, name: string, fallback: number): number {
@@ -41,7 +45,10 @@ function host(env: Env, name: string, fallback: string): string {
   return raw === undefined || raw === "" ? fallback : raw;
 }
 
-export function serverConfig(env: Env = process.env): ServerConfig {
+export function serverConfig(
+  env: Env = process.env,
+  now: number = Date.now(),
+): ServerConfig {
   const url = databaseUrl(env);
   if (url === undefined) throw new ConfigError("LEDGER_DATABASE_URL is unset");
   const signerUrl = env["LEDGER_SIGNER_URL"]?.trim();
@@ -67,5 +74,6 @@ export function serverConfig(env: Env = process.env): ServerConfig {
     publicHost: host(env, "LEDGER_PUBLIC_HOST", "0.0.0.0"),
     internalPort: port(env, "LEDGER_INTERNAL_PORT", 8091),
     internalHost: host(env, "LEDGER_INTERNAL_HOST", "127.0.0.1"),
+    tls: tlsConfig(env, now),
   };
 }

@@ -1,4 +1,5 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { Server as TlsServer } from "node:tls";
 import {
   HEX64,
   HEX128,
@@ -13,6 +14,8 @@ import {
 import type { Head } from "../db/events.js";
 import { UnknownIssue } from "../batching/batcher.js";
 import { AppendRefused, ChainNotValid, type Ledger } from "../ledger.js";
+import type { TlsConfig } from "../tls/config.js";
+import { httpsOptions, requireCallers, type Caller } from "../tls/server.js";
 import { createApp, type ServerLogger } from "./http.js";
 
 /**
@@ -24,6 +27,8 @@ export type CloseIssue = (issueId: string) => Promise<"closing" | "closed">;
 
 export interface InternalDeps {
   ledger: Ledger;
+  /** Mutual TLS (ADR-0053): required, there is no plaintext internal port. */
+  tls: TlsConfig;
   /** Absent in a process with no running batcher: close then answers 503. */
   closeIssue?: CloseIssue | undefined;
   /**
@@ -54,8 +59,21 @@ export function closeMessage(
   );
 }
 
-/** Types the internal port refuses outright (API.md, ADR-0043 decision 2). */
+/**
+ * Types the internal port refuses outright (API.md, ADR-0043 decision 2).
+ * `vote_cast` is unreachable here (403 for both callers first); kept as a guard.
+ */
 const NOT_ACCEPTED = new Set(["vote_cast", "participant_registered"]);
+
+/** What each caller may append (API.md); anything else is 403 first. */
+function mayAppend(caller: Caller, event: UnhashedEvent): boolean {
+  if (caller === "identity") {
+    return event.type === "participant_registered" && event.version === 2;
+  }
+  return event.type === "genesis" || event.type === "issue_created";
+}
+
+const NOT_ALLOWED = { error: "caller_not_allowed" } as const;
 
 const EVENT_KEYS = ["payload", "prev_hash", "seq", "ts", "type", "version"];
 
@@ -105,20 +123,36 @@ class StaleTail extends Error {
 }
 
 /**
- * The internal port: the operator's conditional append and close call. No
- * session or token: every request carries a signature checked against keys on
- * the log. Bind it to a private network only.
+ * The internal port: the operator's conditional append and close call, over
+ * mutual TLS only (ADR-0053). The caller is the verified client certificate's
+ * URI SAN, never a header; operator requests still carry a signature checked
+ * against keys on the log. Bind it to a private network too.
  */
 export function buildInternalApp(deps: InternalDeps): FastifyInstance {
   const { ledger, closeIssue, batchPending } = deps;
   const clock = deps.clock ?? Date.now;
   // One event line is at most 65536 bytes (EV-25); its JSON request wrapper
   // may escape a little more, so allow twice that.
-  const app = createApp(deps.logger, 2 * MAX_LINE_BYTES);
+  const https = httpsOptions(deps.tls);
+  const app = createApp(deps.logger, 2 * MAX_LINE_BYTES, https);
+  const callerOf = requireCallers(
+    app.server as unknown as TlsServer,
+    deps.tls,
+    (refusal) => app.log.warn({ tls: refusal }, "tls handshake refused"),
+  );
+  /** Every connection that reaches a route passed requireCallers. */
+  const caller = (req: FastifyRequest): Caller => {
+    const c = callerOf(req.raw.socket);
+    if (c === undefined) throw new Error("connection has no verified caller");
+    return c;
+  };
 
   app.post("/appends", async (req, reply) => {
     const event = parseAppend(req.body);
     if (event === null) return reply.code(400).send({ error: "bad_request" });
+    if (!mayAppend(caller(req), event)) {
+      return reply.code(403).send(NOT_ALLOWED);
+    }
     if (NOT_ACCEPTED.has(event.type)) {
       return reply.code(422).send({ error: "type_not_accepted" });
     }
@@ -159,7 +193,13 @@ export function buildInternalApp(deps: InternalDeps): FastifyInstance {
 
   app.post<{ Params: { issue_id: string } }>(
     "/issues/:issue_id/close",
-    { bodyLimit: 1024 },
+    {
+      bodyLimit: 1024,
+      // Operator only, refused before the body is read (API.md).
+      onRequest: async (req, reply) => {
+        if (caller(req) !== "operator") await reply.code(403).send(NOT_ALLOWED);
+      },
+    },
     async (req, reply) => {
       const body = req.body;
       if (
