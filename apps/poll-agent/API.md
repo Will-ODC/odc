@@ -144,3 +144,16 @@ no voter IDs or transcripts).
 
 - **200 OK:** `{ "results": { "pollId", "method", "methodParams"?, "totalVotes", "counts": [{ "optionId", "label", "count", "share"?, "average"?, "distribution"? }], "methodResults"?: { ... } } }`
 - **404 Not Found:** Unknown `pollId`.
+
+### `POST /api/mcp`
+
+Streamable HTTP MCP endpoint (JSON-RPC 2.0, per ADR-0036) exposing Poll Agent's
+read and option-discovery tools to LL-Lamb or external MCP clients:
+`initialize`, `notifications/initialized`, `tools/list`, and `tools/call`
+(`list_polls`, `get_poll`, `get_results`, `add_option`). Rejects untrusted
+`Origin` headers with `403` when `Origin` is present, enforces strict object
+schemas, and returns operational failures as MCP tool results with `isError: true`.
+
+- **200 OK:** JSON-RPC 2.0 response (`result` or `error`).
+- **202 Accepted:** Notification acknowledged (e.g. `notifications/initialized`).
+- **403 Forbidden:** Untrusted `Origin` header.
