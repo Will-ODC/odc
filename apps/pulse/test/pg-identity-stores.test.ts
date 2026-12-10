@@ -846,6 +846,52 @@ for (const first of ["detach", "upsertPassword"] as const) {
   );
 }
 
+for (const write of ["replacePassword", "removePassword"] as const) {
+  test(
+    `a_${write}_queued_behind_a_sign_out_writes_nothing_and_reports_signed_out`,
+    { skip: databaseSkip },
+    async (t) => {
+      // ADR-0052 decision 7: the write runs only under the generation the
+      // request's session carries. A sign-out everywhere that commits first
+      // advances it, and the password write behind it must neither change
+      // the password nor advance again (which would let the session be
+      // re-issued past the sign-out). Hold the voter's row so both queue on it.
+      const pool = await migratedSchema(t);
+      const store = new PostgresVoterStore(pool);
+      const original = { hash: "original", setAt: AT };
+      await store.create(newVoter("voter-1"), ADA, original);
+
+      const hold = await pool.connect();
+      let signedOut: Promise<Voter | undefined> | undefined;
+      let written: Promise<unknown> | undefined;
+      try {
+        await hold.query("begin");
+        await hold.query("select 1 from voter where id = 'voter-1' for update");
+        const holdPid = await backendPid(hold);
+        signedOut = store.advanceSessionGeneration("voter-1");
+        await until(async () => (await blockedBy(pool, holdPid)) >= 1);
+        written =
+          write === "replacePassword"
+            ? store.replacePassword("voter-1", { hash: "late", setAt: AT }, 0)
+            : store.removePassword("voter-1", 0);
+        await until(async () => (await blockedBy(pool, holdPid)) >= 2);
+        await hold.query("commit");
+
+        assert.equal((await signedOut)?.sessionGeneration, 1);
+        assert.deepEqual(await written, { status: "signed_out" });
+        assert.deepEqual(await store.getPasswordWithGeneration("voter-1"), {
+          ...original,
+          sessionGeneration: 1,
+        });
+      } finally {
+        await hold.query("rollback").catch(() => null);
+        hold.release();
+        await Promise.allSettled([signedOut, written]);
+      }
+    },
+  );
+}
+
 async function backendPid(client: PoolClient): Promise<number> {
   const { rows } = await client.query<{ pid: number }>(
     "select pg_backend_pid() as pid",

@@ -106,7 +106,24 @@ export interface SignupConfirmation {
   firstTime: boolean;
   password: "saved" | "owner";
   noticeAddresses: readonly string[];
+  /** For the notice: whether the existing account already held a password. */
+  passwordChange?: "set" | "changed";
 }
+
+/**
+ * What came of setting, changing or removing a password while signed in
+ * (ADR-0052 decision 7). A write is made only while the voter's session
+ * generation is still the one the request's session carries; it advances the
+ * generation in the same transaction, so every other session ends.
+ */
+export type PasswordWrite =
+  | { status: "set" | "changed" | "removed"; generation: number }
+  /** Removal with no password held: nothing written, nothing advanced. */
+  | { status: "unchanged" }
+  /** The account holds no `email` credential (ADR-0052 decision 1). */
+  | { status: "email_required" }
+  /** The voter is gone, or its generation moved: this session is revoked. */
+  | { status: "signed_out" };
 
 export function signupEmailAddresses(
   credentials: readonly Credential[],
@@ -296,6 +313,24 @@ export interface VoterStore {
     newHash: string,
   ): Promise<boolean>;
   deletePassword(voterId: string): Promise<void>;
+  /**
+   * Set or replace the password of a signed-in voter whose session carries
+   * `expectedGeneration`, advancing the generation in the same transaction.
+   * Serialized with attach, detach and sign-out on the voter's row.
+   */
+  replacePassword(
+    voterId: string,
+    password: VoterPassword,
+    expectedGeneration: number,
+  ): Promise<PasswordWrite>;
+  /**
+   * Remove the password under the same generation check, advancing the
+   * generation in the same transaction. `unchanged` when none is held.
+   */
+  removePassword(
+    voterId: string,
+    expectedGeneration: number,
+  ): Promise<PasswordWrite>;
   /** Change the opt-in. The one field about a voter that is theirs to change. */
   setProofEmails(id: string, optIn: boolean): Promise<Voter | undefined>;
   /** Atomically revoke every session in the current generation. */
@@ -547,6 +582,7 @@ export class InMemoryVoterStore implements VoterStore {
       ...existing,
       proofEmailsOptIn: existing.proofEmailsOptIn || claim.proofEmailsOptIn,
     };
+    const replaced = this.#passwords.has(existing.id);
     const voter = owner ? optedIn : this.#savePassword(optedIn, password);
     if (owner) this.#byId.set(voter.id, voter);
     return {
@@ -554,6 +590,7 @@ export class InMemoryVoterStore implements VoterStore {
       firstTime: false,
       password: owner ? "owner" : "saved",
       noticeAddresses: owner ? [] : addresses,
+      ...(!owner && { passwordChange: replaced ? "changed" : "set" }),
     };
   }
 
@@ -650,6 +687,44 @@ export class InMemoryVoterStore implements VoterStore {
   async deletePassword(voterId: string): Promise<void> {
     await this.exclusive(async () => {
       this.#passwords.delete(voterId);
+    });
+  }
+
+  async replacePassword(
+    voterId: string,
+    password: VoterPassword,
+    expectedGeneration: number,
+  ): Promise<PasswordWrite> {
+    return this.exclusive(async () => {
+      const voter = this.#read(voterId);
+      if ((voter?.sessionGeneration ?? 0) !== expectedGeneration || !voter)
+        return { status: "signed_out" };
+      if (voter.email === null) return { status: "email_required" };
+      const replaced = this.#passwords.has(voterId);
+      const saved = this.#savePassword(voter, password);
+      return {
+        status: replaced ? "changed" : "set",
+        generation: saved.sessionGeneration,
+      };
+    });
+  }
+
+  async removePassword(
+    voterId: string,
+    expectedGeneration: number,
+  ): Promise<PasswordWrite> {
+    return this.exclusive(async () => {
+      const voter = this.#byId.get(voterId);
+      if ((voter?.sessionGeneration ?? 0) !== expectedGeneration || !voter)
+        return { status: "signed_out" };
+      if (!this.#passwords.has(voterId)) return { status: "unchanged" };
+      // Stage the fallible step before changing either record.
+      const generation = checkedSessionGeneration(
+        (voter.sessionGeneration ?? 0) + 1,
+      );
+      this.#passwords.delete(voterId);
+      this.#byId.set(voterId, { ...voter, sessionGeneration: generation });
+      return { status: "removed", generation };
     });
   }
 
