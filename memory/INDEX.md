@@ -28,16 +28,18 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
 
 - **ODC core:** Phase 1. The ledger is built and wired, checked in CI by both
   verifiers. Registration v2 contracts and verification merged in #677.
-  Next: enable ledger registration writes. Signer docs merged (#787);
-  ADR-0043 decision 5 (seals in parts) accepted in #802; next #804 (signer
-  docs for parts) then #803 (ledger). Signer and identity code are unbuilt. → `memory/STATE.md`
+  Next: enable ledger registration writes. Signer docs merged (#787, #809
+  seals in parts, #813 mTLS). ADR-0053 (service auth, mTLS) accepted (#808,
+  #811); next its step 1 cert tool (#812), step 2 ledger internal port, then
+  unhold #788, then #803. Signer and identity code are unbuilt. → `memory/STATE.md`
 - **Pulse:** Railway is chosen; pre-pilot code fixes are merged, no Railway
   deploy yet (operator's Railway setup, DNS and DEPLOY.md live checks remain).
   Pictures on main-page items (ADR-0049/0050) and #427 (thumbnails, excerpts)
   are merged. **Top priority: better sign-in, email + password first.**
   ADR-0052 (password sign-in) is accepted (#758): steps 3, 4a, 4b, 4c, the
-  step 5 mockup and the step 6 screens are merged (#761, #765, #777, #781,
-  #767, #790); next 4d management, then 7 web, 8 audit. Off in production (`PULSE_PASSWORD_SIGN_IN` unset).
+  step 5 mockup, step 6 screens and 4d management are merged (#761, #765,
+  #777, #781, #767, #790, #810); next 7 web (must land before production
+  switch-on), 8 audit. Off in production (`PULSE_PASSWORD_SIGN_IN` unset).
   ADR-0051 step 2 merged (#757).
   Anonymous or public-vote polls: ADR-0048 steps 1-4a merged, 4b waits on 4a
   being live. A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
