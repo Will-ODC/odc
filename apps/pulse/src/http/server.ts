@@ -48,11 +48,13 @@ import {
   type Suggestion,
   type SuggestionStore,
 } from "../voting/suggestions.js";
+import { registerAccountPasswordRoutes } from "./account-password.js";
 import { AddressLimit, type AddressLimitOptions } from "./address-limit.js";
 import { registerCreationRoutes } from "./creation.js";
 import { registerImageRoutes, type ImageRouteDeps } from "./images.js";
 import { registerMcpReads, type McpReadOptions } from "./mcp/route.js";
 import { requireWebOrigin } from "./origin.js";
+import { recentSignInGuard, type CurrentSession } from "./recent-sign-in.js";
 import { notFoundPoll, registerPollPictureRoutes } from "./poll-pictures.js";
 import { registerProfileRoutes } from "./profiles.js";
 import type { MemberProfileStore } from "../profiles/store.js";
@@ -120,6 +122,12 @@ export interface ServerDeps {
   confirmationKey?: ConfirmationKey;
   /** Cookies go out secure everywhere except local development. */
   secureCookies?: boolean;
+  /**
+   * `PULSE_OWNER_EMAIL`, normalised (ADR-0037). Read here only for the
+   * account's own `owner` flag on `/api/me` and the password owner rules
+   * (ADR-0052 decision 12); falls back to `passwordSignIn.ownerEmail`.
+   */
+  ownerEmail?: string;
   passwordSignIn?: {
     ownerEmail?: string;
     hasher?: PasswordHasher;
@@ -256,24 +264,29 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
       .send({ error: "not_found", message: "There is nothing here." }),
   );
 
-  /** The signed-in voter, or undefined. Used where signing in is optional. */
-  const currentVoter = async (
+  /** The signed-in voter and the session's claims, or undefined. */
+  const currentSession = async (
     request: FastifyRequest,
-  ): Promise<Voter | undefined> => {
+  ): Promise<CurrentSession | undefined> => {
     const claims = deps.signer.verify(request.cookies[names.session]);
     if (!claims) return undefined;
 
     const voter = await deps.voters.byId(claims.voterId);
     if (!voter) return undefined;
     // The shared generation revokes sessions across instances despite clock skew.
+    const { generation } = claims;
     if (
-      claims.generation === undefined ||
-      claims.generation !== (voter.sessionGeneration ?? 0)
-    ) {
+      generation === undefined ||
+      generation !== (voter.sessionGeneration ?? 0)
+    )
       return undefined;
-    }
-    return voter;
+    return { voter, claims: { ...claims, generation } };
   };
+
+  /** The signed-in voter, or undefined. Used where signing in is optional. */
+  const currentVoter = async (
+    request: FastifyRequest,
+  ): Promise<Voter | undefined> => (await currentSession(request))?.voter;
 
   /** The signed-in voter, or undefined once a 401 has been sent. */
   const requireVoter = async (
@@ -385,12 +398,17 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
   };
 
   const signup = deps.passwordSignIn;
+  const ownerEmail = deps.ownerEmail ?? signup?.ownerEmail;
+  /** Whether this voter holds the owner's address (ADR-0037). */
+  const isOwner = async (voterId: string): Promise<boolean> => {
+    if (ownerEmail === undefined) return false;
+    const owner = await deps.voters.byCredential("email", ownerEmail);
+    return owner?.id === voterId;
+  };
   const signupOptions = (request: FastifyRequest) =>
     signup && {
       cookie: request.cookies[names.signup],
-      ...(signup.ownerEmail === undefined
-        ? {}
-        : { ownerEmail: signup.ownerEmail }),
+      ...(ownerEmail === undefined ? {} : { ownerEmail }),
     };
 
   const requestLink = (passwordHasher?: Pick<PasswordHasher, "hash">) => {
@@ -400,6 +418,7 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
         proofEmailsOptIn?: unknown;
         community?: unknown;
         password?: unknown;
+        intent?: unknown;
       };
       if (typeof body.email !== "string") {
         return reply
@@ -429,6 +448,22 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
         });
       }
 
+      // "Forgot your password, or never set one?" (ADR-0052 decision 8). Only
+      // `POST /api/sign-in` reads it; anything but "reset" is refused.
+      if (
+        !passwordHasher &&
+        body.intent !== undefined &&
+        body.intent !== "reset"
+      ) {
+        return reply.code(400).send({
+          error: "bad_request",
+          message: "That request could not be read.",
+        });
+      }
+      // With the switch off it is accepted and sends the ordinary link.
+      const reset =
+        !passwordHasher && body.intent === "reset" && signup !== undefined;
+
       let signupClaim;
       let signupCookie;
       if (passwordHasher) {
@@ -448,6 +483,9 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
         proofEmailsOptIn: body.proofEmailsOptIn === true,
         ...(body.community === undefined ? {} : { community: body.community }),
         ...(signupClaim && { signup: signupClaim }),
+        ...(reset && {
+          reset: ownerEmail === undefined ? {} : { ownerEmail },
+        }),
       });
 
       if (signupCookie && "expiresAt" in result && result.expiresAt) {
@@ -533,8 +571,8 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
     password: signup !== undefined,
   }));
 
-  if (signup) {
-    const hasher = signup.hasher ?? createPasswordHasher();
+  const hasher = signup && (signup.hasher ?? createPasswordHasher());
+  if (signup && hasher) {
     app.post(
       "/api/sign-up",
       {
@@ -544,7 +582,7 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
       },
       requestLink(hasher),
     );
-    const { throttle, ownerEmail } = signup;
+    const { throttle } = signup;
     app.post(
       "/api/sign-in/password",
       {
@@ -776,10 +814,38 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
     },
   );
 
+  /**
+   * The signed-in person. `hasPassword` says whether the account holds a
+   * password, never its hash or when it was set (ADR-0052 decision 7), and is
+   * served whatever the password switch says. `owner` says whether this is
+   * the owner's account (ADR-0037), which signs in with an emailed link only
+   * (ADR-0052 decision 12), so the client need not guess it.
+   */
   app.get("/api/me", { onRequest: noStore }, async (request, reply) => {
     const voter = await requireVoter(request, reply);
     if (!voter) return reply;
-    return reply.send({ voter: publicVoter(voter) });
+    const [password, owner] = await Promise.all([
+      deps.voters.getPassword(voter.id),
+      isOwner(voter.id),
+    ]);
+    return reply.send({
+      voter: publicVoter(voter),
+      hasPassword: password !== undefined,
+      owner,
+    });
+  });
+
+  registerAccountPasswordRoutes(app, {
+    voters: deps.voters,
+    claims: deps.claims,
+    hasher,
+    isOwner,
+    requireRecentSignIn: recentSignInGuard({ currentSession, now }),
+    issueSession,
+    noStore,
+    sameOrigin,
+    requireJson,
+    now,
   });
 
   /**

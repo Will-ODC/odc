@@ -933,6 +933,20 @@ test(
     const owner = await signIn("owner@example.org");
     const guest = await signIn("guest@example.org");
 
+    // The owner flag on /api/me comes from the same configuration, with
+    // password sign-in off (ADR-0052 decisions 12 and 13).
+    for (const [who, isOwner] of [
+      [owner, true],
+      [guest, false],
+    ] as const) {
+      const me = await app.inject({
+        url: "/api/me",
+        headers: { cookie: who.cookie },
+      });
+      assert.equal(me.json().owner, isOwner);
+      assert.equal(me.json().hasPassword, false);
+    }
+
     const context = await app.inject({
       url: "/api/poll-creation/context",
       headers: { cookie: owner.cookie },

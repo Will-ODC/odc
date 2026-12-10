@@ -412,12 +412,12 @@ export async function buildServer(
     );
     const app = await createServer({
       claims,
+      ...(config.ownerEmail === undefined
+        ? {}
+        : { ownerEmail: config.ownerEmail }),
       ...(config.passwordSignIn && {
         passwordSignIn: {
           throttle: new PostgresPasswordThrottleStore(pool, config.secret),
-          ...(config.ownerEmail === undefined
-            ? {}
-            : { ownerEmail: config.ownerEmail }),
         },
       }),
       images,
