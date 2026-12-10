@@ -1,6 +1,6 @@
 # ADR-0053: Service authentication between core services (mutual TLS)
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-09; technical choices settled by the orchestrator and fresh review; the two open operator questions below do not block build steps 1-5)
 - **Date:** 2026-12-09
 - **Phase:** 1
 - **Builds on:** the operator's decision of 2026-12-06 that calls between core
@@ -267,7 +267,9 @@ check. The ledger's `LEDGER_SIGNER_URL` must be `https:`.
 
 - Each service takes `<SERVICE>_TLS_CERT`, `<SERVICE>_TLS_KEY` and
   `<SERVICE>_TLS_CA` (PEM text) and `<SERVICE>_TLS_DENY` (decision 8), for
-  example `LEDGER_TLS_CERT`. All four are required: `<SERVICE>_TLS_DENY` may
+  example `LEDGER_TLS_CERT`. Operator tooling takes the same four as
+  `OPERATOR_TLS_*`; its client is built with the first operator tool that
+  calls the internal port (after build step 2). All four are required: `<SERVICE>_TLS_DENY` may
   be empty, but unset it refuses start, so an omitted deny list is never
   mistaken for an empty one. PEM text, not file paths, because platform secret
   stores hold values. A configuration error names the variable and never
@@ -298,7 +300,9 @@ parallel.
    script with an `issue` mode (CA, one service certificate, refusing a
    lifetime over 90 days) and a `test-set` mode that regenerates the
    published test set; the committed test set; a README that says, first,
-   that the test keys are public and never for production. Tests: the
+   that the test keys are public and never for production, and that the
+   `test-set` mode's new CA fingerprints are appended to each service's
+   constants and old ones never deleted (decision 9). Tests: the
    script's output has the SAN, usages and lifetimes above; the negative
    certificates fail for the reason their name says.
 2. **Ledger internal port** (server side). Update `services/ledger/API.md`
