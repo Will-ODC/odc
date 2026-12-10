@@ -6,31 +6,48 @@
 > client and API docs for these calls. The built ledger client uses a single
 > unauthenticated `LEDGER_SIGNER_URL`. The client and
 > `services/ledger/API.md`’s “Calls the ledger makes” section need an mTLS update
-> pending the service-authentication ADR.
+> pending ADR-0053 build step 3.
 
 ## Ports and caller authentication
 
-Service-to-service calls MUST use **mutual TLS (mTLS)** from day one (operator
-decision, 2026-12-06). Both signer ports MUST require a client certificate for
-their expected caller and refuse any other connection. Keep the two separate
-private-network ports as defense in depth (**signer-proposed**). Neither port is
-public.
+Both signer ports MUST use **mutual TLS (mTLS)** from day one and terminate
+TLS inside the signer process. [ADR-0053](../../docs/decisions/0053-service-authentication-mtls.md)
+sets certificate issuance, rotation, and trust rules. Keep the two separate
+private-network ports as defense in depth (**signer-proposed**).
 
-- **Admission port** (`SIGNER_ADMISSION_PORT`, private network; MUST accept
-  only `identity`'s mTLS client certificate):
+- **Admission port** (`SIGNER_ADMISSION_PORT`, private network) admits only
+  `spiffe://<trust-domain>/identity`.
   - `POST /entries`
   - `DELETE /issues/{issue_id}/request-ids`
-- **Ledger port** (`SIGNER_LEDGER_PORT`, private network; MUST accept only
-  `ledger`'s mTLS client certificate):
+- **Ledger port** (`SIGNER_LEDGER_PORT`, private network) admits only
+  `spiffe://<trust-domain>/ledger`.
   - `POST /issues/{issue_id}/seals`
   - `POST /seals/{seal_id}/parts`
   - `POST /batches/{batch_id}/signatures`
 
-Exact certificate handling (issuance, rotation, and trust configuration) is set
-by **the service-authentication ADR, owed**, not by this document. Together,
-mTLS and port separation prevent `ledger` from submitting ballots on its own
-(ADR-0043) and prevent `identity` from sealing, declaring, or signing ballots
-(ET-21a, ADR-0043).
+The signer identifies the caller by the client certificate's single URI SAN.
+The trust domain comes from the signer's own certificate. Together, mTLS and
+port separation prevent `ledger` from submitting ballots on its own (ADR-0043)
+and prevent `identity` from sealing, declaring, or signing ballots (ET-21a,
+ADR-0043).
+
+All four TLS settings are required. `SIGNER_TLS_CERT`, `SIGNER_TLS_KEY`, and
+`SIGNER_TLS_CA` hold the signer's certificate, private key, and CA bundle as
+PEM text. `SIGNER_TLS_DENY` holds a comma-separated list of SHA-256
+fingerprints of DER certificates, each 64 lowercase hex characters. It may
+be empty. The signer refuses to start if it is unset or contains a malformed
+fingerprint.
+
+Under ADR-0053 decision 9, the signer refuses to start in any of these cases.
+
+- Its own certificate is outside `odc-test` and its CA bundle contains a CA
+  with a published test CA fingerprint, regardless of
+  `ODC_ALLOW_TEST_CERTS`. The signer keeps the published fingerprints in an
+  append-only list compiled into the service, including the other test CA.
+- Its own certificate is outside `odc-test` and `ODC_ALLOW_TEST_CERTS=1`.
+- Its own certificate is in `odc-test` and `ODC_ALLOW_TEST_CERTS` is unset.
+  With an `odc-test` certificate and `ODC_ALLOW_TEST_CERTS=1`, the signer logs
+  a warning at startup.
 
 ## Common conventions (signer-proposed where not set by `services/ledger/API.md`)
 
@@ -44,10 +61,11 @@ mTLS and port separation prevent `ledger` from submitting ballots on its own
   `408`, `429`, an undocumented `4xx`, or a malformed `200` body — is "no
   answer", because `signer` may already have acted. Callers MUST retry on "no
   answer" with identical inputs.
-- **Common transport/framing errors:** on either port, a missing or wrong mTLS
-  client certificate is rejected at the TLS layer (or `403` if terminated at a
-  local sidecar). An unknown path is `404 not_found`, a disallowed HTTP method
-  is `405 method_not_allowed` (with `Allow`), a body over the endpoint's size
+- **Common transport/framing errors:** on either port, the signer closes the
+  connection at the TLS layer if the client certificate is missing or wrong
+  or the caller is not admitted. There is no HTTP response. An unknown path
+  is `404 not_found`, a disallowed HTTP method is `405 method_not_allowed`
+  (with `Allow`), a body over the endpoint's size
   limit is `413 payload_too_large`, a non-JSON body on a `POST` is
   `415 unsupported_media_type`, a malformed JSON body or wrong framing/keys is
   `400 bad_request`, and a server fault (including a registrar-key mismatch
@@ -59,8 +77,9 @@ mTLS and port separation prevent `ledger` from submitting ballots on its own
   with `400 bad_request`. Standard JSON object key order is accepted (the
   ledger sends `Sign` keys in a fixed order; `signer` accepts any key order).
 - **On-demand ledger sync (signer-proposed):** `signer` caches known issues and
-  `genesis.registrar_pk` from `ledger`'s `GET /events?since=`. Before returning
-  `404 unknown_issue`, it refreshes once from `ledger`. If `ledger` is
+  `genesis.registrar_pk` from `GET /events?since=` on the ledger's public port,
+  using no client certificate. Before returning `404 unknown_issue`, it
+  refreshes once from `ledger`. If `ledger` is
   unreachable during that refresh, it returns `503 ledger_unavailable` (not
   `404`), which callers treat as "no answer" and retry.
 - **No logging of ballot metadata (ADR-0043):** request bodies are never logged.
