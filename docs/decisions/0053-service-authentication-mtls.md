@@ -1,6 +1,6 @@
 # ADR-0053: Service authentication between core services (mutual TLS)
 
-- **Status:** accepted (2026-12-09; technical choices settled by the orchestrator and fresh review; the two open operator questions below do not block build steps 1-5)
+- **Status:** accepted (2026-12-09; technical choices settled by the orchestrator and fresh review; the open hosting question below does not block build steps 1-5)
 - **Date:** 2026-12-09
 - **Phase:** 1
 - **Builds on:** the operator's decision of 2026-12-06 that calls between core
@@ -268,8 +268,9 @@ check. The ledger's `LEDGER_SIGNER_URL` must be `https:`.
 - Each service takes `<SERVICE>_TLS_CERT`, `<SERVICE>_TLS_KEY` and
   `<SERVICE>_TLS_CA` (PEM text) and `<SERVICE>_TLS_DENY` (decision 8), for
   example `LEDGER_TLS_CERT`. Operator tooling takes the same four as
-  `OPERATOR_TLS_*`; its client is built with the first operator tool that
-  calls the internal port (after build step 2). All four are required: `<SERVICE>_TLS_DENY` may
+  `OPERATOR_TLS_*` and applies decision 9's start-up refusals like a service;
+  its client is built with the first operator tool that calls the internal
+  port (after build step 2). All four are required: `<SERVICE>_TLS_DENY` may
   be empty, but unset it refuses start, so an omitted deny list is never
   mistaken for an empty one. PEM text, not file paths, because platform secret
   stores hold values. A configuration error names the variable and never
@@ -330,6 +331,9 @@ parallel.
    check the server and identity's own deny list (decisions 7, 8). Its signer
    client records no successful connection or request (decision 10), with a
    test for it.
+   **Operator client:** lands with the first operator tool that calls the
+   ledger internal port, not before step 2; it presents the operator
+   certificate and applies decisions 7 to 9 like a service.
 6. **Production issuance runbook**, before any production deployment of the
    core: the CA ceremony, issuing each service, where each secret goes,
    rotation dates, revocation (every service in either direction) and CA
@@ -405,20 +409,23 @@ layer as built.
 - `memory/STATE.md`: **owed at merge time**, by its owner.
 - `contracts/`: no change.
 
-## Open operator questions
+## Operator questions
 
 These need money or a hosting choice, so they are the operator's. Nothing in
 build steps 1 to 5 waits on them.
 
-1. **Where the core services run in production.** Pulse uses Railway; no host
-   is chosen for the core. This ADR needs a host whose services reach each
+1. **Where the core services run in production.** Open: the operator chose to
+   decide later (2026-12-09), once the core is near deployment; current
+   pricing is checked then. Pulse uses Railway, which bills by usage, so each
+   added core service and database adds cost there. This ADR needs a host whose services reach each
    other over raw TCP on a private network, with no proxy ending TLS between
    them, a secret store for PEM values, and health checks that can be pointed
    away from those ports (decision 10). The choice of host and its cost are
    the operator's.
-2. **Whether to buy a hardware token for the production CA key.** The default
-   in decision 4 (an encrypted file on an offline machine the operator
-   controls) costs nothing. A hardware token is stronger and costs money.
+2. **Whether to buy a hardware token for the production CA key.** Decided by
+   the operator (2026-12-09): no; the production CA key is an encrypted file
+   on an offline machine the operator controls (decision 4's default, no
+   cost). A hardware token can replace it later by a CA rotation.
 
 ## Charter check
 
