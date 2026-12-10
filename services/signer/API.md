@@ -181,7 +181,8 @@ acknowledged under the Add entry replay rules.
 - **Check order and idempotency** After framing, serialize the seal lookup,
   closed-state and minimum checks, count snapshot, and writes in one
   transaction against concurrent Seal and Add entry calls. If a ledger sync
-  interrupts the transaction, restart the checks at the `seal_id` lookup.
+  interrupts the transaction, restart the checks at the `seal_id` lookup
+  (**signer-proposed**).
   1. Validate framing, exact keys, and the formats of `issue_id`, `seal_id`, and
      `last` (`400 bad_request`).
   2. Look up `seal_id` before any other check. A committed seal for the same
@@ -245,8 +246,12 @@ ledger declares every part in one call before signing any part of the seal.
 - **Path parameter** `seal_id` is 32 lowercase hex characters.
 - **Request** `{ "parts": [{ "batch_id": "<seal_id>-<i>", "counts": [<int>, ...] }, ...] }`.
   Parts are in index order. Each `counts` array has one non-negative integer
-  per choice. Size the request limit to admit all `k` parts of the seal in
-  one call, using the issue's `choice_count` and the supported count widths.
+  per choice.
+- **Body size limit (signer-proposed)** One part's entry is under 2 KiB:
+  `choice_count ≤ 64` (ET-14a), each count at most 20 digits, and a
+  `batch_id` of at most 128 characters. The request limit is therefore
+  `(k + 1) × 2 KiB`, using `k` from the stored seal outcome, so all `k` parts
+  fit in one call.
 - **Success** `200 { "status": "declared" }`.
 - **Checks and commit**
   1. Validate framing, exact keys, and field types (`400 bad_request`).
@@ -276,6 +281,10 @@ Path, request fields, response shape, and the existing refusal codes
 folding ET-23 `ts` quantization and `first_seq` checks into
 `409 payload_mismatch`, and accepting any JSON key order
 are **signer-proposed**.
+
+`409 seal_not_declared` and the Declare refusal codes are not yet in
+`SIGN_REFUSALS`; until the ledger's parts ticket (#803) adds them, the built
+ledger client treats them as "no answer" and retries.
 
 Sign every ballot of a declared part in one call, chaining `prev_hash` and
 computing `hash` in the ledger's exact order, at **exactly one position**.
