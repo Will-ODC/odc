@@ -5,10 +5,11 @@ The ledger listens on two ports.
 - **Public** (`LEDGER_PUBLIC_PORT`): the read API. Unauthenticated, read-only.
   It exposes only what is already in the export (`contracts/read-api.md`).
 - **Internal** (`LEDGER_INTERNAL_PORT`): the write path and the operator's
-  close call. Bind it to a private network only. It needs no session or token:
-  every request it accepts carries a signature the ledger checks against keys on
-  the log. ADR-0053 (proposed) adds mutual TLS to this port and to the signer
-  calls; this text changes when that is built.
+  close call. It requires mutual TLS (ADR-0053; see "Internal port" below):
+  only a caller holding a certificate the ledger admits can open a
+  connection, and each caller may make only its own calls. Bind it to a
+  private interface too (`LEDGER_INTERNAL_HOST`); the private network stays as
+  a second layer.
 
 Ballots are never submitted to the ledger. They reach the log only through
 batches the ledger seals and the signer signs (see "Calls the ledger makes").
@@ -31,9 +32,10 @@ because they shape the endpoints below.
   the current head, and the operator re-signs. The endpoint is on the internal
   port only, and the ledger never holds the operator key.
 - **The internal endpoint currently accepts operator events only.**
-  `POST /appends` answers `422 type_not_accepted` for
-  `participant_registered`. The ledger's checker supports v1 and v2
-  registrations in exports (ADR-0043 decision 2).
+  `POST /appends` answers `422 type_not_accepted` for a
+  `participant_registered` version 2 from `identity`, and
+  `403 caller_not_allowed` for any other registration. The ledger's checker
+  supports v1 and v2 registrations in exports (ADR-0043 decision 2).
 - **An operator-signed close call seals an issue's last batch (D4).**
   `POST /issues/{issue_id}/close`, signed by the chain's `operator_pk`, seals
   the issue's open batch as its last (ET-24, ET-25). Without it an issue's
@@ -76,9 +78,90 @@ Exactly `contracts/read-api.md` RA-1 to RA-13.
 
 ## Internal port
 
+### Mutual TLS and admitted callers (ADR-0053)
+
+The internal port speaks HTTPS only, TLS 1.3 only, with ECDSA P-256 keys and
+SHA-256 signatures. There is no plaintext mode and no setting that turns TLS
+off, and no session resumption: every connection is a full handshake whose
+client certificate is verified afresh. The ledger presents its own
+certificate and requires one from the caller.
+
+A connection is accepted only when the caller's certificate chains to the
+ledger's CA bundle (`LEDGER_TLS_CA`, never the system's public roots), is inside
+its validity window, carries the client-authentication extended key usage (a
+certificate with no extended key usage is refused too), is not on the
+deny list (`LEDGER_TLS_DENY`), and has **exactly one** URI SAN, of the form
+`spiffe://<trust domain>/<service>`, whose trust domain is the trust domain of
+the ledger's own certificate. That URI SAN names the caller. The common name,
+DNS names, IP address and request headers (`X-Forwarded-Client-Cert` or any
+other) are never used to identify a caller.
+
+| Caller                             | May call                                                                               |
+| ---------------------------------- | -------------------------------------------------------------------------------------- |
+| `spiffe://<trust domain>/identity` | `POST /appends` with `participant_registered` version 2 only                           |
+| `spiffe://<trust domain>/operator` | `POST /appends` with `genesis` or `issue_created`, and `POST /issues/{issue_id}/close` |
+
+Refusals:
+
+- **At the TLS layer, with no HTTP response** (the connection is closed): no
+  certificate; one that does not chain to the CA bundle, has expired or is not
+  yet valid, or lacks the client-authentication usage; one whose SHA-256
+  fingerprint is on the deny list; one with no URI SAN or several; one in
+  another trust domain; and one naming a service this port does not admit at
+  all (anything but `identity` and `operator`). A caller treats this as "no
+  answer", never as a definite refusal. The ledger may log a refused
+  handshake with its reason and the presented URI SAN (if exactly one), never
+  the certificate or its fingerprint.
+- **`403 caller_not_allowed`**: an admitted caller asks for something outside
+  its row of the table above. On `POST /appends` this is checked right after
+  the body is parsed (so `400 bad_request`, `413` and `415` come first) and
+  before every other check: before `422 type_not_accepted`, `409 stale_tail`,
+  `503 batch_pending`, `422 chain_not_valid` and EV-26. So `identity` sending
+  a v1 registration, `genesis`, `issue_created` or `vote_cast`, and `operator`
+  sending a registration or `vote_cast`, is `403`. On
+  `POST /issues/{issue_id}/close` a call by `identity` is `403` before the
+  body is read. The operator signature checks are unchanged: mutual TLS is in
+  front of them, not instead of them.
+
+Mutual TLS adds no request logging. The port is never platform
+health-checked; a probe has no certificate and would only be refused.
+
+**Configuration.** All four are required, as PEM text (not file paths); an
+error names the variable and never echoes its value. `LEDGER_TLS_CERT` and
+`LEDGER_TLS_CA` must hold only `CERTIFICATE` PEM blocks and whitespace (a
+`TRUSTED CERTIFICATE` block, a key or any other text refuses start), and the
+port serves and trusts exactly the certificates checked at start.
+
+- `LEDGER_TLS_CERT`: the ledger's certificate. Its single URI SAN must be
+  `spiffe://<trust domain>/ledger`; the trust domain is taken from it. It must
+  carry the server-authentication extended key usage and chain to
+  `LEDGER_TLS_CA`.
+- `LEDGER_TLS_KEY`: its ECDSA P-256 private key.
+- `LEDGER_TLS_CA`: the CA bundle, one or more CA certificates (two during a
+  planned CA rotation), each inside its validity window at start.
+- `LEDGER_TLS_DENY`: SHA-256 fingerprints (of the DER certificate) of
+  revoked certificates, 64 lowercase hex characters each, separated by commas
+  or newlines. It may be empty, but unset refuses start, and any entry that is
+  not 64 lowercase hex characters refuses start.
+
+**Start-up refusals.** The ledger refuses to start when its own certificate
+has expired or is not yet valid, and logs a warning at start and once a day
+while it is within 21 days of expiry. It carries, compiled in, the SHA-256
+fingerprints of every CA certificate ever published under
+`tools/service-certs/test/` (append-only). If its own certificate's trust
+domain is not `odc-test`, it refuses to start when `LEDGER_TLS_CA` holds any of
+them, whatever `ODC_ALLOW_TEST_CERTS` says. `ODC_ALLOW_TEST_CERTS=1` is
+honoured only when its own certificate is in `odc-test` (it then logs a
+warning at start); set with any other trust domain it refuses to start, and
+with its own certificate in `odc-test` and the flag unset it also refuses to
+start. Any value other than unset, empty or `1` refuses start. No production
+configuration ever sets the flag.
+
 ### `POST /appends`
 
 Append one operator-signed event (`genesis` or `issue_created`) at the tail.
+Caller: `operator` (see "Mutual TLS and admitted callers"; anyone else, or
+any other type, is `403 caller_not_allowed` first).
 
 The submitter reads the head (`GET /head`), builds the event for
 `seq = head.seq + 1` and `prev_hash = head.hash`, chooses `ts`, signs it with
@@ -91,9 +174,14 @@ operator key.
 - `409 stale_tail`, with `"head": { "seq", "hash" }`: `seq` or `prev_hash` does
   not match the current tail (another append got there first). Re-read the
   head, re-sign and retry.
-- `422 type_not_accepted`: `vote_cast` (ballots arrive only in batches) or
-  `participant_registered` (registration appends are a later change under
-  ADR-0043 decision 2).
+- `403 caller_not_allowed`: the caller may not submit this event (see
+  "Mutual TLS and admitted callers"). Checked right after `400 bad_request`
+  and before everything below.
+- `422 type_not_accepted`: `participant_registered` version 2 from
+  `identity` (registration appends are a later change under ADR-0043
+  decision 2). Every other type the internal port refuses outright, such as
+  `vote_cast` (ballots arrive only in batches), is already
+  `403 caller_not_allowed` for both callers.
 - `422 rejected`, with `"reason"`: the event would not leave the export `VALID`
   (EV-26), or a line would exceed the EV-25 cap. The reason is advisory text.
 - `422 chain_not_valid`: the stored log does not verify `VALID`, so EV-26 bars
@@ -116,8 +204,9 @@ for the same tail, exactly one gets `201` and the other `409`.
 
 ### `POST /issues/{issue_id}/close`
 
-Seal the issue's open ballot batch as its **last** (ET-24, ET-25). From then on
-the signer refuses every further ballot of the issue. There is no close event
+Seal the issue's open ballot batch as its **last** (ET-24, ET-25). Caller:
+`operator` only; a call by `identity` is `403 caller_not_allowed` before the
+body is read. From then on the signer refuses every further ballot of the issue. There is no close event
 on the log; readers learn an issue is closed only because no later ballot of it
 appears.
 
@@ -137,7 +226,7 @@ appears.
 - `503 batching_unavailable`: the request is valid but this ledger process
   runs no batcher, so nothing is sealed. The server runs none only when its
   stored log is not `VALID` (EV-26 then bars every append).
-- Checked in this order: body, `ts`, signature, issue, batching. A log with
+- Checked in this order: caller, body, `ts`, signature, issue, batching. A log with
   no genesis, or an `issue_id` that is not 64 lowercase hex, is `404` before
   the signature (there is no key to check it against, or nothing it could
   name). A replay inside the window is harmless: closing is idempotent.
