@@ -115,13 +115,17 @@ anything on the log.
   operator generates it and keeps it offline, encrypted, on a machine the
   operator controls; it comes out only to issue or revoke. CA lifetime is two
   years.
-- **One certificate per service**, valid for both client and server use
-  (extended key usage `clientAuth` and `serverAuth`), carrying **exactly one
-  URI SAN** that names the service (decision 5). Lifetime at most 90 days.
-  The operator issues certificates with a script in the repo
+- **One certificate per service**, carrying **exactly one URI SAN** that
+  names the service (decision 5) and no DNS or IP SAN. Services that serve a
+  port (`ledger`, `signer`) get extended key usages `clientAuth` and
+  `serverAuth`; services that only call (`identity`, `operator`) get
+  `clientAuth` only. Lifetime at most 90 days, and never past its CA's own
+  expiry. The operator issues certificates with a script in the repo
   (`tools/service-certs/`, build step 1), using `openssl` only, and puts each
-  key and certificate into that service's secret store. The script refuses to
-  write any key into the repository tree, except the published test set.
+  key and certificate into that service's secret store. The script refuses a
+  lifetime over 90 days, a certificate whose expiry is later than its CA's,
+  and writing any key into the repository tree, except the published test
+  set.
 
 ### 5. A certificate names a service, never a person
 
@@ -148,11 +152,11 @@ DNS names, IP address and headers are never used to identify a caller.
 
 Each port admits a fixed set of callers:
 
-| Port                  | Admitted callers       | Per caller                                                                                                                                                         |
-| --------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| signer admission port | `identity`             | every admission route                                                                                                                                              |
-| signer ledger port    | `ledger`               | every ledger route                                                                                                                                                 |
-| ledger internal port  | `identity`, `operator` | `identity`: `POST /appends` with `participant_registered` only. `operator`: `POST /appends` with `genesis` or `issue_created`, and `POST /issues/{issue_id}/close` |
+| Port                  | Admitted callers       | Per caller                                                                                                                                                                   |
+| --------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| signer admission port | `identity`             | every admission route                                                                                                                                                        |
+| signer ledger port    | `ledger`               | every ledger route                                                                                                                                                           |
+| ledger internal port  | `identity`, `operator` | `identity`: `POST /appends` with `participant_registered` version 2 only. `operator`: `POST /appends` with `genesis` or `issue_created`, and `POST /issues/{issue_id}/close` |
 
 Refusals:
 
@@ -162,9 +166,11 @@ Refusals:
   example `ledger` on the signer admission port).
 - **`403 caller_not_allowed`** on the ledger internal port only: an admitted
   caller asks for something only the other may do (for example `identity`
-  submitting `issue_created`, or `operator` submitting a registration). For
-  `POST /appends` this is checked after the body is parsed and before EV-26;
-  the operator signature checks are unchanged.
+  submitting `issue_created` or a v1 registration, or `operator` submitting a
+  registration). For `POST /appends` the caller check runs right after the
+  body is parsed (`400 bad_request` first), before every other check: before
+  `422 type_not_accepted`, `409 stale_tail`, `503 batch_pending` and EV-26.
+  The operator signature checks are unchanged.
 
 Callers treat a TLS failure as "no answer" (`services/ledger/API.md`, "Calls
 the ledger makes"): the other side may be misconfigured or restarting, and a
@@ -173,10 +179,15 @@ definite refusal is only a documented `4xx` code.
 ### 7. Clients check the server too
 
 A client trusts only its CA bundle, and accepts the server only if its
-certificate's URI SAN is exactly `spiffe://<own trust domain>/<expected
-service>`. Hostnames are not used for identity, so certificates need not name
-a platform's internal hostname. The ledger's `LEDGER_SIGNER_URL` must be
-`https:`.
+certificate chains to that bundle, is inside its validity window, is not on
+the client's own deny list (decision 8), and has a URI SAN of exactly
+`spiffe://<own trust domain>/<expected service>`. Hostnames are not used for
+identity, so certificates name no platform hostname.
+
+_Implementer note._ Server certificates carry no DNS SAN, so Node's default
+`checkServerIdentity` (a hostname check) would refuse every server. Each
+client replaces it with the URI SAN check above; it never simply disables the
+check. The ledger's `LEDGER_SIGNER_URL` must be `https:`.
 
 ### 8. Rotation and revocation
 
@@ -189,33 +200,55 @@ a platform's internal hostname. The ledger's `LEDGER_SIGNER_URL` must be
   and refuses to start with an expired one. The 90-day lifetime is enforced
   where certificates are made (the issuing script refuses a longer one), not
   by the services.
-- **Revoking one certificate:** each server takes a deny list,
-  `<SERVICE>_TLS_DENY`, of SHA-256 fingerprints of certificates (DER),
-  comma-separated, lowercase hex. The operator adds the fingerprint on every
-  server that admits that caller, restarts them, and issues a replacement. No
-  CRL and no OCSP: with 90-day certificates, four services and one operator,
-  a deny list is enough and has no moving parts.
-- **Rotating the CA, or CA compromise:** the CA bundle may hold two CA
-  certificates. The operator adds the new CA to every bundle and restarts,
-  issues every service a certificate under the new CA, then removes the old
-  CA from every bundle and restarts again. On compromise the same steps are
-  done at once, and no certificate of the old CA is accepted after the second
-  restart.
+- **Revoking one certificate:** every service, client or server, takes a
+  deny list, `<SERVICE>_TLS_DENY`, of SHA-256 fingerprints of certificates
+  (DER), comma-separated, 64 lowercase hex characters each. A server refuses a
+  client certificate on it (decision 6) and a client refuses a server
+  certificate on it (decision 7), so revocation works in both directions. The
+  operator adds the fingerprint to **every service that talks to the holder in
+  either direction**, identity included although it serves no mutually
+  authenticated port, restarts them, and issues a replacement. A deny-list
+  entry that is not 64 lowercase hex characters makes the service refuse to
+  start, so a typo never silently revokes nothing. No CRL and no OCSP: with
+  90-day certificates, four services and one operator, a deny list is enough
+  and has no moving parts.
+- **Planned CA rotation:** the CA bundle may hold two CA certificates. The
+  operator adds the new CA to every bundle and restarts, issues every service
+  a certificate under the new CA, then removes the old CA from every bundle
+  and restarts again. The overlap is for planned rotation only.
+- **CA compromise:** no overlap. The operator issues every service a
+  certificate under a new CA first, then switches every bundle to the new CA
+  only, and every service's certificate to its new one, in one restart of
+  every service. Calls fail between the first and last of those restarts; that
+  short outage fails closed (callers see "no answer" and retry), and no
+  certificate of the compromised CA is accepted once the restart is done.
 
 ### 9. Published test certificates, never accepted in production
 
 - A test set is committed under `tools/service-certs/test/`: the test CA with
   its private key, and a key and certificate for each service, all in trust
-  domain `odc-test`, plus the certificates tests need to see refused (wrong
-  trust domain, another CA, expired, two URI SANs, a caller no port admits).
-  Its keys are public on purpose, like the published `0x01…01` and `0x02…02`
-  seeds S-G names. Test certificates run until 2036, so CI does not break on
-  expiry; the script's `test-set` mode alone may exceed 90 days.
-- Every service **refuses to start** if its own certificate or any CA in its
-  bundle is in trust domain `odc-test` or is the published test CA (by
-  fingerprint), unless `ODC_ALLOW_TEST_CERTS=1` is set. With it set, the
-  service logs a warning at start. Local development and CI set it; no
-  production configuration ever does, and the deployment checklist says so.
+  domain `odc-test`, plus the certificates tests need to see refused: a wrong
+  trust domain (`odc-wrong`, never `odc-prod` or any name a real environment
+  could use), one under a second published CA (the "other CA"), expired, two
+  URI SANs, a caller no port admits. Its keys are public on purpose, like the
+  published `0x01…01` and `0x02…02` seeds S-G names. Test certificates run
+  until 2036, so CI does not break on expiry; the script's `test-set` mode
+  alone may exceed 90 days.
+- **Published CA fingerprints are compiled in.** Each service carries, as
+  constants in its own source, the SHA-256 fingerprints of **every** CA
+  certificate in `tools/service-certs/test/`, the other CA included. It never
+  reads `tools/` at run time. A test in each service checks that its constants
+  match the committed test set, so a regenerated set cannot drift.
+- At start, a service whose own certificate's trust domain is **not**
+  `odc-test` **refuses to start** if its CA bundle holds any certificate with a
+  published fingerprint, **whatever the flag says**.
+- `ODC_ALLOW_TEST_CERTS=1` is honoured only when the service's own certificate
+  is in trust domain `odc-test`. Set with any other trust domain, the service
+  refuses to start. With its own certificate in `odc-test` and the flag unset,
+  it also refuses to start. With both, it logs a warning at start. Local
+  development and CI set the flag; no production configuration ever does, and
+  the runbook says so. So a production service fails closed on either
+  mistake: a test CA pasted into its bundle, or the flag left set.
 - Local development, the services' own tests and CI all use this one test
   set. Tests read it as data files, by path; no source is imported across a
   boundary (ADR-0042 is about imports).
@@ -228,12 +261,19 @@ a platform's internal hostname. The ledger's `LEDGER_SIGNER_URL` must be
   stores hold values. A configuration error names the variable and never
   echoes its value.
 - Mutual TLS adds no request logging. A server may log a refused handshake
-  with the presented URI SAN (if any) and the reason. It never logs a
-  successful connection or request on the signer admission port, because that
-  would be an arrival time (ADR-0043 decision 1, "No arrival time anywhere").
-  Keys are never logged.
+  with the presented URI SAN (if any) and the reason. On the signer admission
+  port, nothing records a successful connection or request: no log line,
+  metric, trace, or per-connection or per-request counter with a timestamp,
+  including TLS-library and runtime debug output (for example `NODE_DEBUG`
+  for `tls`, `net` or `http`, which must stay off). Each would record when an
+  entry was pushed, which ADR-0043 decision 1 ("No arrival time anywhere")
+  forbids in "request logs, metrics, traces". Keys are never logged.
 - The ledger keeps binding its internal port to a private interface
   (`LEDGER_INTERNAL_HOST`); the private network stays as a second layer.
+- Mutually authenticated ports are never platform health-checked: a probe has
+  no certificate and would only fill the refused-handshake log. A health check,
+  if a host needs one, goes to the ledger's public port or a separate
+  plain port that serves nothing else.
 
 ## Build order
 
@@ -251,26 +291,30 @@ parallel.
    first: TLS on the internal port, the callers table,
    `403 caller_not_allowed`, the configuration variables; then `README.md` and
    `CLAUDE.md`. Then build: TLS listener, certificate checks and caller
-   mapping (decisions 5, 6), the test-certificate refusal (9), deny list and
-   expiry checks (8). Move the internal-port tests onto the test set. Tests:
-   each refusal in decision 6, each start-up refusal in decisions 8 and 9.
-   **Then PR #788 is rebased onto it and unheld:** registrations from
-   `identity` only, a registration from `operator` refused `403`.
+   mapping (decisions 5, 6), the test-certificate refusals and compiled
+   fingerprints (9), deny list and expiry checks (8). Move the internal-port
+   tests onto the test set. Tests: each refusal in decision 6, each start-up
+   refusal in decisions 8 and 9. **Then PR #788 is rebased onto it and
+   unheld:** v2 registrations from `identity` only; a registration from
+   `operator`, or a v1 from `identity`, refused `403`.
 3. **Ledger signer client** (client side): `LEDGER_SIGNER_URL` must be
-   `https:`; the client presents the ledger certificate and checks the signer's
-   URI SAN (decision 7); TLS failures are "no answer". The test double
-   (`tests/support/fake-signer.ts`) serves mutual TLS with the test set.
-   Update "Calls the ledger makes" in `services/ledger/API.md`. Independent of
-   #803 (seal parts); either may land first.
+   `https:`; the client presents the ledger certificate and checks the
+   signer's URI SAN and its own deny list (decision 7); TLS failures are "no
+   answer". The test double (`tests/support/fake-signer.ts`) serves mutual TLS
+   with the test set. Update "Calls the ledger makes" in
+   `services/ledger/API.md`. Independent of #803 (seal parts); either may land
+   first.
 4. **Signer** (`services/signer/`): both ports mutual TLS from its first
    server code, per decisions 3 to 10; its docs updated first (owed list
    below).
 5. **Identity** (`services/identity/`): its clients for the ledger internal
    port and the signer admission port present the identity certificate and
-   check the server (decision 7).
+   check the server and identity's own deny list (decisions 7, 8).
 6. **Production issuance runbook**, before any production deployment of the
    core: the CA ceremony, issuing each service, where each secret goes,
-   rotation dates, and the line that `ODC_ALLOW_TEST_CERTS` is never set.
+   rotation dates, revocation (every service in either direction) and CA
+   compromise steps, the line that `ODC_ALLOW_TEST_CERTS` is never set, and
+   that no mutually authenticated port is health-checked by the platform.
    Waits on the hosting question below.
 
 The `odc-security-auditor` gate before identity's first merge covers this
@@ -309,9 +353,28 @@ layer as built.
 - `services/signer/API.md`, `README.md`, `CLAUDE.md`: each says certificate
   handling is "set by the service-authentication ADR, owed", and `API.md`
   allows a wrong certificate to be refused with `403` "if terminated at a
-  local sidecar", which decision 3 rules out. **Owed**, outside this PR
-  because another branch (#804) is editing those files; the exact changes
-  are listed in this PR's description.
+  local sidecar", which decision 3 rules out. **Owed**, outside this PR,
+  because PR #809 (the ADR-0043 decision 5 signer docs, ticket #804) is
+  editing those files. A follow-up PR makes these changes after both #809 and
+  this PR merge:
+  - `API.md` "Ports and caller authentication": replace "set by the
+    service-authentication ADR, owed" with ADR-0053; admitted callers
+    `spiffe://<trust-domain>/identity` (admission port) and
+    `spiffe://<trust-domain>/ledger` (ledger port); configuration
+    `SIGNER_TLS_CERT`, `SIGNER_TLS_KEY`, `SIGNER_TLS_CA`, `SIGNER_TLS_DENY`;
+    the start-up refusals of decision 9 (published CA fingerprints, the
+    `ODC_ALLOW_TEST_CERTS` rule).
+  - `API.md` "Common conventions": drop "(or `403` if terminated at a local
+    sidecar)"; a missing or wrong certificate, or a caller the port does not
+    admit, closes the connection at the TLS layer with no HTTP response
+    (decisions 3, 6). The ledger-sync bullet: reads of the ledger's public
+    port use no client certificate (decision 1).
+  - `README.md` "How it is run" and the `CLAUDE.md` mTLS bullet: point at
+    ADR-0053 instead of "the service-authentication ADR, owed"; add decision
+    10's admission-port rule (no log, metric, trace or timestamped counter of
+    a successful connection or request, TLS and runtime debug output
+    included); the notes about the unauthenticated `LEDGER_SIGNER_URL` become
+    "pending ADR-0053 build step 3".
 - `services/identity/CLAUDE.md` and `README.md`: state nothing about service
   authentication; identity's `API.md` does not exist yet. **Owed** in build
   step 5, when identity's docs are written.
@@ -330,8 +393,9 @@ build steps 1 to 5 waits on them.
 1. **Where the core services run in production.** Pulse uses Railway; no host
    is chosen for the core. This ADR needs a host whose services reach each
    other over raw TCP on a private network, with no proxy ending TLS between
-   them, and a secret store for PEM values. The choice of host and its cost
-   are the operator's.
+   them, a secret store for PEM values, and health checks that can be pointed
+   away from those ports (decision 10). The choice of host and its cost are
+   the operator's.
 2. **Whether to buy a hardware token for the production CA key.** The default
    in decision 4 (an encrypted file on an offline machine the operator
    controls) costs nothing. A hardware token is stronger and costs money.
