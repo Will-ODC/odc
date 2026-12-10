@@ -278,7 +278,189 @@ describe("Poll Agent Web UI", () => {
     expect(
       await screen.findByRole("region", { name: "LL-Lamb embedded poll chat" }),
     ).toBeTruthy();
+    expect(
+      screen.getByRole("complementary", { name: "Vote and live results" }),
+    ).toBeTruthy();
     expect(screen.getByRole("button", { name: "LL-Lamb Chat" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Built-in Chat" })).toBeTruthy();
+  });
+
+  it("casts an approval ballot from the native side-by-side Vote panel in Embed mode", async () => {
+    const approvalPoll = {
+      ...SAMPLE_POLL,
+      id: "meeting-format",
+      title: "Monthly Community Meetings",
+      method: "approval" as const,
+    };
+    let submittedPairs: unknown = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/polls") {
+          return jsonResponse({ polls: [approvalPoll] });
+        }
+        if (
+          url === "/api/polls/meeting-format/sessions" &&
+          init?.method === "POST"
+        ) {
+          return jsonResponse({
+            session: makeSession({ pollId: "meeting-format" }),
+          });
+        }
+        if (url === "/api/embed/token" && init?.method === "POST") {
+          return jsonResponse({
+            enabled: true,
+            embedToken: "tok_demo",
+            appOrigin: "https://ll-lamb.com",
+            mode: "bridge",
+          });
+        }
+        if (url === "/api/sessions/sess-1/ballot" && init?.method === "POST") {
+          submittedPairs = JSON.parse(String(init.body ?? "{}")) as unknown;
+          return jsonResponse({
+            session: makeSession({
+              pollId: "meeting-format",
+              state: "recorded",
+              recordedBallot: [
+                { optionId: "lighting", value: 1 },
+                { optionId: "dog-park", value: 1 },
+              ],
+            }),
+            results: {
+              pollId: "meeting-format",
+              method: "approval",
+              totalVotes: 1,
+              counts: [
+                {
+                  optionId: "lighting",
+                  label: "Night trail lighting",
+                  count: 1,
+                },
+                { optionId: "dog-park", label: "Fenced dog park", count: 1 },
+              ],
+            },
+          });
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(
+      await screen.findByRole("button", {
+        name: /Monthly Community Meetings/i,
+      }),
+    );
+
+    // Select both options in the native side VotePanel and cast vote.
+    const panel = await screen.findByRole("complementary", {
+      name: "Vote and live results",
+    });
+    expect(panel.textContent).toContain("Pick any");
+    await user.click(
+      screen.getByRole("button", { name: "Night trail lighting" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Fenced dog park" }));
+    await user.click(screen.getByRole("button", { name: "Cast vote" }));
+
+    expect(submittedPairs).toEqual({
+      pairs: [
+        { optionId: "lighting", value: 1 },
+        { optionId: "dog-park", value: 1 },
+      ],
+    });
+    expect(
+      await screen.findByRole("region", { name: "Live poll results" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Change vote" })).toBeTruthy();
+  });
+
+  it("ranks options, shows IRV winner, and keeps edit mode open if Change vote fails", async () => {
+    const rankedPoll = {
+      ...SAMPLE_POLL,
+      id: "transit-priority",
+      title: "Local Transit Priority",
+      method: "ranked" as const,
+    };
+    let attempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/polls") return jsonResponse({ polls: [rankedPoll] });
+        if (url === "/api/polls/transit-priority/sessions") {
+          return jsonResponse({
+            session: makeSession({ pollId: "transit-priority" }),
+          });
+        }
+        if (url === "/api/embed/token") {
+          return jsonResponse({
+            enabled: true,
+            embedToken: "tok_demo",
+            appOrigin: "https://ll-lamb.com",
+            mode: "bridge",
+          });
+        }
+        if (url === "/api/sessions/sess-1/ballot" && init?.method === "POST") {
+          attempts += 1;
+          if (attempts === 2) {
+            return jsonResponse({ error: "Save failed" }, 500);
+          }
+          return jsonResponse({
+            session: makeSession({
+              pollId: "transit-priority",
+              state: "recorded",
+              recordedBallot: [
+                { optionId: "dog-park", value: 1 },
+                { optionId: "lighting", value: 2 },
+              ],
+            }),
+            results: {
+              pollId: "transit-priority",
+              method: "ranked",
+              totalVotes: 1,
+              counts: [
+                { optionId: "dog-park", label: "Fenced dog park", count: 1 },
+                {
+                  optionId: "lighting",
+                  label: "Night trail lighting",
+                  count: 0,
+                },
+              ],
+              methodResults: { kind: "ranked", winnerOptionId: "dog-park" },
+            },
+          });
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(
+      await screen.findByRole("button", { name: /Local Transit Priority/i }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Fenced dog park" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Night trail lighting" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Cast vote" }));
+
+    const results = await screen.findByRole("region", {
+      name: "Live poll results",
+    });
+    expect(results.textContent).toContain("Winner: Fenced dog park");
+
+    // Enter Change vote and trigger a failed save: edit form must remain open.
+    await user.click(screen.getByRole("button", { name: "Change vote" }));
+    await user.click(screen.getByRole("button", { name: "Cast vote" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Save failed",
+    );
+    expect(screen.getByRole("button", { name: "Cast vote" })).toBeTruthy();
   });
 });

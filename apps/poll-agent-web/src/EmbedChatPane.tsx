@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { PollSummary } from "./api.js";
+import type { PollResults, PollSummary, VotePair } from "./api.js";
 
 const EMBED_SDK_VERSION = "1.7.0";
 const EMBED_SDK_SRI =
@@ -84,6 +84,8 @@ export interface EmbedChatPaneProps {
   embedToken: string;
   appOrigin: string;
   onSelectOption: (optionId: string) => Promise<BridgeActionResult>;
+  onProposeBallot?: (pairs: VotePair[]) => BridgeActionResult;
+  onGetResults?: () => Promise<PollResults | null>;
   onAddAndSelectOption: (
     label: string,
     summary?: string,
@@ -95,6 +97,8 @@ export function EmbedChatPane({
   embedToken,
   appOrigin,
   onSelectOption,
+  onProposeBallot,
+  onGetResults,
   onAddAndSelectOption,
 }: EmbedChatPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -102,6 +106,10 @@ export function EmbedChatPane({
   pollRef.current = poll;
   const selectRef = useRef(onSelectOption);
   selectRef.current = onSelectOption;
+  const proposeBallotRef = useRef(onProposeBallot);
+  proposeBallotRef.current = onProposeBallot;
+  const getResultsRef = useRef(onGetResults);
+  getResultsRef.current = onGetResults;
   const addRef = useRef(onAddAndSelectOption);
   addRef.current = onAddAndSelectOption;
 
@@ -121,12 +129,14 @@ export function EmbedChatPane({
         const getPollContext = OnStep.defineTool({
           name: "get_poll_context",
           description:
-            "Return the current poll question and live trending options.",
+            "Return the current poll question, voting method, and live trending options.",
           parameters: { type: "object", properties: {} },
           handler: () => ({
             pollId: pollRef.current.id,
             title: pollRef.current.title,
             prompt: pollRef.current.prompt,
+            method: pollRef.current.method ?? "single",
+            methodParams: pollRef.current.methodParams ?? null,
             options: pollRef.current.themes.map((t) => ({
               optionId: t.optionId,
               label: t.label,
@@ -135,24 +145,98 @@ export function EmbedChatPane({
           }),
         });
 
+        const getResultsTool = OnStep.defineTool({
+          name: "get_results",
+          description:
+            "Fetch live categorized vote tallies for the current poll.",
+          parameters: { type: "object", properties: {} },
+          handler: async () => {
+            const live = await getResultsRef.current?.();
+            return live
+              ? { ok: true, results: live }
+              : { ok: false, error: "Results unavailable" };
+          },
+        });
+
         const proposeVote = OnStep.defineTool({
           name: "propose_vote",
           description:
-            "Propose an existing poll option for the voter to confirm in the host UI.",
+            "Pre-fill a proposed vote in the native Vote panel for the voter to confirm. Pass optionId for single-choice polls, or pairs ([{optionId, value}]) for approval, ranked, or score polls.",
           parameters: {
             type: "object",
             properties: {
               optionId: { type: "string" },
+              pairs: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    optionId: { type: "string" },
+                    value: { type: "integer" },
+                  },
+                  required: ["optionId", "value"],
+                },
+              },
             },
-            required: ["optionId"],
           },
           handler: async (args) => {
-            const optionId = String(args.optionId ?? "").trim();
-            if (!optionId) return { ok: false, error: "Missing optionId" };
-            const res = await selectRef.current(optionId);
-            return res.ok
-              ? { ok: true, proposedOptionId: optionId }
-              : { ok: false, error: res.error ?? "Could not select option" };
+            const currentPoll = pollRef.current;
+            const method = currentPoll.method ?? "single";
+            const validIds = new Set(currentPoll.themes.map((t) => t.optionId));
+
+            const parsedPairs: VotePair[] = [];
+            if (Array.isArray(args.pairs)) {
+              for (const raw of args.pairs) {
+                if (raw && typeof raw === "object") {
+                  const r = raw as Record<string, unknown>;
+                  const oid = String(r.optionId ?? "").trim();
+                  const val = Number(r.value);
+                  if (!oid || !validIds.has(oid) || !Number.isInteger(val)) {
+                    return {
+                      ok: false,
+                      error: `Invalid option or value: ${oid}`,
+                    };
+                  }
+                  parsedPairs.push({ optionId: oid, value: val });
+                }
+              }
+            }
+
+            if (method === "single") {
+              const optionId =
+                String(args.optionId ?? "").trim() ||
+                parsedPairs[0]?.optionId ||
+                "";
+              if (!optionId || !validIds.has(optionId)) {
+                return { ok: false, error: "Unknown optionId for this poll" };
+              }
+              const res = await selectRef.current(optionId);
+              return res.ok
+                ? { ok: true, proposedOptionId: optionId }
+                : { ok: false, error: res.error ?? "Could not select option" };
+            }
+
+            let pairsToPropose = parsedPairs;
+            if (pairsToPropose.length === 0) {
+              const optionId = String(args.optionId ?? "").trim();
+              if (
+                optionId &&
+                validIds.has(optionId) &&
+                (method === "approval" || method === "ranked")
+              ) {
+                pairsToPropose = [{ optionId, value: 1 }];
+              }
+            }
+            if (pairsToPropose.length === 0) {
+              return {
+                ok: false,
+                error: `Provide valid pairs for this ${method} poll`,
+              };
+            }
+            if (!proposeBallotRef.current) {
+              return { ok: false, error: "Ballot proposal not wired" };
+            }
+            return proposeBallotRef.current(pairsToPropose);
           },
         });
 
@@ -197,6 +281,8 @@ export function EmbedChatPane({
             pollId: pollRef.current.id,
             pollTitle: pollRef.current.title,
             pollPrompt: pollRef.current.prompt,
+            method: pollRef.current.method ?? "single",
+            methodParams: pollRef.current.methodParams ?? null,
             options: pollRef.current.themes.map((t) => ({
               optionId: t.optionId,
               label: t.label,
@@ -206,10 +292,15 @@ export function EmbedChatPane({
             system_prompt: [
               `You are a neutral, concise poll assistant for "${pollRef.current.title}".`,
               `Question: ${pollRef.current.prompt}`,
-              "Help the voter clarify their view, answer brief neutral background questions, and call propose_vote (for an existing option) or propose_new_option (for a distinct new idea) so the voter can confirm their vote in the card below.",
-              "You may also generate concise inline visual charts or summaries when helpful.",
+              `Voting method: ${pollRef.current.method ?? "single"}.`,
+              "Help the voter clarify their view, call get_results when they ask how voting is going, and call propose_vote or propose_new_option so they can confirm their vote in the native Vote panel beside the chat.",
             ].join("\n"),
-            tools: [getPollContext, proposeVote, proposeNewOption],
+            tools: [
+              getPollContext,
+              getResultsTool,
+              proposeVote,
+              proposeNewOption,
+            ],
           })
           .on("ready", () => {
             if (!cancelled) {

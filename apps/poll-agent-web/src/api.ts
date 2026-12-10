@@ -1,3 +1,17 @@
+export type VotingMethodName = "single" | "approval" | "ranked" | "score";
+
+export interface VotePair {
+  optionId: string;
+  value: number;
+}
+
+export interface MethodParams {
+  maxSelections?: number;
+  minScore?: number;
+  maxScore?: number;
+  displayHint?: "list" | "rating_scale";
+}
+
 export interface PollTheme {
   optionId: string;
   label: string;
@@ -9,6 +23,8 @@ export interface PollSummary {
   id: string;
   title: string;
   prompt: string;
+  method?: VotingMethodName;
+  methodParams?: MethodParams;
   optionCount: number;
   totalVotes?: number;
   themes: PollTheme[];
@@ -44,12 +60,38 @@ export interface PollSession {
   messages: ChatMessage[];
   proposal: Proposal | null;
   recordedOptionId: string | null;
+  recordedBallot?: VotePair[] | null;
+}
+
+export interface ResultOptionSummary {
+  optionId: string;
+  label: string;
+  count: number;
+  share?: number;
+  average?: number;
+  distribution?: Record<number, number>;
+}
+
+export interface RankedRound {
+  round: number;
+  counts: Record<string, number>;
+  eliminatedOptionId?: string;
+  winnerOptionId?: string;
 }
 
 export interface PollResults {
   pollId: string;
+  method?: VotingMethodName;
+  methodParams?: MethodParams;
   totalVotes: number;
-  counts: Array<{ optionId: string; label: string; count: number }>;
+  counts: ResultOptionSummary[];
+  methodResults?: {
+    kind: VotingMethodName;
+    rounds?: RankedRound[];
+    winnerOptionId?: string | null;
+    minScore?: number;
+    maxScore?: number;
+  };
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -146,4 +188,24 @@ export function addPollOption(
     method: "POST",
     body: JSON.stringify(description ? { label, description } : { label }),
   });
+}
+
+export function submitBallot(
+  sessionId: string,
+  pairs: VotePair[],
+): Promise<{
+  session: PollSession;
+  results: PollResults;
+  themes?: PollTheme[];
+}> {
+  return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/ballot`, {
+    method: "POST",
+    body: JSON.stringify({ pairs }),
+  });
+}
+
+export function fetchResults(
+  pollId: string,
+): Promise<{ results: PollResults }> {
+  return requestJson(`/api/polls/${encodeURIComponent(pollId)}/results`);
 }
