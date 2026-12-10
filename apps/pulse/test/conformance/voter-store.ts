@@ -92,6 +92,130 @@ export function voterStoreConformance(
         assert.equal(await store.getPassword("voter-1"), undefined);
       });
 
+      test("replace_password_sets_then_changes_and_advances_the_generation_it_was_given", async (t) => {
+        const store = await fresh(t);
+        const secondEmail = email("second@example.test");
+        await store.create(voter({ sessionGeneration: 4 }), [
+          email(),
+          google(),
+          secondEmail,
+        ]);
+        const first = { hash: "hash-1", setAt: AT };
+        assert.deepEqual(await store.replacePassword("voter-1", first, 4), {
+          status: "set",
+          generation: 5,
+          noticeAddresses: [email().value, secondEmail.value],
+        });
+        assert.deepEqual(await store.getPasswordWithGeneration("voter-1"), {
+          ...first,
+          sessionGeneration: 5,
+        });
+        const second = { hash: "hash-2", setAt: new Date(AT.getTime() + 1) };
+        assert.deepEqual(await store.replacePassword("voter-1", second, 5), {
+          status: "changed",
+          generation: 6,
+          noticeAddresses: [email().value, secondEmail.value],
+        });
+        assert.deepEqual(await store.getPassword("voter-1"), second);
+      });
+
+      test("replace_password_writes_nothing_under_a_stale_generation_or_without_an_email", async (t) => {
+        const store = await fresh(t);
+        const original = { hash: "original", setAt: AT };
+        await store.create(voter(), email(), original);
+        // A sign-out (or another change) committed after the session was read.
+        await store.advanceSessionGeneration("voter-1");
+        assert.deepEqual(
+          await store.replacePassword(
+            "voter-1",
+            { hash: "late", setAt: AT },
+            0,
+          ),
+          { status: "signed_out" },
+        );
+        assert.deepEqual(await store.getPasswordWithGeneration("voter-1"), {
+          ...original,
+          sessionGeneration: 1,
+        });
+        assert.deepEqual(
+          await store.replacePassword("nobody", { hash: "x", setAt: AT }, 0),
+          { status: "signed_out" },
+        );
+
+        await store.create(voter({ id: "provider-only" }), google());
+        assert.deepEqual(
+          await store.replacePassword(
+            "provider-only",
+            { hash: "x", setAt: AT },
+            0,
+          ),
+          { status: "email_required" },
+        );
+        assert.equal(await store.getPassword("provider-only"), undefined);
+        assert.equal(
+          (await store.byId("provider-only"))?.sessionGeneration ?? 0,
+          0,
+        );
+      });
+
+      test("remove_password_advances_the_generation_only_when_one_was_held", async (t) => {
+        const store = await fresh(t);
+        await store.create(voter({ sessionGeneration: 2 }), email(), {
+          hash: "hash-1",
+          setAt: AT,
+        });
+        assert.deepEqual(await store.removePassword("voter-1", 1), {
+          status: "signed_out",
+        });
+        assert.ok(await store.getPassword("voter-1"));
+        assert.deepEqual(await store.removePassword("voter-1", 2), {
+          status: "removed",
+          generation: 3,
+          noticeAddresses: [email().value],
+        });
+        assert.equal(await store.getPassword("voter-1"), undefined);
+        assert.equal(
+          await store.getPasswordWithGeneration("voter-1"),
+          undefined,
+        );
+        assert.deepEqual(await store.removePassword("voter-1", 3), {
+          status: "unchanged",
+        });
+        assert.equal((await store.byId("voter-1"))?.sessionGeneration, 3);
+        assert.deepEqual(await store.removePassword("nobody", 0), {
+          status: "signed_out",
+        });
+        // The address stays: a password is never a way in of its own.
+        assert.equal((await store.byId("voter-1"))?.email, email().value);
+      });
+
+      test("a_password_write_that_cannot_advance_the_generation_writes_nothing", async (t) => {
+        const store = await fresh(t);
+        const generation = Number.MAX_SAFE_INTEGER;
+        const original = { hash: "original", setAt: AT };
+        await store.create(
+          voter({ sessionGeneration: generation }),
+          email(),
+          original,
+        );
+        await assert.rejects(
+          store.replacePassword(
+            "voter-1",
+            { hash: "replacement", setAt: AT },
+            generation,
+          ),
+          /invalid voter session generation/,
+        );
+        await assert.rejects(
+          store.removePassword("voter-1", generation),
+          /invalid voter session generation/,
+        );
+        assert.deepEqual(await store.getPasswordWithGeneration("voter-1"), {
+          ...original,
+          sessionGeneration: generation,
+        });
+      });
+
       test("reads_the_password_with_its_current_session_generation", async (t) => {
         const store = await fresh(t);
         const password = { hash: "hash-1", setAt: AT };

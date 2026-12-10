@@ -92,17 +92,30 @@ rather than read as `false`, because it is the opt-in for hearing what came of a
 any other non-string rather than read as "no pick". It is the person's answer to
 `choose_community` below, and is only needed then.
 
-| Status | Body                                        | When                                                           |
-| ------ | ------------------------------------------- | -------------------------------------------------------------- |
-| 200    | `status: "sent"` + `message`                | a link is on its way                                           |
-| 400    | `error: "invalid_email"`                    | not a usable address                                           |
-| 400    | `error: "bad_request"`                      | no `email`, a non-boolean opt-in, or a non-string `community`  |
-| 400    | `error: "unknown_community"`                | `community` names one this address does not belong to          |
-| 422    | `error: "choose_community"` + `communities` | the address belongs to several communities and none was picked |
-| 403    | `error: "origin_not_allowed"`               | missing or foreign `Origin` (see "Request origin")             |
-| 429    | `error: "link_already_sent"`                | a link is already outstanding for this address                 |
-| 429    | `error: "too_many_requests"`                | too many attempts from this client                             |
-| 503    | `error: "send_failed"`                      | the mail provider would not take the message                   |
+`intent` is optional; the only value accepted is `"reset"`, and anything else
+(including `null`) is 400 `bad_request`. It is the "Forgot your password, or
+never set one?" fallback (ADR-0052 decision 8). With `PULSE_PASSWORD_SIGN_IN=on`
+the email says "Use this link to sign in and choose a password." and the server
+adds a non-secret `then=password` query parameter to the link. The current web
+client ignores the hint. ADR-0052 step 7 plans to use it to open "Choose a
+password" after the **Continue as** click, when the session is recent enough to
+set one. The link works on any device, lasts 15 minutes, is single use and
+counts toward the cap of three outstanding links. Nothing is stored for the hint and it grants
+nothing. For the owner's account, which cannot set a password, the email and
+link are the ordinary ones. With the switch off, `intent: "reset"` is accepted
+and sends the ordinary link and wording.
+
+| Status | Body                                        | When                                                                                            |
+| ------ | ------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| 200    | `status: "sent"` + `message`                | a link is on its way                                                                            |
+| 400    | `error: "invalid_email"`                    | not a usable address                                                                            |
+| 400    | `error: "bad_request"`                      | no `email`, a non-boolean opt-in, a non-string `community`, or an `intent` other than `"reset"` |
+| 400    | `error: "unknown_community"`                | `community` names one this address does not belong to                                           |
+| 422    | `error: "choose_community"` + `communities` | the address belongs to several communities and none was picked                                  |
+| 403    | `error: "origin_not_allowed"`               | missing or foreign `Origin` (see "Request origin")                                              |
+| 429    | `error: "link_already_sent"`                | a link is already outstanding for this address                                                  |
+| 429    | `error: "too_many_requests"`                | too many attempts from this client                                                              |
+| 503    | `error: "send_failed"`                      | the mail provider would not take the message                                                    |
 
 #### Picking a community (P2, ADR-0023)
 
@@ -397,8 +410,19 @@ replaces it (ADR-0046).
 Who is signed in, according to the cookie.
 
 ```json
-{ "voter": { "id": "…", "email": "…", "community": "…" } }
+{
+  "voter": { "id": "…", "email": "…", "community": "…" },
+  "hasPassword": false,
+  "owner": false
+}
 ```
+
+`hasPassword` says whether the account holds a password (ADR-0052 decision 7);
+never the hash and never when it was set. `owner` says whether this is the
+owner's account (`PULSE_OWNER_EMAIL`, ADR-0037), which signs in with an emailed
+link only and cannot set a password (ADR-0052 decision 12), so a client hides
+"Set a password" and "Choose a password" for it without guessing from the
+address. Both are served whatever `PULSE_PASSWORD_SIGN_IN` says.
 
 The voter is **wrapped**, the same way it is in the redeem response, so a later field
 about the session itself can be added beside it without changing what `voter` means.
@@ -408,13 +432,99 @@ This shape is unchanged by P8 (ADR-0033), which stores the address as a credenti
 voter holds rather than as the voter's key: `email` is read back from that credential,
 and every voter so far signs in by email, so it is always a string.
 
-| Status | Body                  | When                                                        |
-| ------ | --------------------- | ----------------------------------------------------------- |
-| 200    | `{ voter }`           | signed in                                                   |
-| 401    | `error: "signed_out"` | no cookie, an expired or older generation, or no such voter |
+| Status | Body                            | When                                                        |
+| ------ | ------------------------------- | ----------------------------------------------------------- |
+| 200    | `{ voter, hasPassword, owner }` | signed in                                                   |
+| 401    | `error: "signed_out"`           | no cookie, an expired or older generation, or no such voter |
 
 A 401 here is an ordinary answer — "nobody is signed in" — not a fault. The client
 reads it as `null`.
+
+### Recent sign-in
+
+The routes that change how an account signs in need a session **issued in the
+last 10 minutes**, with up to 60 seconds of forward clock skew. Otherwise they
+answer 403 `reauth_required` and the client restarts sign-in. Only a completed
+sign-in (link redeem or password sign-in) issues a newer time. Setting,
+changing or removing a password re-issues the session with its original issue
+time and expiry.
+
+### `POST /api/me/password/remove`
+
+Removes the signed-in account's password. No body. Requires the configured
+Origin, a current session and a recent sign-in; `Cache-Control: no-store` on
+every answer. **Served whatever `PULSE_PASSWORD_SIGN_IN` says**, and with no
+owner check, so a password set while the switch was on, or held by an account
+that has since become the owner's, can always be removed (ADR-0052 decisions
+12 and 13). Ten requests per client IP per hour.
+
+Removal advances the session generation in the same transaction, so every
+other session on every device ends. This browser gets a new session cookie under
+the new generation with its original issue time and expiry. After the removal
+commits, Pulse sends a best-effort notice to each email address on the account: "A password was
+removed from your Pulse account. If this was not you, sign in with an emailed
+link from the sign-in page, then sign out, which signs you out on every
+device." The account's email addresses are untouched; it signs in with emailed
+links.
+
+| Status | Body                          | When                                                   |
+| ------ | ----------------------------- | ------------------------------------------------------ |
+| 200    | `{ status: "removed" }`       | removed, or there was none (then nothing else changes) |
+| 401    | `error: "signed_out"`         | no current session, or it was revoked meanwhile        |
+| 403    | `error: "origin_not_allowed"` | missing or foreign Origin                              |
+| 403    | `error: "reauth_required"`    | outside the recent sign-in window                      |
+| 429    | `error: "too_many_requests"`  | too many requests from this client                     |
+
+The `reauth_required` message is "Sign in again to set, change or remove your
+password."
+
+### Planned — not served in production: `POST /api/me/password` (ADR-0052)
+
+With `PULSE_PASSWORD_SIGN_IN=on`, sets the signed-in account's password or
+replaces it: JSON `{ "password": "…" }`. The current password is not asked
+for; the recent-sign-in rule protects this route. Requires the configured
+Origin, a current session and a recent sign-in; `Cache-Control: no-store` on
+every answer. Ten requests per client IP per hour. With the switch off it is
+the ordinary 404.
+
+Checks run in this order, and nothing before the last one hashes: content
+type (400), session (401),
+recent sign-in (403 `reauth_required`), body (400), owner (403
+`owner_no_password`, "The owner account signs in with an emailed link."), an
+email address on the account (409 `email_required`, "Add an email address
+first."), the password rules against every address the account holds (422 with
+the rule's code and message, as for sign-up), then the shared hash queue (503
+`busy`).
+
+The write advances the session generation in the same transaction, and only
+if it is still the one this session carries: a sign-out everywhere or another
+change that commits first wins, nothing is saved and the answer is 401
+`signed_out`. On success every other session ends, this browser gets a new
+session cookie under the new generation keeping its original issue time and
+expiry. After the change commits, Pulse sends a best-effort notice to each
+email address on the account: "A password was set on your Pulse account." (or "changed", when one
+was already held) "If this was not you, sign in with an emailed link from the
+sign-in page and remove it." The response and cookie are issued independently
+of notice delivery. Delivery failures are logged with safe fault metadata.
+
+| Status | Body                                                                                      | When                                            |
+| ------ | ----------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| 200    | `{ status: "saved" }`                                                                     | set or changed                                  |
+| 400    | `error: "bad_request"`                                                                    | not JSON, or `password` missing or not a string |
+| 401    | `error: "signed_out"`                                                                     | no current session, or it was revoked meanwhile |
+| 403    | `error: "origin_not_allowed"`                                                             | missing or foreign Origin                       |
+| 403    | `error: "reauth_required"`                                                                | outside the recent sign-in window               |
+| 403    | `error: "owner_no_password"`                                                              | the owner's account                             |
+| 404    | `error: "not_found"`                                                                      | password sign-in is off                         |
+| 409    | `error: "email_required"`                                                                 | the account holds no email address              |
+| 413    | `error: "body_too_large"`                                                                 | request exceeds the body limit                  |
+| 422    | `too_short`, `too_long`, `invalid_character`, `too_common`, `is_address`, `has_site_name` | a password rule                                 |
+| 429    | `error: "too_many_requests"`                                                              | too many requests from this client              |
+| 503    | `error: "busy"`                                                                           | the shared hash queue is full                   |
+
+Request bodies of this route are never logged; the log line records only the
+outcome (`password:set`, `password:changed`, `refused:…`), never the password,
+hash, address or account ID.
 
 ## Member profiles
 

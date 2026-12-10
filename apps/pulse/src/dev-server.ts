@@ -424,12 +424,12 @@ export async function buildDevServer(
 
     const app = await createServer({
       claims,
+      ...creationOptions,
       ...(config.passwordSignIn && {
         passwordSignIn: {
           throttle: pool
             ? new PostgresPasswordThrottleStore(pool, config.secret)
             : new InMemoryPasswordThrottleStore(config.secret),
-          ...creationOptions,
         },
       }),
       voters: storage.voters,

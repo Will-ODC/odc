@@ -26,6 +26,7 @@ import {
   type PasswordAttempt,
   type PasswordReservation,
   type PasswordThrottleStore,
+  type PasswordWrite,
   type VoterPassword,
   type VoterPasswordSnapshot,
   CredentialNotHeldError,
@@ -280,6 +281,53 @@ export class PostgresVoterStore implements VoterStore {
     ]);
   }
 
+  async replacePassword(
+    voterId: string,
+    password: VoterPassword,
+    expectedGeneration: number,
+  ): Promise<PasswordWrite> {
+    return this.#write(async (client) => {
+      // The voter's row lock serializes this with attach, detach, sign-out
+      // and other password writes, so the generation read is the one advanced.
+      if ((await lockedGeneration(client, voterId)) !== expectedGeneration)
+        return { status: "signed_out" };
+      const noticeAddresses = signupEmailAddresses(
+        await heldBy(client, voterId),
+      );
+      if (noticeAddresses.length === 0) return { status: "email_required" };
+      const { rowCount: held } = await client.query(
+        "select 1 from voter_password where voter_id = $1",
+        [voterId],
+      );
+      await writePassword(client, voterId, password);
+      return {
+        status: held === 0 ? "set" : "changed",
+        generation: await advanceGeneration(client, voterId),
+        noticeAddresses,
+      };
+    });
+  }
+
+  async removePassword(
+    voterId: string,
+    expectedGeneration: number,
+  ): Promise<PasswordWrite> {
+    return this.#write(async (client) => {
+      if ((await lockedGeneration(client, voterId)) !== expectedGeneration)
+        return { status: "signed_out" };
+      const { rowCount } = await client.query(
+        "delete from voter_password where voter_id = $1",
+        [voterId],
+      );
+      if (rowCount === 0) return { status: "unchanged" };
+      return {
+        status: "removed",
+        generation: await advanceGeneration(client, voterId),
+        noticeAddresses: signupEmailAddresses(await heldBy(client, voterId)),
+      };
+    });
+  }
+
   async rehashPassword(
     voterId: string,
     verifiedHash: string,
@@ -438,6 +486,10 @@ export class PostgresClaimStore implements ClaimStore {
               noticeAddresses: [],
             };
 
+          const held = await client.query(
+            "select 1 from voter_password where voter_id = $1",
+            [voter.id],
+          );
           const generation = await voters.upsertPassword(voter.id, password);
           if (generation === undefined)
             throw new Error("sign-up voter lost its email credential");
@@ -446,6 +498,7 @@ export class PostgresClaimStore implements ClaimStore {
             firstTime: false,
             password: "saved",
             noticeAddresses: addresses,
+            passwordChange: held.rowCount === 0 ? "set" : "changed",
           };
         },
       );
@@ -785,6 +838,32 @@ export async function allowDomain(
       ],
     );
   });
+}
+
+/** Lock the voter's row and read its generation; undefined for no voter. */
+async function lockedGeneration(
+  client: PoolClient,
+  voterId: string,
+): Promise<number | undefined> {
+  const { rows } = await client.query<{ session_generation: string }>(
+    "select session_generation from voter where id = $1 for update",
+    [voterId],
+  );
+  const row = rows[0];
+  return row && parseSessionGeneration(row.session_generation);
+}
+
+/** Advance a locked voter's generation and return the new one. */
+async function advanceGeneration(
+  client: PoolClient,
+  voterId: string,
+): Promise<number> {
+  const { rows } = await client.query<{ session_generation: string }>(
+    "update voter set session_generation = session_generation + 1 where id = $1" +
+      " returning session_generation",
+    [voterId],
+  );
+  return parseSessionGeneration(rows[0]!.session_generation);
 }
 
 /** Lock a voter's row for the rest of the transaction; false if there is none. */
