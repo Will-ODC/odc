@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ConfigError, serverConfig } from "../../src/config.js";
+import { tlsEnv } from "../support/mtls.js";
 
-const DB = { LEDGER_DATABASE_URL: "postgres://u:p@127.0.0.1:5434/ledger" };
+const DB = {
+  LEDGER_DATABASE_URL: "postgres://u:p@127.0.0.1:5434/ledger",
+  ...tlsEnv(),
+};
 
 test("the_signer_url_is_required_and_trimmed", () => {
   for (const v of [undefined, "", "  "]) {
