@@ -11,6 +11,7 @@ import {
   type EmbedService,
 } from "./ll-lamb-embed.js";
 import { createDefaultLlmAdapter, type LlmAdapter } from "./llm.js";
+import { handleMcpRequest } from "./mcp.js";
 
 const MessageBodySchema = z.object({
   content: z.string().trim().min(1).max(1000),
@@ -574,6 +575,19 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       return { pollId: poll.id, method: poll.method, ballot };
     },
   );
+
+  app.post("/api/mcp", async (req, reply) => {
+    const rawOrigin =
+      typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+    if (rawOrigin && !allowedEmbedOrigins.has(rawOrigin)) {
+      return reply.code(403).send({ error: "Origin not allowed for MCP" });
+    }
+    const outcome = handleMcpRequest(req.body, store);
+    if (outcome.body === undefined) {
+      return reply.code(outcome.statusCode).send();
+    }
+    return reply.code(outcome.statusCode).send(outcome.body);
+  });
 
   app.get<{ Params: { pollId: string } }>(
     "/api/polls/:pollId/results",
