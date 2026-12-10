@@ -11,6 +11,7 @@ import {
 } from "../../../src/chain/canonical.js";
 import {
   computeHash,
+  registrationSigningPreimage,
   sha256Hex,
   signingPreimage,
 } from "../../../src/chain/hashing.js";
@@ -133,6 +134,16 @@ export class TestChain {
       { pubkey: key.pk },
       { signer: key, ...opts },
     );
+  }
+
+  participantV2(
+    key: TestKey,
+    genesisHash: string,
+    opts: Pick<MakeOptions, "seq" | "prevHash" | "ts"> = {},
+  ): Event {
+    const event = this.participant(key, { ...opts, version: 2, signer: null });
+    const sig = sign(key.seed, registrationSigningPreimage(event, genesisHash));
+    return finish(event, null, sig);
   }
 
   issue(over: RawPayload = {}, opts: MakeOptions = {}): Event {

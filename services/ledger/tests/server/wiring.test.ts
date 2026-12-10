@@ -11,7 +11,12 @@ import {
 import { createSignerClient } from "../../src/clients/signer.js";
 import { closeMessage } from "../../src/server/index.js";
 import { START_MS, fill } from "../batching/setup.js";
-import { OPERATOR, TestChain, sign } from "../chain/support/builders.js";
+import {
+  OPERATOR,
+  TestChain,
+  sign,
+  testKey,
+} from "../chain/support/builders.js";
 import { skip } from "../db/harness.js";
 import { FakeSigner } from "../support/fake-signer.js";
 import { getBytes, postJson } from "./harness.js";
@@ -63,12 +68,12 @@ async function start(ctx: WriteCtx, fake: FakeSigner) {
 }
 
 test(
-  "a_pending_sign_request_makes_operator_appends_503_until_its_batch_lands",
+  "a_pending_sign_request_blocks_operator_and_registration_appends",
   { skip },
   () =>
     wired(async (ctx) => {
       const { pub, submit, fake, b } = ctx;
-      const { chain, issueId } = await start(ctx, fake);
+      const { chain, genesis, issueId } = await start(ctx, fake);
       fill(fake, issueId, [0, 1, 2]);
       fake.inject("sign", "fail");
       assert.equal(await b.tick(), false);
@@ -76,9 +81,13 @@ test(
 
       // Signed for seq 3 against the current head: refused, nothing appended.
       const op = chain.issue();
-      const res = await submit(op);
-      assert.equal(res.status, 503);
-      assert.deepEqual(await res.json(), { error: "batch_pending" });
+      const key = testKey(0x07);
+      const registration = chain.participantV2(key, genesis);
+      for (const event of [op, registration]) {
+        const res = await submit(event);
+        assert.equal(res.status, 503);
+        assert.deepEqual(await res.json(), { error: "batch_pending" });
+      }
       assert.equal((await head(pub)).seq, 2);
 
       // The signer recovers: the batch lands at its stored positions.
@@ -96,6 +105,12 @@ test(
       const h = await head(pub);
       const retry = chain.issue({}, { seq: h.seq + 1, prevHash: h.hash });
       assert.equal((await submit(retry)).status, 201);
+      const relocated = chain.participantV2(key, genesis, {
+        seq: retry.seq + 1,
+        prevHash: retry.hash,
+      });
+      assert.deepEqual(relocated.payload, registration.payload);
+      assert.equal((await submit(relocated)).status, 201);
       assert.ok(verifyExport(await getBytes(`${pub}/export`)).ok);
     }),
 );

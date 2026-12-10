@@ -12,8 +12,8 @@ CANDIDATE (ADR-0007).
 The append-only, hash-chained event log: the single writer of truth. Every
 event is checked before it is stored (`evolution.md` EV-26), so the stored
 log always exports as a file both independent verifiers call `VALID`. The
-checker verifies both versions of `participant_registered` in exports.
-It owns
+checker verifies both versions of `participant_registered` in exports, and
+the write path accepts v2 registrations. The ledger owns
 its Postgres database; no other service reads it. Rules for agents are in
 `CLAUDE.md`; the full spec is `docs/implementation-plan.md` §"ledger".
 
@@ -21,9 +21,10 @@ its Postgres database; no other service reads it. Rules for agents are in
 
 Two ports, both documented in `API.md`. The **public** port serves
 `GET /events` (`contracts/read-api.md`), `GET /head` and `GET /export`; it is
-unauthenticated and read-only. The **internal** port takes the operator's
-signed appends (`POST /appends`) and close calls
-(`POST /issues/{issue_id}/close`); bind it to a private network only.
+unauthenticated and read-only. The **internal** port takes signed operator
+events and v2 registrations from identity (`POST /appends`), and operator
+close calls (`POST /issues/{issue_id}/close`). Bind it to a private network
+and restrict registration traffic to identity at ingress.
 The ledger's one outbound call is to the signer, on the ballot write path
 (`API.md` "Calls the ledger makes"): `src/batching/` seals, orders, signs and
 appends ballot batches through `src/clients/signer.ts`.
