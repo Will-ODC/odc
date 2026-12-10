@@ -114,10 +114,15 @@ export interface SignupConfirmation {
  * What came of setting, changing or removing a password while signed in
  * (ADR-0052 decision 7). A write is made only while the voter's session
  * generation is still the one the request's session carries; it advances the
- * generation in the same transaction, so every other session ends.
+ * generation in the same transaction, so every other session ends. A
+ * successful write also returns the email recipients for the notice.
  */
 export type PasswordWrite =
-  | { status: "set" | "changed" | "removed"; generation: number }
+  | {
+      status: "set" | "changed" | "removed";
+      generation: number;
+      noticeAddresses: readonly string[];
+    }
   /** Removal with no password held: nothing written, nothing advanced. */
   | { status: "unchanged" }
   /** The account holds no `email` credential (ADR-0052 decision 1). */
@@ -700,11 +705,15 @@ export class InMemoryVoterStore implements VoterStore {
       if ((voter?.sessionGeneration ?? 0) !== expectedGeneration || !voter)
         return { status: "signed_out" };
       if (voter.email === null) return { status: "email_required" };
+      const noticeAddresses = signupEmailAddresses(
+        await this.credentials(voterId),
+      );
       const replaced = this.#passwords.has(voterId);
       const saved = this.#savePassword(voter, password);
       return {
         status: replaced ? "changed" : "set",
         generation: saved.sessionGeneration,
+        noticeAddresses,
       };
     });
   }
@@ -718,13 +727,16 @@ export class InMemoryVoterStore implements VoterStore {
       if ((voter?.sessionGeneration ?? 0) !== expectedGeneration || !voter)
         return { status: "signed_out" };
       if (!this.#passwords.has(voterId)) return { status: "unchanged" };
+      const noticeAddresses = signupEmailAddresses(
+        await this.credentials(voterId),
+      );
       // Stage the fallible step before changing either record.
       const generation = checkedSessionGeneration(
         (voter.sessionGeneration ?? 0) + 1,
       );
       this.#passwords.delete(voterId);
       this.#byId.set(voterId, { ...voter, sessionGeneration: generation });
-      return { status: "removed", generation };
+      return { status: "removed", generation, noticeAddresses };
     });
   }
 

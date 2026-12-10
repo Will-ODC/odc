@@ -94,11 +94,17 @@ export function voterStoreConformance(
 
       test("replace_password_sets_then_changes_and_advances_the_generation_it_was_given", async (t) => {
         const store = await fresh(t);
-        await store.create(voter({ sessionGeneration: 4 }), email());
+        const secondEmail = email("second@example.test");
+        await store.create(voter({ sessionGeneration: 4 }), [
+          email(),
+          google(),
+          secondEmail,
+        ]);
         const first = { hash: "hash-1", setAt: AT };
         assert.deepEqual(await store.replacePassword("voter-1", first, 4), {
           status: "set",
           generation: 5,
+          noticeAddresses: [email().value, secondEmail.value],
         });
         assert.deepEqual(await store.getPasswordWithGeneration("voter-1"), {
           ...first,
@@ -108,6 +114,7 @@ export function voterStoreConformance(
         assert.deepEqual(await store.replacePassword("voter-1", second, 5), {
           status: "changed",
           generation: 6,
+          noticeAddresses: [email().value, secondEmail.value],
         });
         assert.deepEqual(await store.getPassword("voter-1"), second);
       });
@@ -164,6 +171,7 @@ export function voterStoreConformance(
         assert.deepEqual(await store.removePassword("voter-1", 2), {
           status: "removed",
           generation: 3,
+          noticeAddresses: [email().value],
         });
         assert.equal(await store.getPassword("voter-1"), undefined);
         assert.equal(

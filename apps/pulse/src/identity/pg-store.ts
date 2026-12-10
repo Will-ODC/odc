@@ -291,11 +291,10 @@ export class PostgresVoterStore implements VoterStore {
       // and other password writes, so the generation read is the one advanced.
       if ((await lockedGeneration(client, voterId)) !== expectedGeneration)
         return { status: "signed_out" };
-      const { rowCount: emails } = await client.query(
-        "select 1 from voter_credential where voter_id = $1 and kind = 'email' limit 1",
-        [voterId],
+      const noticeAddresses = signupEmailAddresses(
+        await heldBy(client, voterId),
       );
-      if (emails === 0) return { status: "email_required" };
+      if (noticeAddresses.length === 0) return { status: "email_required" };
       const { rowCount: held } = await client.query(
         "select 1 from voter_password where voter_id = $1",
         [voterId],
@@ -304,6 +303,7 @@ export class PostgresVoterStore implements VoterStore {
       return {
         status: held === 0 ? "set" : "changed",
         generation: await advanceGeneration(client, voterId),
+        noticeAddresses,
       };
     });
   }
@@ -323,6 +323,7 @@ export class PostgresVoterStore implements VoterStore {
       return {
         status: "removed",
         generation: await advanceGeneration(client, voterId),
+        noticeAddresses: signupEmailAddresses(await heldBy(client, voterId)),
       };
     });
   }
@@ -839,7 +840,6 @@ export async function allowDomain(
   });
 }
 
-/** Lock a voter's row for the rest of the transaction; false if there is none. */
 /** Lock the voter's row and read its generation; undefined for no voter. */
 async function lockedGeneration(
   client: PoolClient,
@@ -866,6 +866,7 @@ async function advanceGeneration(
   return parseSessionGeneration(rows[0]!.session_generation);
 }
 
+/** Lock a voter's row for the rest of the transaction; false if there is none. */
 async function lockVoter(
   client: PoolClient,
   voterId: string,

@@ -16,6 +16,7 @@ import {
   type PasswordWrite,
   type VoterStore,
 } from "../identity/store.js";
+import { logFault } from "../logging.js";
 import type { recentSignInGuard } from "./recent-sign-in.js";
 import type { SessionClaims } from "./session.js";
 
@@ -71,12 +72,11 @@ export function registerAccountPasswordRoutes(
       onExceeded: (request) => request.log.info("refused:throttled"),
     });
 
-  const finish = async (
+  const finish = (
     request: FastifyRequest,
     reply: FastifyReply,
     session: { voterId: string; claims: SessionClaims },
     write: PasswordWrite,
-    addresses: readonly string[],
   ) => {
     switch (write.status) {
       case "signed_out":
@@ -100,7 +100,22 @@ export function registerAccountPasswordRoutes(
           write.generation,
           session.claims,
         );
-        await deps.claims.notifyPasswordChange(addresses, write.status);
+        // The write committed and the cookie is ready. Mail delivery runs
+        // independently of the response.
+        void Promise.resolve()
+          .then(() =>
+            deps.claims.notifyPasswordChange(
+              write.noticeAddresses,
+              write.status,
+            ),
+          )
+          .catch((error) =>
+            logFault(
+              request.log.error.bind(request.log),
+              error,
+              "pulse: password notice delivery failed",
+            ),
+          );
         request.log.info(`password:${write.status}`);
         return reply.send({
           status: write.status === "removed" ? "removed" : "saved",
@@ -173,13 +188,7 @@ export function registerAccountPasswordRoutes(
           { hash, setAt: deps.now() },
           claims.generation,
         );
-        return finish(
-          request,
-          reply,
-          { voterId: voter.id, claims },
-          write,
-          await noticeAddresses(deps.voters, voter.id, write),
-        );
+        return finish(request, reply, { voterId: voter.id, claims }, write);
       },
     );
   } else {
@@ -212,30 +221,9 @@ export function registerAccountPasswordRoutes(
         voter.id,
         claims.generation,
       );
-      return finish(
-        request,
-        reply,
-        { voterId: voter.id, claims },
-        write,
-        await noticeAddresses(deps.voters, voter.id, write),
-      );
+      return finish(request, reply, { voterId: voter.id, claims }, write);
     },
   );
-}
-
-/** Every address the account holds once the change has committed. */
-async function noticeAddresses(
-  voters: VoterStore,
-  voterId: string,
-  write: PasswordWrite,
-): Promise<readonly string[]> {
-  if (
-    write.status !== "set" &&
-    write.status !== "changed" &&
-    write.status !== "removed"
-  )
-    return [];
-  return signupEmailAddresses(await voters.credentials(voterId));
 }
 
 function emailRequired(request: FastifyRequest, reply: FastifyReply) {

@@ -248,10 +248,12 @@ export class ClaimService {
         if (error instanceof HashGateFullError) return { status: "busy" };
         throw error;
       }
-    } else if (!(await this.#claims.putIfBelowCap(claim, this.#maxLive))) {
-      return { status: "too_many_requests" };
-    } else if (opts.reset && !(await this.#isOwner(email, opts.reset))) {
-      mail = "reset";
+    } else {
+      // Resolve the wording first so a failed owner lookup leaves the cap alone.
+      if (opts.reset && !(await this.#isOwner(email, opts.reset)))
+        mail = "reset";
+      if (!(await this.#claims.putIfBelowCap(claim, this.#maxLive)))
+        return { status: "too_many_requests" };
     }
     const link =
       mail === "reset"
@@ -504,8 +506,8 @@ export class ClaimService {
 }
 
 /**
- * The non-secret hint that sends the client to "Choose a password" after the
- * "Continue as" click (ADR-0052 decision 8). Nothing is stored for it and it
+ * The non-secret hint for the planned "Choose a password" screen after the
+ * "Continue as" click (ADR-0052 step 7). Nothing is stored for it and it
  * grants nothing: the session the link gives is what the route checks.
  */
 export function withPasswordHint(link: string): string {

@@ -9,6 +9,7 @@ import type { SessionClaims } from "./session.js";
  * (ADR-0051 decision 6). Ten minutes.
  */
 export const RECENT_SIGN_IN_MS = 10 * 60 * 1000;
+const MAX_CLOCK_SKEW_MS = 60 * 1000;
 
 /**
  * Whether a session issued at `issuedAt` still counts as a recent sign-in at
@@ -17,11 +18,11 @@ export const RECENT_SIGN_IN_MS = 10 * 60 * 1000;
  * time; a session re-issued after a password or credential change keeps its
  * original one, so those changes can never freshen it.
  *
- * An issue time ahead of `now` (another instance's clock running fast) counts
- * as recent: the cookie's MAC proves this server issued it.
+ * Allow up to 60 seconds for another instance's clock running fast.
  */
 export function isRecentSignIn(issuedAt: Date, now: Date): boolean {
-  return now.getTime() - issuedAt.getTime() < RECENT_SIGN_IN_MS;
+  const age = now.getTime() - issuedAt.getTime();
+  return age >= -MAX_CLOCK_SKEW_MS && age < RECENT_SIGN_IN_MS;
 }
 
 /** A signed-in session whose generation is current, and who it is for. */
@@ -33,7 +34,7 @@ export interface CurrentSession {
 /**
  * Builds the guard those routes share. It answers 401 `signed_out` without a
  * current session and 403 `reauth_required` with `message` when the session is
- * older than `RECENT_SIGN_IN_MS`, so the client restarts sign-in; otherwise it
+ * outside the recent sign-in window, so the client restarts sign-in; otherwise it
  * hands back the session, whose claims a route re-issues the cookie with.
  */
 export function recentSignInGuard(deps: {

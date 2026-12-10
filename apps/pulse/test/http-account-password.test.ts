@@ -279,6 +279,28 @@ test("a_session_issued_ten_minutes_ago_must_sign_in_again_and_a_change_never_fre
   );
 });
 
+test("a_session_issued_thirty_seconds_ahead_counts_as_recent", async (t) => {
+  const h = await setup(t);
+  const voter = await h.account("account-ada", h.email(EMAIL));
+  h.advance(30_000);
+  const cookie = await h.session(voter.id);
+  h.advance(-30_000);
+  assert.equal((await h.set(cookie)).statusCode, 200);
+});
+
+test("a_session_issued_two_hours_ahead_requires_reauthentication", async (t) => {
+  const h = await setup(t);
+  const voter = await h.account("account-ada", h.email(EMAIL));
+  const twoHours = 2 * 60 * 60 * 1000;
+  h.advance(twoHours);
+  const cookie = await h.session(voter.id);
+  h.advance(-twoHours);
+  const response = await h.set(cookie);
+  assert.equal(response.statusCode, 403);
+  assert.equal(response.json().error, "reauth_required");
+  assert.equal(h.hash.mock.callCount(), 0);
+});
+
 test("signed_out_and_revoked_sessions_are_refused_before_anything_is_read", async (t) => {
   const h = await setup(t);
   const voter = await h.account("account-ada", h.email(EMAIL));
@@ -570,9 +592,63 @@ test("a_failed_notice_is_logged_by_class_only_and_the_change_stands", async (t) 
   });
   const response = await h.set(await h.session(voter.id));
   assert.equal(response.statusCode, 200);
+  const reissued = h.sessionFrom(response);
+  assert.ok(reissued);
+  assert.equal(h.signer.verify(reissued.value)?.generation, 4);
   assert.ok(await h.voters.getPassword(voter.id));
   assert.equal(h.faults.length, 1);
   assert.doesNotMatch(JSON.stringify(h.faults), /example\.test/);
+});
+
+test(
+  "a_pending_notice_does_not_delay_the_response_or_cookie",
+  { timeout: 2_000 },
+  async (t) => {
+    const h = await setup(t);
+    const voter = await h.account("account-ada", h.email(EMAIL));
+    let finishNotice!: () => void;
+    const delivery = new Promise<void>((resolve) => {
+      finishNotice = resolve;
+    });
+    const send = t.mock.method(h.mailer, "sendAccountNotice", () => delivery);
+    try {
+      const response = await h.set(await h.session(voter.id));
+      assert.equal(response.statusCode, 200);
+      const reissued = h.sessionFrom(response);
+      assert.ok(reissued);
+      assert.equal(h.signer.verify(reissued.value)?.generation, 4);
+      assert.equal(send.mock.callCount(), 1);
+    } finally {
+      finishNotice();
+    }
+  },
+);
+
+test("password_writes_reissue_the_cookie_when_a_post_commit_credential_read_would_fail", async (t) => {
+  const h = await setup(t);
+  const voter = await h.account("account-ada", h.email(EMAIL));
+  const credentials = h.voters.credentials.bind(h.voters);
+  let beforeWrite = voter.sessionGeneration;
+  t.mock.method(h.voters, "credentials", async (id: string) => {
+    if ((await h.voters.byId(id))?.sessionGeneration !== beforeWrite)
+      throw new Error("credential lookup unavailable after commit");
+    return credentials(id);
+  });
+
+  const saved = await h.set(await h.session(voter.id));
+  assert.equal(saved.statusCode, 200);
+  const afterSet = h.sessionFrom(saved);
+  assert.ok(afterSet);
+  assert.equal(h.signer.verify(afterSet.value)?.generation, 4);
+  assert.equal(h.mailer.lastTo(EMAIL)?.body, notice("set"));
+
+  beforeWrite = 4;
+  const removed = await h.remove(afterSet.value);
+  assert.equal(removed.statusCode, 200);
+  const afterRemove = h.sessionFrom(removed);
+  assert.ok(afterRemove);
+  assert.equal(h.signer.verify(afterRemove.value)?.generation, 5);
+  assert.equal(h.mailer.lastTo(EMAIL)?.body, REMOVED_NOTICE);
 });
 
 test("no_password_hash_address_or_account_id_reaches_a_log_line", async (t) => {
@@ -655,6 +731,39 @@ test("the_reset_intent_words_the_link_for_choosing_a_password_and_adds_the_hint"
   const capped = await ask({ email: "cap@example.test", intent: "reset" });
   assert.equal(capped.statusCode, 429);
   assert.equal(capped.json().error, "link_already_sent");
+});
+
+test("a_failed_reset_owner_lookup_leaves_the_shared_link_cap_available", async (t) => {
+  const h = await setup(t, { ownerEmail: OWNER });
+  const failure = t.mock.method(h.voters, "byCredential", async () => {
+    throw new Error("owner lookup unavailable");
+  });
+  const ask = (payload: object) =>
+    h.app.inject({ method: "POST", url: "/api/sign-in", payload });
+
+  assert.equal((await ask({ email: EMAIL, intent: "reset" })).statusCode, 500);
+  assert.equal(h.mailer.sent.length, 0);
+  failure.mock.restore();
+  for (let i = 0; i < 3; i++)
+    assert.equal((await ask({ email: EMAIL })).statusCode, 200);
+  const capped = await ask({ email: EMAIL });
+  assert.equal(capped.statusCode, 429);
+  assert.equal(capped.json().error, "link_already_sent");
+});
+
+test("the_owner_accounts_alias_gets_ordinary_reset_mail_without_a_hint", async (t) => {
+  const h = await setup(t, { ownerEmail: OWNER });
+  await h.account("account-owner", [h.email(OWNER), h.email(SECOND)]);
+  const asked = await h.app.inject({
+    method: "POST",
+    url: "/api/sign-in",
+    payload: { email: SECOND, intent: "reset" },
+  });
+  assert.equal(asked.statusCode, 200);
+  const mail = h.mailer.lastTo(SECOND);
+  assert.ok(mail);
+  assert.equal(mail.intro, claimMailText().intro);
+  assert.equal(new URL(mail.body).searchParams.has("then"), false);
 });
 
 test("with_the_switch_off_the_reset_intent_sends_the_ordinary_link", async (t) => {

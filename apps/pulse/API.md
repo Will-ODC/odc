@@ -95,12 +95,12 @@ any other non-string rather than read as "no pick". It is the person's answer to
 `intent` is optional; the only value accepted is `"reset"`, and anything else
 (including `null`) is 400 `bad_request`. It is the "Forgot your password, or
 never set one?" fallback (ADR-0052 decision 8). With `PULSE_PASSWORD_SIGN_IN=on`
-the email says "Use this link to sign in and choose a password." and the link
-carries a non-secret `then=password` query parameter, so the client opens
-"Choose a password" after the **Continue as** click; the session that click
-gives is recent enough to set one. The link is otherwise the ordinary one: it
-works on any device, lasts 15 minutes, is single use and counts toward the cap
-of three outstanding links. Nothing is stored for the hint and it grants
+the email says "Use this link to sign in and choose a password." and the server
+adds a non-secret `then=password` query parameter to the link. The current web
+client ignores the hint. ADR-0052 step 7 plans to use it to open "Choose a
+password" after the **Continue as** click, when the session is recent enough to
+set one. The link works on any device, lasts 15 minutes, is single use and
+counts toward the cap of three outstanding links. Nothing is stored for the hint and it grants
 nothing. For the owner's account, which cannot set a password, the email and
 link are the ordinary ones. With the switch off, `intent: "reset"` is accepted
 and sends the ordinary link and wording.
@@ -443,10 +443,11 @@ reads it as `null`.
 ### Recent sign-in
 
 The routes that change how an account signs in need a session **issued in the
-last 10 minutes**, or they answer 403 `reauth_required` and the client restarts
-sign-in. Only a completed sign-in (link redeem or password sign-in) issues a
-newer time. Setting, changing or removing a password re-issues the session
-with its original issue time and expiry, so it never freshens one.
+last 10 minutes**, with up to 60 seconds of forward clock skew. Otherwise they
+answer 403 `reauth_required` and the client restarts sign-in. Only a completed
+sign-in (link redeem or password sign-in) issues a newer time. Setting,
+changing or removing a password re-issues the session with its original issue
+time and expiry.
 
 ### `POST /api/me/password/remove`
 
@@ -460,7 +461,7 @@ that has since become the owner's, can always be removed (ADR-0052 decisions
 Removal advances the session generation in the same transaction, so every
 other session on every device ends. This browser gets a new session cookie under
 the new generation with its original issue time and expiry. After the removal
-commits, each email address on the account gets a notice: "A password was
+commits, Pulse sends a best-effort notice to each email address on the account: "A password was
 removed from your Pulse account. If this was not you, sign in with an emailed
 link from the sign-in page, then sign out, which signs you out on every
 device." The account's email addresses are untouched; it signs in with emailed
@@ -471,7 +472,7 @@ links.
 | 200    | `{ status: "removed" }`       | removed, or there was none (then nothing else changes) |
 | 401    | `error: "signed_out"`         | no current session, or it was revoked meanwhile        |
 | 403    | `error: "origin_not_allowed"` | missing or foreign Origin                              |
-| 403    | `error: "reauth_required"`    | the session was issued 10 minutes ago or more          |
+| 403    | `error: "reauth_required"`    | outside the recent sign-in window                      |
 | 429    | `error: "too_many_requests"`  | too many requests from this client                     |
 
 The `reauth_required` message is "Sign in again to set, change or remove your
@@ -500,11 +501,11 @@ if it is still the one this session carries: a sign-out everywhere or another
 change that commits first wins, nothing is saved and the answer is 401
 `signed_out`. On success every other session ends, this browser gets a new
 session cookie under the new generation keeping its original issue time and
-expiry, and each email address on the account gets a notice after the change
-commits: "A password was set on your Pulse account." (or "changed", when one
+expiry. After the change commits, Pulse sends a best-effort notice to each
+email address on the account: "A password was set on your Pulse account." (or "changed", when one
 was already held) "If this was not you, sign in with an emailed link from the
-sign-in page and remove it." A failed notice is logged by class only and does
-not undo the change.
+sign-in page and remove it." The response and cookie are issued independently
+of notice delivery. Delivery failures are logged with safe fault metadata.
 
 | Status | Body                                                                                      | When                                            |
 | ------ | ----------------------------------------------------------------------------------------- | ----------------------------------------------- |
@@ -512,7 +513,7 @@ not undo the change.
 | 400    | `error: "bad_request"`                                                                    | not JSON, or `password` missing or not a string |
 | 401    | `error: "signed_out"`                                                                     | no current session, or it was revoked meanwhile |
 | 403    | `error: "origin_not_allowed"`                                                             | missing or foreign Origin                       |
-| 403    | `error: "reauth_required"`                                                                | the session was issued 10 minutes ago or more   |
+| 403    | `error: "reauth_required"`                                                                | outside the recent sign-in window               |
 | 403    | `error: "owner_no_password"`                                                              | the owner's account                             |
 | 404    | `error: "not_found"`                                                                      | password sign-in is off                         |
 | 409    | `error: "email_required"`                                                                 | the account holds no email address              |
