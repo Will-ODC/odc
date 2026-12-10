@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Me, PulseApi } from "../api/types.js";
+import type { AccountSession, Me, PulseApi } from "../api/types.js";
 import type { TwoPressProgress } from "../components/TwoPress.js";
 import { SIGNED_IN_KEY, browserStore } from "../flow/sign-in-return.js";
 import { forgetDraft } from "../flow/draft-store.js";
@@ -17,7 +17,7 @@ import { forgetDraft } from "../flow/draft-store.js";
  * answer (`me()` turns the 401 into `null`), and an error only means the bar
  * cannot tell, so it offers the way in rather than a sentence about failure.
  */
-export type Session =
+export type Session<T extends Me = Me> =
   | { status: "loading" }
   | {
       status: "signedOut";
@@ -31,7 +31,7 @@ export type Session =
        */
       ended?: "here" | "elsewhere" | "expired";
     }
-  | { status: "signedIn"; me: Me }
+  | { status: "signedIn"; me: T }
   | { status: "unknown" };
 
 /** Set by a tab that signed out, so other tabs can tell it from an expiry. */
@@ -44,6 +44,25 @@ export type SessionDeparture = "signOut" | "sessionChanged";
 /** What one `recheck` found: who is signed in now, if it could say. */
 export type Recheck =
   { settled: true; accountId: string | null } | { settled: false };
+
+type SessionOptions = {
+  onSignedOut?: (departure: SessionDeparture) => void;
+  onForgotten?: () => void;
+  /** Accept an explicit sign-out from another tab while signed in. */
+  watchSignOut?: boolean;
+  /** Follow account changes even while signed in. */
+  recheckSignedIn?: boolean;
+};
+
+type SessionControls<T extends Me> = {
+  session: Session<T>;
+  progress: SignOutProgress;
+  signOut: () => void;
+  /** Forget a failure once the person has put the question away. */
+  dismiss: () => void;
+  /** Ask the server who is signed in now, optionally accepting signed-out replies. */
+  recheck: (acceptSignedOut?: boolean) => Promise<Recheck>;
+};
 
 /**
  * Ask once who is signed in, and sign them out on request.
@@ -62,32 +81,22 @@ export type Recheck =
  */
 export function useSession(
   api: PulseApi,
-  after: {
-    onSignedOut?: (departure: SessionDeparture) => void;
-    onForgotten?: () => void;
-    /** Accept an explicit sign-out from another tab while signed in. */
-    watchSignOut?: boolean;
-    /**
-     * Keep asking while signed in, so a switch from account A straight to
-     * account B in another tab reaches this page. For pages that show one
-     * account's private data, such as a contribution's organizer inbox.
-     */
-    recheckSignedIn?: boolean;
-  } = {},
-): {
-  session: Session;
-  progress: SignOutProgress;
-  signOut: () => void;
-  /** Forget a failure once the person has put the question away. */
-  dismiss: () => void;
-  /**
-   * Ask the server again who is signed in, now. Resolves with the account
-   * this answer settled on (`null`: nobody), or `settled: false` when it
-   * failed or a newer question replaced it. Pass `true` to accept a
-   * signed-out reply even when this page normally only checks for sign-ins.
-   */
-  recheck: (acceptSignedOut?: boolean) => Promise<Recheck>;
-} {
+  after: SessionOptions & { readAccount: true },
+): SessionControls<AccountSession>;
+export function useSession(
+  api: PulseApi,
+  after?: SessionOptions,
+): SessionControls<Me>;
+export function useSession(
+  api: PulseApi,
+  after: SessionOptions & { readAccount?: true } = {},
+): SessionControls<Me> {
+  const readAccount = after.readAccount === true;
+  const read = useCallback(
+    () => (readAccount ? api.account() : api.me()),
+    [api, readAccount],
+  );
+
   const [session, setSession] = useState<Session>({ status: "loading" });
   const [progress, setProgress] = useState<SignOutProgress>({
     status: "idle",
@@ -106,7 +115,7 @@ export function useSession(
   useEffect(() => {
     let live = true;
     const ticket = nextIdentity();
-    api.me().then(
+    read().then(
       (me) => {
         if (live && isLatest(ticket))
           setSession(me ? { status: "signedIn", me } : { status: "signedOut" });
@@ -118,7 +127,7 @@ export function useSession(
     return () => {
       live = false;
     };
-  }, [api]);
+  }, [read]);
 
   /*
    * Ask again when the person comes back to this page, while nobody is signed
@@ -160,12 +169,14 @@ export function useSession(
   const recheck = useCallback(
     (acceptSignedOut = recheckSignedIn): Promise<Recheck> => {
       const ticket = nextIdentity();
-      return api.me().then(
+      return read().then(
         (me): Recheck => {
           if (!mounted.current || !isLatest(ticket)) return { settled: false };
           if (me)
             setSession((current) =>
-              current.status === "signedIn" && current.me.id === me.id
+              current.status === "signedIn" &&
+              current.me.id === me.id &&
+              samePasswordState(current.me, me)
                 ? current
                 : { status: "signedIn", me },
             );
@@ -197,7 +208,7 @@ export function useSession(
         },
       );
     },
-    [api, recheckSignedIn],
+    [read, recheckSignedIn],
   );
   /*
    * A layout effect, not a passive one (#613): installed in the same
@@ -312,4 +323,18 @@ function announceSignOut(store: ReturnType<typeof browserStore>): void {
   } catch {
     // Storage refused: other tabs treat the sign-out as an expiry.
   }
+}
+
+function samePasswordState(previous: Me, current: Me): boolean {
+  if (
+    "hasPassword" in previous &&
+    "hasPassword" in current &&
+    "owner" in previous &&
+    "owner" in current
+  )
+    return (
+      previous.hasPassword === current.hasPassword &&
+      previous.owner === current.owner
+    );
+  return true;
 }

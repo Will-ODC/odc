@@ -56,6 +56,10 @@ test("all accounts use actual captured mail, normal redemption and single-use to
     const link = mailer.lastTo(email)?.body;
     assert.ok(link);
     assert.ok(inbox.body.includes(link));
+    assert.match(
+      inbox.body,
+      /<p>Here is your link to sign in to Pulse\.<\/p><p><a href=/,
+    );
     assert.match(inbox.body, new RegExp(`To: ${email}`));
     const token = new URL(link).searchParams.get("token");
     // Reading the mailbox did not spend it.
@@ -161,6 +165,7 @@ test("captured HTML and unsafe links are displayed as inert text", async (t) => 
   mailer.sent.push({
     kind: "claim-link",
     to: "alice@example.test",
+    intro: "<img src=bad>",
     body: "javascript:alert(1)",
   });
   mailer.sent.push({
@@ -171,6 +176,7 @@ test("captured HTML and unsafe links are displayed as inert text", async (t) => 
   const inbox = await app.inject({ url: "/api/dev/mailbox", headers });
   assert.match(inbox.body, /&lt;script&gt;/);
   assert.match(inbox.body, /&lt;iframe/);
+  assert.match(inbox.body, /&lt;img src=bad&gt;/);
   assert.doesNotMatch(
     inbox.body,
     /<script|<iframe|<img|href="javascript:|href="https:\/\/evil/,

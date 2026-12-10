@@ -2,20 +2,22 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import type { PulseApi } from "./api/types.js";
 import type { Route } from "./flow/route.js";
-import { FIRST_POLL_ID, pathOf } from "./flow/route.js";
+import { choosePassword, FIRST_POLL_ID, pathOf } from "./flow/route.js";
 import {
   announceSignIn,
   browserStore,
   takeReturn,
 } from "./flow/sign-in-return.js";
 import { AppShell } from "./components/AppShell.js";
-import { OwnerNoticeContext } from "./components/owner-notice.js";
+import { AccountNoticeContext } from "./components/account-notice.js";
 import { SiteBanner } from "./components/SiteBanner.js";
 import { usePageBanner } from "./hooks/use-page-banner.js";
 import { useRoute } from "./hooks/use-route.js";
 import { Conversation } from "./screens/Conversation.js";
 import { ChatPreview } from "./screens/ChatPreview.js";
 import { Redeem } from "./screens/Redeem.js";
+import { Account } from "./screens/Account.js";
+import { ChoosePassword } from "./screens/ChoosePassword.js";
 import { AuthEntry } from "./screens/AuthEntry.js";
 import { About } from "./screens/About.js";
 import { Progress } from "./screens/Progress.js";
@@ -72,11 +74,12 @@ export function App({
    * that spent it is gone before anything on it could be read out.
    */
   const [announced, setAnnounced] = useState("");
-  const [ownerNotice, setOwnerNotice] = useState<{
+  const [accountNotice, setAccountNotice] = useState<{
     message: string;
     path: string;
   } | null>(null);
-  if (ownerNotice && ownerNotice.path !== pathOf(at)) setOwnerNotice(null);
+  if (accountNotice && accountNotice.path !== pathOf(at))
+    setAccountNotice(null);
   /** The question this browser has just posted, until dismissed or left. */
   const [justPosted, setJustPosted] = useState<string | null>(null);
   if (
@@ -92,18 +95,38 @@ export function App({
   )
     setJustPublished(null);
 
-  function finishSignIn(notice?: string) {
-    const store = browserStore();
-    // Wake the other Pulse tabs. The destination reads the new session on mount.
-    announceSignIn(store);
-    const to = takeReturn(store);
-    setRestoreDraft(to?.kind === "newPoll");
-    setAnnounced(notice ? `Signed in. ${notice}` : "Signed in");
-    const destination = to ?? { kind: "conversation", pollId: LANDS_ON };
-    setOwnerNotice(
+  function leaveChoosePassword(notice?: string) {
+    if (at.kind !== "choosePassword") return;
+    const destination = at.destination ?? {
+      kind: "conversation",
+      pollId: LANDS_ON,
+    };
+    setRestoreDraft(destination.kind === "newPoll");
+    setAnnounced(notice ?? "");
+    setAccountNotice(
       notice ? { message: notice, path: pathOf(destination) } : null,
     );
     browser.replace(destination);
+  }
+
+  function finishSignIn(notice?: string, thenPassword = false) {
+    const store = browserStore();
+    announceSignIn(store);
+    const remembered = takeReturn(store);
+    const to = at.kind === "signIn" ? (at.returnTo ?? remembered) : remembered;
+    const destination =
+      to?.kind === "choosePassword"
+        ? notice
+          ? to.destination
+          : to
+        : thenPassword && !notice && to?.kind !== "account"
+          ? choosePassword(to ?? undefined)
+          : to;
+    const next = destination ?? { kind: "conversation", pollId: LANDS_ON };
+    setRestoreDraft(next.kind === "newPoll");
+    setAnnounced(notice ? `Signed in. ${notice}` : "Signed in");
+    setAccountNotice(notice ? { message: notice, path: pathOf(next) } : null);
+    browser.replace(next);
   }
 
   return (
@@ -111,9 +134,18 @@ export function App({
       <p className="visually-hidden" role="status">
         {announced}
       </p>
-      <OwnerNoticeContext value={ownerNotice?.message ?? null}>
+      <AccountNoticeContext
+        value={
+          accountNotice
+            ? {
+                message: accountNotice.message,
+                dismiss: () => setAccountNotice(null),
+              }
+            : null
+        }
+      >
         {screenFor()}
-      </OwnerNoticeContext>
+      </AccountNoticeContext>
     </>
   );
 
@@ -206,8 +238,27 @@ export function App({
                * redeemed, so leaving that URL in the history would hand the back
                * button a link that can now only answer "already used".
                */
-              onSignedIn={finishSignIn}
+              onSignedIn={(notice) =>
+                finishSignIn(notice, at.then === "password")
+              }
               onAskAgain={() => browser.replace({ kind: "signIn" })}
+            />
+          </SignInPage>
+        );
+      case "account":
+        return (
+          <Account
+            api={api}
+            onSignIn={() => browser.go({ kind: "signIn", returnTo: at })}
+          />
+        );
+      case "choosePassword":
+        return (
+          <SignInPage api={api}>
+            <ChoosePassword
+              api={api}
+              onDone={leaveChoosePassword}
+              onSignIn={() => browser.replace({ kind: "signIn", returnTo: at })}
             />
           </SignInPage>
         );
@@ -221,7 +272,7 @@ export function App({
             onNavigate={browser.go}
             onSignedOut={(stayOnPoll) => {
               setAnnounced("");
-              setOwnerNotice(null);
+              setAccountNotice(null);
               if (!stayOnPoll) browser.replace({ kind: "signIn" });
             }}
             {...(justPosted === at.pollId

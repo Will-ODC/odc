@@ -1,3 +1,4 @@
+import { pathOf } from "../flow/route.js";
 import { TwoPress } from "./TwoPress.js";
 import type { TwoPressProgress } from "./TwoPress.js";
 import "./SignedIn.css";
@@ -22,6 +23,11 @@ export function SignedIn({
   return (
     <div className="signed-in">
       <span className="signed-in__who">{email}</span>
+      <span className="signed-in__row">
+        <a className="signed-in__profile" href={pathOf({ kind: "account" })}>
+          Manage account
+        </a>
+      </span>
       <span className="signed-in__row">
         <a className="signed-in__profile" href="/profile">
           Your profile

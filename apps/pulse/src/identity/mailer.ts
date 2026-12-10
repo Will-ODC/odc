@@ -153,7 +153,7 @@ export class ConsoleMailer implements Mailer {
   ): Promise<void> {
     const { subject, intro } = claimMailText(kind);
     this.sent.push({ kind: "claim-link", to, subject, intro, body: link });
-    this.#log(`\n  pulse — "${subject}" for ${to}\n  ${link}\n`);
+    this.#log(`\n  pulse — "${subject}" for ${to}\n  ${intro}\n  ${link}\n`);
   }
 
   async sendAccountNotice(

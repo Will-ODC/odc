@@ -1,7 +1,8 @@
-import { useContext } from "react";
+import { useContext, useRef } from "react";
 import type { ReactNode, RefObject } from "react";
-import { OwnerNoticeContext } from "./owner-notice.js";
+import { AccountNoticeContext } from "./account-notice.js";
 import { SiteNavigation } from "./SiteNavigation.js";
+import { Button } from "./Button.js";
 import { AccountMenu } from "./AccountMenu.js";
 import "./TopBanner.css";
 
@@ -37,7 +38,9 @@ export function TopBanner({
   accountTriggerRef?: RefObject<HTMLButtonElement | null>;
   signInRef?: RefObject<HTMLAnchorElement | null>;
 }) {
-  const ownerNotice = useContext(OwnerNoticeContext);
+  const accountNotice = useContext(AccountNoticeContext);
+  const localAccountTrigger = useRef<HTMLButtonElement>(null);
+  const trigger = accountTriggerRef ?? localAccountTrigger;
   const mark = (
     <>
       <i aria-hidden="true" />
@@ -70,11 +73,7 @@ export function TopBanner({
         ) : null}
 
         {account ? (
-          <AccountMenu
-            {...(accountTriggerRef ? { triggerRef: accountTriggerRef } : {})}
-          >
-            {account}
-          </AccountMenu>
+          <AccountMenu triggerRef={trigger}>{account}</AccountMenu>
         ) : signInHref ? (
           <a ref={signInRef} className="banner__sign-in" href={signInHref}>
             Sign in
@@ -83,8 +82,20 @@ export function TopBanner({
           <span className="banner__account-space" aria-hidden="true" />
         )}
       </span>
-      {ownerNotice ? (
-        <p className="banner__owner-notice">{ownerNotice}</p>
+      {accountNotice ? (
+        <div className="banner__account-notice">
+          <span>{accountNotice.message}</span>
+          <Button
+            variant="quiet"
+            type="button"
+            onClick={() => {
+              accountNotice.dismiss();
+              trigger.current?.focus();
+            }}
+          >
+            Dismiss
+          </Button>
+        </div>
       ) : null}
     </div>
   );

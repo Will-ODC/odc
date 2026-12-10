@@ -274,3 +274,33 @@ it("opens About directly with case and trailing-slash normalization", () => {
   }
   expect(pathOf({ kind: "about" })).toBe("/about");
 });
+
+describe("password routes", () => {
+  it("carries the exact hint only with an emailed token", () => {
+    const route = { kind: "redeem", token: "a&b", then: "password" } as const;
+    expect(routeFrom(pathOf(route))).toEqual(route);
+    expect(routeFrom("/sign-in?token=a&then=unexpected")).toEqual({
+      kind: "redeem",
+      token: "a",
+    });
+    expect(routeFrom("/sign-in?then=password")).toEqual({ kind: "signIn" });
+  });
+
+  it("round-trips the Account and Choose a password return destinations", () => {
+    const account = { kind: "account" } as const;
+    const choose = {
+      kind: "choosePassword",
+      destination: { kind: "conversation", pollId: "a & b" },
+    } as const;
+    expect(routeFrom("/account")).toEqual(account);
+    expect(routeFrom("/sign-in?next=account")).toEqual({
+      kind: "signIn",
+      returnTo: account,
+    });
+    expect(routeFrom(pathOf(choose))).toEqual(choose);
+    expect(routeFrom(pathOf({ kind: "signIn", returnTo: choose }))).toEqual({
+      kind: "signIn",
+      returnTo: choose,
+    });
+  });
+});

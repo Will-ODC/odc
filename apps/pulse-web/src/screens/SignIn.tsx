@@ -6,9 +6,11 @@ import { Button } from "../components/Button.js";
 import { ChooseCommunity } from "../components/ChooseCommunity.js";
 import { Field } from "../components/Field.js";
 import { looksLikeEmail } from "../flow/email.js";
-import { browserStore, rememberReturn } from "../flow/sign-in-return.js";
+import { AuthHeading } from "../components/AuthHeading.js";
+import { AuthAlert } from "../components/AuthAlert.js";
 import type { ReturnTo } from "../flow/route.js";
-import "./SignIn.css";
+import "../components/SignIn.css";
+import "./PasswordAuth.css";
 
 /**
  * Ask for a sign-in link.
@@ -20,13 +22,7 @@ import "./SignIn.css";
  * Only sign-ins from a poll offer the one-time email opt-in. Other sign-ins
  * send `proofEmailsOptIn: false`.
  *
- * **There is no mockup of this screen.** `01-claim.html` was redesigned into
- * the swipe ballot in #97 and nothing replaced the claim design, so the
- * wording and the layout were written from scratch and blessed by the
- * operator on 2026-09-09 rather than taken from the deck; the colours follow
- * the light look (#482, `pulse-light-v1.html`). Do
- * not cite `01-claim` or `02-sent` as the design of record here; they depict,
- * respectively, the ballot and a light-palette screen this does not follow.
+ * The reset variant follows section 4 of the password sign-in mockup.
  *
  * "Check your email" is a state of this screen and not a route of its own. It
  * only means anything as the answer to a form that was just submitted, so a
@@ -36,6 +32,7 @@ type Asking =
   | { status: "idle" }
   | { status: "sending" }
   | { status: "sent"; email: string }
+  | { status: "limited" }
   /** The request itself did not get through. Nothing to do with the address. */
   | { status: "failed"; message: string }
   /**
@@ -59,22 +56,21 @@ export function SignIn({
   returnTo,
   initialEmail = "",
   focusHeading = false,
-  showPasswordFreeLede = false,
+  onEmailChange,
   onBackToSignIn,
 }: {
   api: PulseApi;
   /**
    * Where to land once the emailed link is clicked (#353), from
-   * `/sign-in?poll=` or `?next=new`. Remembered in this browser on arrival,
-   * because the emailed link itself cannot carry it.
+   * `/sign-in?poll=` or `?next=new`. Used here to offer the poll email opt-in.
    */
   returnTo?: ReturnTo;
   initialEmail?: string;
   focusHeading?: boolean;
-  showPasswordFreeLede?: boolean;
+  onEmailChange?: (value: string) => void;
   onBackToSignIn?: () => void;
 }) {
-  useEffect(() => rememberReturn(returnTo, browserStore()), [returnTo]);
+  const reset = onBackToSignIn !== undefined;
   const [email, setEmail] = useState(initialEmail);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -118,20 +114,53 @@ export function SignIn({
     );
   };
 
+  function requestLink(address: string, community?: string) {
+    if (reset)
+      return api.requestLink(address, proofEmailsOptIn, community, "reset");
+    return community === undefined
+      ? api.requestLink(address, proofEmailsOptIn)
+      : api.requestLink(address, proofEmailsOptIn, community);
+  }
+
+  function alreadySent(address: string) {
+    setAsking(
+      reset ? { status: "limited" } : { status: "sent", email: address },
+    );
+  }
+
+  if (asking.status === "limited") {
+    return (
+      <ScreenFrame>
+        <AuthHeading>Look for an earlier sign-in email</AuthHeading>
+        <p className="signin__lede">
+          No new link was sent. Use a sign-in link already in your inbox, or
+          wait up to 15 minutes to ask for another.
+        </p>
+        <LocalMailbox />
+        <Button variant="secondary" type="button" onClick={onBackToSignIn}>
+          Back to sign in
+        </Button>
+      </ScreenFrame>
+    );
+  }
+
   if (asking.status === "sent") {
-    return <LinkSent email={asking.email} onUseAnother={() => backToEmail()} />;
+    return (
+      <LinkSent
+        email={asking.email}
+        reset={reset}
+        onUseAnother={() => backToEmail()}
+      />
+    );
   }
 
   if (asking.status === "choosing") {
     const choosing = asking;
     const pick = async (community: string) => {
+      if (choosing.sending) return;
       setAsking({ ...choosing, sending: true, failure: null });
       try {
-        const result = await api.requestLink(
-          choosing.email,
-          proofEmailsOptIn,
-          community,
-        );
+        const result = await requestLink(choosing.email, community);
         if (result.status === "sent") {
           setAsking({ status: "sent", email: choosing.email });
         } else {
@@ -149,7 +178,7 @@ export function SignIn({
       } catch (err) {
         // Same good news as on the email step.
         if (err instanceof ApiError && err.code === "link_already_sent") {
-          setAsking({ status: "sent", email: choosing.email });
+          alreadySent(choosing.email);
           return;
         }
         // The address no longer belongs to what they picked — a row removed
@@ -171,6 +200,7 @@ export function SignIn({
         // A new list is a new question: a pick from the old one must not
         // survive into it and be sent for a community no longer offered.
         key={choosing.communities.map((c) => c.id).join("\n")}
+        variant={reset ? "reset" : "signIn"}
         email={choosing.email}
         communities={choosing.communities}
         sending={choosing.sending}
@@ -183,6 +213,7 @@ export function SignIn({
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (asking.status === "sending") return;
     const address = email.trim();
     if (!looksLikeEmail(address)) {
       setFieldError("That does not look like an email address.");
@@ -191,7 +222,7 @@ export function SignIn({
     setFieldError(null);
     setAsking({ status: "sending" });
     try {
-      const result = await api.requestLink(address, proofEmailsOptIn);
+      const result = await requestLink(address);
       // Anyone with a valid address gets a link. The one other answer is a
       // question: the address belongs to several communities, and the person
       // picks which one before anything is sent (ADR-0023).
@@ -219,7 +250,7 @@ export function SignIn({
        * person to go and wait for an email they will never get.
        */
       if (err instanceof ApiError && err.code === "link_already_sent") {
-        setAsking({ status: "sent", email: address });
+        alreadySent(address);
         return;
       }
       setAsking({
@@ -247,17 +278,23 @@ export function SignIn({
         ref={heading}
         tabIndex={focusHeading ? -1 : undefined}
       >
-        Sign in with your email
+        {reset ? "Get a sign-in link" : "Sign in with your email"}
       </h1>
       <p className="signin__lede">
-        Enter your email and we will send you a link.
-        {showPasswordFreeLede ? " There is no password to make up." : null}
+        {reset
+          ? "Enter your email and we will send a one-time link. It works on any device, and you can choose a new password once you are in if your account supports passwords."
+          : "Enter your email and we will send you a link."}
       </p>
 
-      <form className="signin__form" onSubmit={submit} noValidate>
+      <form
+        className="signin__form"
+        onSubmit={submit}
+        noValidate
+        aria-busy={sending}
+      >
         <Field
           id={emailId}
-          label="Your email"
+          label={reset ? "Email" : "Your email"}
           problem={problem ?? undefined}
           announceProblem
         >
@@ -272,11 +309,13 @@ export function SignIn({
               autoComplete="email"
               autoCapitalize="none"
               spellCheck={false}
-              disabled={sending}
+              disabled={sending && !reset}
+              readOnly={sending && reset}
               aria-invalid={problem !== null}
               {...described}
               onChange={(event) => {
                 setEmail(event.target.value);
+                onEmailChange?.(event.target.value);
                 // Whatever was wrong is being addressed; keep quiet until they
                 // stop typing and it is worth saying again. A failure from the
                 // last attempt goes too — it is stale the moment they start typing.
@@ -309,19 +348,16 @@ export function SignIn({
           </label>
         ) : null}
 
-        {failure !== null ? (
-          <p className="field__problem" role="alert">
-            {failure}
-          </p>
-        ) : null}
+        {failure !== null ? <AuthAlert>{failure}</AuthAlert> : null}
 
         <Button
           variant="primary"
           className="signin__go"
           type="submit"
-          disabled={sending}
+          disabled={sending && !reset}
+          aria-disabled={reset && sending ? true : undefined}
         >
-          {sending ? "Sending…" : "Continue"}
+          {sending ? "Sending…" : reset ? "Send sign-in link" : "Continue"}
         </Button>
       </form>
       {onBackToSignIn ? (
@@ -356,8 +392,10 @@ export function SignIn({
 function LinkSent({
   email,
   onUseAnother,
+  reset,
 }: {
   email: string;
+  reset: boolean;
   onUseAnother: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -375,15 +413,24 @@ function LinkSent({
       <h1 className="signin__title" tabIndex={-1} ref={heading}>
         Check your email.
       </h1>
-      <p className="signin__lede">
-        We sent a link to <b>{email}</b>. Open it and you are in.
-      </p>
-      {import.meta.env.DEV ? (
+      {reset ? (
+        <>
+          <p className="signin__lede">
+            We sent a sign-in link to <b className="signin__address">{email}</b>
+            . Open it to sign in. If your account supports passwords, you can
+            choose one once you are in.
+          </p>
+          <p className="auth__note">
+            The link expires in 15 minutes and works once. You can open it on
+            this device or another one.
+          </p>
+        </>
+      ) : (
         <p className="signin__lede">
-          Local development: <a href="/api/dev/mailbox">Open local mailbox</a>{" "}
-          to read your sign-in email.
+          We sent a link to <b>{email}</b>. Open it and you are in.
         </p>
-      ) : null}
+      )}
+      <LocalMailbox />
       <Button
         variant="secondary"
         className="signin__again"
@@ -394,4 +441,13 @@ function LinkSent({
       </Button>
     </ScreenFrame>
   );
+}
+
+function LocalMailbox() {
+  return import.meta.env.DEV ? (
+    <p className="signin__lede">
+      Local development: <a href="/api/dev/mailbox">Open local mailbox</a> to
+      read your sign-in email.
+    </p>
+  ) : null;
 }

@@ -180,7 +180,7 @@ export function registerAccountPasswordRoutes(
           request.log.info("refused:busy");
           return reply.code(503).send({
             error: "busy",
-            message: "Too many people are signing in. Try again in a moment.",
+            message: "Pulse is busy just now. Try again in a moment.",
           });
         }
         const write = await deps.voters.replacePassword(
@@ -230,6 +230,6 @@ function emailRequired(request: FastifyRequest, reply: FastifyReply) {
   request.log.info("refused:email_required");
   return reply.code(409).send({
     error: "email_required",
-    message: "Add an email address first.",
+    message: "This account has no email address, so it cannot have a password.",
   });
 }

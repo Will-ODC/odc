@@ -20,20 +20,22 @@ export function AuthEntry({
 }) {
   const { data, retry } = useSignInProviders(api);
   const [mode, setMode] = useState<PasswordMode>("signIn");
-  const [fallbackEmail, setFallbackEmail] = useState<string | null>(null);
+  const [email, setEmail] = useState("");
+  const [fallback, setFallback] = useState(false);
   useEffect(() => rememberReturn(returnTo, browserStore()), [returnTo]);
 
   const destination = returnTo === undefined ? {} : { returnTo };
-  if (fallbackEmail !== null) {
+  if (fallback) {
     return (
       <SignIn
         api={api}
         {...destination}
-        initialEmail={fallbackEmail}
+        initialEmail={email}
+        onEmailChange={setEmail}
         focusHeading
         onBackToSignIn={() => {
           setMode("signIn");
-          setFallbackEmail(null);
+          setFallback(false);
         }}
       />
     );
@@ -47,8 +49,7 @@ export function AuthEntry({
       </ScreenFrame>
     );
   }
-  if (!data.value)
-    return <SignIn api={api} {...destination} showPasswordFreeLede />;
+  if (!data.value) return <SignIn api={api} {...destination} />;
 
   return (
     <PasswordAuth
@@ -57,7 +58,9 @@ export function AuthEntry({
       mode={mode}
       fromPoll={returnTo?.kind === "conversation"}
       onSwitch={setMode}
-      onFallback={setFallbackEmail}
+      email={email}
+      onEmailChange={setEmail}
+      onFallback={() => setFallback(true)}
       onSignedIn={onSignedIn}
     />
   );

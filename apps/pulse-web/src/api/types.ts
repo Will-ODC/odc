@@ -195,6 +195,12 @@ export interface Me {
   email: string;
 }
 
+/** The signed-in account and its password controls from GET /api/me. */
+export interface AccountSession extends Me {
+  hasPassword: boolean;
+  owner: boolean;
+}
+
 export interface PollSummary {
   /** Older API responses omit this field. */
   votePrivacy?: VotePrivacy;
@@ -275,6 +281,7 @@ export interface PulseApi {
      * belongs to several, and refuses one the address does not belong to.
      */
     community?: string,
+    intent?: "reset",
   ): Promise<RequestLinkResult>;
   /**
    * Which address the emailed link signs in as. Spends nothing, so the screen
@@ -292,6 +299,9 @@ export interface PulseApi {
   /** Redeem the token from the emailed link. Spends it and signs in. */
   redeem(token: string): Promise<RedeemedVoter>;
   me(): Promise<Me | null>;
+  account(): Promise<AccountSession | null>;
+  savePassword(password: string): Promise<void>;
+  removePassword(): Promise<void>;
   /**
    * Sign out everywhere, not only in this browser: every session issued before
    * now stops working. Resolves once the server has done it.

@@ -581,7 +581,7 @@ export function VoteCard({
                 href={signInToVoteHref}
                 aria-describedby={`${id}-privacy`}
               >
-                Sign in with email to vote
+                Sign in to vote
               </a>
             ) : null}
             {onRetrySession ? (
