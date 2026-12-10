@@ -388,8 +388,8 @@ test("an_existing_password_changes_without_freshening_this_session_and_notices_f
   const sent = await h.signUp(" ADA@Example.test ");
   assert.equal(sent.json().status, "sent");
   assert.match(
-    h.mailer.lastTo(EMAIL)?.subject ?? "",
-    /You already have a Pulse account/,
+    h.mailer.lastTo(EMAIL)?.intro ?? "",
+    /^You already have a Pulse account\. Open this link on the device and browser you signed up on/,
   );
   const confirmed = await h.confirm(h.tokenFor(), {
     [names.signup]: sent.cookies[0]!.value,
@@ -420,6 +420,10 @@ test("an_existing_password_changes_without_freshening_this_session_and_notices_f
     "second@example.test",
   ]);
   assert.equal(h.mailer.lastTo("second@example.test")?.kind, "account-notice");
+  assert.equal(
+    h.mailer.lastTo("second@example.test")?.body,
+    "A password was changed on your Pulse account. If this was not you, sign in with an emailed link from the sign-in page and remove it.",
+  );
   assert.equal(h.log.mock.callCount(), 1);
   assert.doesNotMatch(
     JSON.stringify(h.log.mock.calls[0]?.arguments),
@@ -672,4 +676,23 @@ test("an_ambiguous_mail_failure_leaves_the_delivered_link_usable_and_logs_no_sec
       false,
     );
   }
+});
+
+test("a_signup_confirmed_for_a_link_only_account_says_the_password_was_set", async (t) => {
+  // ADR-0052 decision 7 (#777 carry-over): the notice names what happened.
+  const h = await setup(t);
+  const id: string = (await h.signIn()).json().voter.id;
+  assert.equal(await h.voters.getPassword(id), undefined);
+  const sent = await h.signUp();
+  const confirmed = await h.confirm(h.tokenFor(), {
+    [names.signup]: sent.cookies[0]!.value,
+  });
+  assert.equal(confirmed.json().password, "saved");
+  const notice = h.mailer.lastTo(EMAIL);
+  assert.equal(notice?.kind, "account-notice");
+  assert.equal(notice?.subject, "Your Pulse password");
+  assert.equal(
+    notice?.body,
+    "A password was set on your Pulse account. If this was not you, sign in with an emailed link from the sign-in page and remove it.",
+  );
 });

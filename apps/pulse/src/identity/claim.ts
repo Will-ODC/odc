@@ -8,7 +8,14 @@ import { logFault, type Fault } from "../logging.js";
 import type { VerificationMethod } from "./allowlist.js";
 import { assuranceOf } from "./assurance.js";
 import { comparableAddress, InvalidEmailError, parseEmail } from "./email.js";
-import { MailRejectedError, MailSendError, type Mailer } from "./mailer.js";
+import {
+  MailRejectedError,
+  MailSendError,
+  passwordNotice,
+  type ClaimMail,
+  type Mailer,
+  type PasswordChange,
+} from "./mailer.js";
 import {
   checkPassword,
   HashGateFullError,
@@ -153,6 +160,13 @@ export class ClaimService {
         binding: string;
         hasher: Pick<PasswordHasher, "hash">;
       };
+      /**
+       * "Forgot your password, or never set one?" (ADR-0052 decision 8): an
+       * ordinary link, worded "choose a password", with a non-secret
+       * `then=password` hint on the URL. Not for the owner's account, which
+       * cannot set one (decision 12): that address gets the ordinary email.
+       */
+      reset?: { ownerEmail?: string };
     } = {},
   ): Promise<RequestResult> {
     let email;
@@ -207,7 +221,7 @@ export class ClaimService {
       expiresAt: new Date(now.getTime() + this.#ttlMs),
     };
 
-    let signupMail: "new" | "existing" | undefined;
+    let mail: ClaimMail | undefined;
     if (signup) {
       if (
         !(await this.#claims.reserveSignup(claim, signup.binding, SIGNUP_CAP))
@@ -215,7 +229,7 @@ export class ClaimService {
         return { status: "too_many_requests" };
       try {
         const hash = await signup.hasher.hash(signup.password);
-        signupMail = (await this.#voters.byCredential(
+        mail = (await this.#voters.byCredential(
           "email",
           comparableAddress(email),
         ))
@@ -236,11 +250,15 @@ export class ClaimService {
       }
     } else if (!(await this.#claims.putIfBelowCap(claim, this.#maxLive))) {
       return { status: "too_many_requests" };
+    } else if (opts.reset && !(await this.#isOwner(email, opts.reset))) {
+      mail = "reset";
     }
-    const link = this.#linkFor(token);
+    const link =
+      mail === "reset"
+        ? withPasswordHint(this.#linkFor(token))
+        : this.#linkFor(token);
     try {
-      if (signupMail)
-        await this.#mailer.sendClaimLink(email.value, link, signupMail);
+      if (mail) await this.#mailer.sendClaimLink(email.value, link, mail);
       else await this.#mailer.sendClaimLink(email.value, link);
     } catch (error) {
       // The provider being down is not a fault in pulse, and telling someone
@@ -283,6 +301,24 @@ export class ClaimService {
     }
 
     return { status: "sent", expiresAt: claim.expiresAt };
+  }
+
+  /**
+   * Whether this address is the owner's, or belongs to the owner's account
+   * (ADR-0037): the owner's address signs in to that account even before it
+   * exists.
+   */
+  async #isOwner(
+    email: { value: string },
+    reset: { ownerEmail?: string },
+  ): Promise<boolean> {
+    if (reset.ownerEmail === undefined) return false;
+    if (comparableAddress(email.value) === comparableAddress(reset.ownerEmail))
+      return true;
+    const owner = await this.#voters.byCredential("email", reset.ownerEmail);
+    if (!owner) return false;
+    const holder = await this.#voters.byCredential("email", email.value);
+    return holder?.id === owner.id;
   }
 
   async #discardUnsent(tokenHash: string): Promise<void> {
@@ -377,8 +413,11 @@ export class ClaimService {
         signup.ownerEmail,
       );
       if (!confirmed) return { status: "already_used" };
-      const { noticeAddresses, ...result } = confirmed;
-      await this.#notifyPasswordChange(noticeAddresses);
+      const { noticeAddresses, passwordChange, ...result } = confirmed;
+      await this.notifyPasswordChange(
+        noticeAddresses,
+        passwordChange ?? "changed",
+      );
       return { status: "signed_in", ...result };
     }
 
@@ -437,25 +476,42 @@ export class ClaimService {
     return { status: "signed_in", voter, firstTime: false };
   }
 
-  async #notifyPasswordChange(addresses: readonly string[]): Promise<void> {
+  /**
+   * Tell every address an account holds that its password was set, changed
+   * or removed (ADR-0052 decision 7). Called after the change commits. Best
+   * effort: a failed send is logged by class and code only, never the
+   * address, and never undoes or refuses the change.
+   */
+  async notifyPasswordChange(
+    addresses: readonly string[],
+    change: PasswordChange,
+  ): Promise<void> {
+    const { subject, body } = passwordNotice(change);
     await Promise.all(
       addresses.map(async (address) => {
         try {
-          await this.#mailer.sendAccountNotice(
-            address,
-            "Your Pulse password",
-            "A password was changed on your Pulse account. If this was not you, sign in with an emailed link from the sign-in page and remove it.",
-          );
+          await this.#mailer.sendAccountNotice(address, subject, body);
         } catch (error) {
           logFault(
             ({ fault }, message) => this.#log(message, fault),
             error,
-            "pulse: a password change notice could not be sent",
+            "pulse: a password notice could not be sent",
           );
         }
       }),
     );
   }
+}
+
+/**
+ * The non-secret hint that sends the client to "Choose a password" after the
+ * "Continue as" click (ADR-0052 decision 8). Nothing is stored for it and it
+ * grants nothing: the session the link gives is what the route checks.
+ */
+export function withPasswordHint(link: string): string {
+  const url = new URL(link);
+  url.searchParams.set("then", "password");
+  return url.toString();
 }
 
 function matchesBrowser(
