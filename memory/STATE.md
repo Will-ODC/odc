@@ -62,8 +62,12 @@ append (409 if the tail moved; the ledger holds no key), and an operator-signed
 embedded checker are now in #677. `POST /appends` still refuses registrations
 pending write-path implementation.
 
-**Identity and the signer are unstarted.** `services/identity/` holds only its
-README and CLAUDE.md; `services/signer/` does not exist yet.
+**Identity and the signer have docs, no code.** `services/identity/` holds only
+its README and CLAUDE.md; `services/signer/` holds README, CLAUDE.md and API.md
+(#787, `9696426`). ADR-0043 decision 5 (#802, `2168fa4`, 2026-12-09): a seal
+closes the whole open batch; above P = 10,000 ballots it is signed as k parts
+at one `ts`; the ledger draws the split, stores it before declaring, never
+redraws, and names parts `<seal_id>-<i>`; the signer stores P per seal.
 
 ## Next
 
@@ -85,9 +89,11 @@ are retained.
    wiring the append path. The embedded checker already verifies v2 (EV-26).
    Identity's private linkage and fresh proof-of-possession challenge remain
    on the identity service track.
-2. **ADR-0043 owes one line**: the ledger-chosen `seal_id` that makes a seal
-   call idempotent (in the ledger code, marked "ledger-proposed").
-3. **Signer lead** (`services/signer/`, creates its README and CLAUDE.md) and
+2. **Seals in parts** (ADR-0043 decision 5, #802, settles `seal_id`): #804
+   signer docs first, then #803 ledger (blocked by #804; needs mTLS only for
+   transport). #805: tooling warns when `ballot_batch_min` > P/2. The signer's
+   Sign must not be built before #804 lands.
+3. **Signer lead** (`services/signer/`, docs merged in #787) and
    **identity lead** (`services/identity/`). Open signer-API points from the
    ledger: refusal codes, a cheap "batch at minimum?" read, and when the signer
    durably records the batch position if the first call times out. ADR-0043
@@ -147,7 +153,8 @@ Optional, from ADR-0034 owed item 4: `docs/security/attacks/check-unknown-batchi
   (#320); vectors `116`-`134` in #327 (#321). TS sub-quadratic cost is
   follow-up #326.
 - ADR-0043 (registrar signer, v2 registration): #438, charter §10 #439, one-call
-  batch signing #443. Ledger wave 1: #444-#448; wave 2 append core/batching state #460, read API
+  batch signing #443; signer docs #787 (`9696426`); decision 5, seals in
+  parts, #802 (`2168fa4`). Ledger wave 1: #444-#448; wave 2 append core/batching state #460, read API
   #461, operator write path #462 and batcher #463 (2026-10-23).
 - Registration v2 (#677, `b555e59`, 2026-11-15): merged the contract, both
   independently built verifiers, the ledger checker and vectors `151`–`161`.

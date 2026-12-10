@@ -28,19 +28,20 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
 
 - **ODC core:** Phase 1. The ledger is built and wired, checked in CI by both
   verifiers. Registration v2 contracts and verification merged in #677.
-  Next: enable ledger registration writes. The signer and identity services
-  are still unbuilt. → `memory/STATE.md`
+  Next: enable ledger registration writes. Signer docs merged (#787);
+  ADR-0043 decision 5 (seals in parts) accepted in #802; next #804 (signer
+  docs for parts) then #803 (ledger). Signer and identity code are unbuilt. → `memory/STATE.md`
 - **Pulse:** Railway is chosen; pre-pilot code fixes are merged, no Railway
   deploy yet (operator's Railway setup, DNS and DEPLOY.md live checks remain).
   Pictures on main-page items (ADR-0049/0050) and #427 (thumbnails, excerpts)
   are merged. **Top priority: better sign-in, email + password first.**
-  ADR-0052 (password sign-in) is accepted (#758): steps 3, 4a, 4b, 4c and the
-  step 5 mockup are merged (#761, #765, #777, #781, #767); next 4d management,
-  then 6-7 web, 8 audit. Off in production (`PULSE_PASSWORD_SIGN_IN` unset).
+  ADR-0052 (password sign-in) is accepted (#758): steps 3, 4a, 4b, 4c, the
+  step 5 mockup and the step 6 screens are merged (#761, #765, #777, #781,
+  #767, #790); next 4d management, then 7 web, 8 audit. Off in production (`PULSE_PASSWORD_SIGN_IN` unset).
   ADR-0051 step 2 merged (#757).
   Anonymous or public-vote polls: ADR-0048 steps 1-4a merged, 4b waits on 4a
   being live. A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
-  an ADR-0050 amendment first. ODC core work resumed (operator, 2026-12-06); Claude orchestrates and reviews, Codex and Antigravity implement.
+  an ADR-0050 amendment first. ODC core work resumed (operator, 2026-12-06); Claude orchestrates and reviews; implementation splits about 50/50 Codex/Claude, ties to Codex, no Antigravity (operator, 2026-12-07).
   → `memory/pulse.md`
 - **Poll Agent:** Scaffolding workstream, `/poll` backlog skill, and MVP
   skeletons (PR 1). Design backlog in `memory/poll-agent-questions.md`.
