@@ -230,7 +230,19 @@ describe("Poll Agent Web UI", () => {
       await screen.findByRole("region", { name: "Live poll results" }),
     ).toBeTruthy();
     expect(screen.getByText("Your vote")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Switch" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Switch" })).toBeNull();
+
+    // Clicking another result row directly triggers selection and includes tally in aria-label.
+    await user.click(
+      screen.getByRole("button", {
+        name: "Switch vote to Night trail lighting, 0 votes (0%)",
+      }),
+    );
+    expect(
+      await screen.findByRole("region", {
+        name: "Confirm your categorized vote",
+      }),
+    ).toBeTruthy();
   });
 
   it("mounts LL-Lamb Embedded Chat Bridge with mode switcher when /api/embed/token is enabled", async () => {

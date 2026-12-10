@@ -39,13 +39,27 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
         tokenMints += 1;
         const body = JSON.parse(String(init?.body ?? "{}")) as {
           child_id?: string;
-          config?: { mode?: string; allowed_origins?: string[] };
+          config?: {
+            mode?: string;
+            allowed_origins?: string[];
+            allowed_models?: string[];
+            ui?: {
+              model_picker?: boolean;
+              voice?: boolean;
+              session_history?: boolean;
+            };
+          };
         };
         assert.equal(body.child_id, "child_abc");
         assert.equal(body.config?.mode, "bridge");
         assert.deepEqual(body.config?.allowed_origins, [
           "http://127.0.0.1:5174",
         ]);
+        // Without a pinned model, model_picker must not be false (LL-Lamb rejects with 422).
+        assert.equal(body.config?.allowed_models, undefined);
+        assert.equal(body.config?.ui?.model_picker, undefined);
+        assert.equal(body.config?.ui?.voice, false);
+        assert.equal(body.config?.ui?.session_history, false);
         return new Response(
           JSON.stringify({
             embed_token: `tok_${tokenMints}`,
@@ -107,6 +121,55 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
     } finally {
       await app.close();
     }
+  });
+
+  it("pins allowed_models and hides model_picker when pinnedModel is configured", async () => {
+    let capturedConfig: Record<string, unknown> | undefined;
+    globalThis.fetch = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/children")) {
+        return new Response(JSON.stringify({ id: "child_pinned" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/auth/embed-token")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          config?: Record<string, unknown>;
+        };
+        capturedConfig = body.config;
+        return new Response(
+          JSON.stringify({
+            embed_token: "tok_pinned",
+            expires_at: "2026-12-09T22:00:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const embed = new LlLambEmbedService({
+      apiKey: "server-secret",
+      baseUrl: "https://ll.lambapi.com",
+      appOrigin: "https://ll-lamb.com",
+      childAllowance: 1.0,
+      pinnedModel: "gemini-2.5-flash",
+    });
+    const result = await embed.mintBridgeToken({
+      voterId: "voter-pinned",
+      allowedOrigin: "http://127.0.0.1:5174",
+    });
+    assert.equal(result.embedToken, "tok_pinned");
+    assert.deepEqual(capturedConfig?.allowed_models, ["gemini-2.5-flash"]);
+    assert.deepEqual(capturedConfig?.ui, {
+      model_picker: false,
+      voice: false,
+      session_history: false,
+    });
   });
 
   it("returns 502 on upstream embed error and proxies /api/media/:fileId with nosniff + sandbox CSP", async () => {

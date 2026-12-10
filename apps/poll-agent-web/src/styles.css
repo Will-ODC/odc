@@ -865,7 +865,7 @@ body {
 .poll-card:focus-visible,
 .mode-pill:focus-visible,
 .btn:focus-visible,
-.switch-vote-btn:focus-visible {
+.result-row-selectable:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -884,7 +884,33 @@ body {
 }
 
 .result-row {
-  margin-bottom: 11px;
+  display: block;
+  width: calc(100% + 16px);
+  padding: 6px 8px;
+  margin: 0 -8px 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.result-row-selectable {
+  cursor: pointer;
+  transition:
+    background var(--ease),
+    border-color var(--ease);
+}
+
+.result-row-selectable:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border);
+}
+
+.result-row-selectable:disabled {
+  cursor: default;
+  opacity: 0.65;
 }
 
 .result-meta {
@@ -904,27 +930,8 @@ body {
   color: var(--text-muted);
 }
 
-.switch-vote-btn {
-  border: 1px solid var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent);
-  border-radius: 999px;
-  padding: 2px 9px;
-  font: inherit;
-  font-size: 0.72rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    background var(--ease),
-    color var(--ease);
-}
-
-.switch-vote-btn:hover:not(:disabled) {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
 .result-bar-track {
+  display: block;
   height: 6px;
   background: var(--surface-muted);
   border-radius: 999px;
@@ -932,6 +939,7 @@ body {
 }
 
 .result-bar-fill {
+  display: block;
   height: 100%;
   background: var(--accent);
   border-radius: 999px;
@@ -1116,7 +1124,7 @@ body {
   .search-input,
   .mode-pill,
   .btn,
-  .switch-vote-btn,
+  .result-row-selectable,
   .composer-box {
     transition: none;
   }

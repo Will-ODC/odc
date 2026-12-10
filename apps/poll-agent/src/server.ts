@@ -158,7 +158,9 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         allowedOrigin: candidateOrigin,
       });
       return { enabled: true, ...minted };
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "unknown error";
+      console.error(`[poll-agent] embed token mint failed: ${detail}`);
       return reply
         .code(502)
         .send({ error: "Could not initialize embedded LL-Lamb chat" });
