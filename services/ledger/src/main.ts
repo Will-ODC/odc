@@ -1,6 +1,7 @@
 import { createBatcher } from "./batching/batcher.js";
 import { createSignerClient } from "./clients/signer.js";
 import { serverConfig } from "./config.js";
+import { expiryWarning } from "./tls/config.js";
 import { createPool } from "./db/events.js";
 import { Ledger } from "./ledger.js";
 import { buildServers } from "./server/index.js";
@@ -11,6 +12,15 @@ import { buildServers } from "./server/index.js";
  */
 async function main(): Promise<void> {
   const config = serverConfig();
+  for (const w of config.tls.warnings) console.error(`ledger tls: ${w}`);
+  // ADR-0053 decision 8: one warning a day within 21 days of expiry.
+  const warnExpiry = (): void => {
+    const w = expiryWarning(config.tls.notAfterMs, Date.now());
+    if (w !== null) console.error(`ledger tls: ${w}`);
+  };
+  warnExpiry();
+  const expiryTimer = setInterval(warnExpiry, 24 * 60 * 60 * 1000);
+  expiryTimer.unref();
   const pool = createPool(config.databaseUrl);
   const ledger = await Ledger.open(pool);
   if (ledger.notValid !== null) {
@@ -34,6 +44,7 @@ async function main(): Promise<void> {
   const { publicApp, internalApp } = buildServers({
     ledger,
     pool,
+    tls: config.tls,
     closeIssue: valid ? (id) => batcher.closeIssue(id) : undefined,
     batchPending: () => batcher.signPending(),
     logger: true,
@@ -48,6 +59,7 @@ async function main(): Promise<void> {
 
   const stop = async (): Promise<void> => {
     // Stop taking requests first, then let the batcher finish its step.
+    clearInterval(expiryTimer);
     await Promise.allSettled([publicApp.close(), internalApp.close()]);
     await batcher.stop();
     await pool.end();

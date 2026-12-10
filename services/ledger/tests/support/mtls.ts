@@ -1,12 +1,14 @@
 // The published mutual-TLS test set (tools/service-certs/test/, ADR-0053
-// decision 9), read as data files by path, and openssl-minted certificates
-// the set must not hold. No source is imported from tools/.
+// decision 9), read as data files by path, and an HTTPS client that presents
+// one of its certificates. No source is imported from tools/.
 import { X509Certificate } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { request } from "node:https";
 import { fileURLToPath } from "node:url";
+import { tlsConfig, type TlsConfig } from "../../src/tls/config.js";
 import { fingerprint } from "../../src/tls/identity.js";
 
 /** Compiled to dist/tests/support/, five levels below the repository root. */
@@ -37,6 +39,23 @@ export function tlsEnv(over: Env = {}): Env {
   };
 }
 
+export function testTls(over: Env = {}): TlsConfig {
+  return tlsConfig(tlsEnv(over));
+}
+
+/**
+ * A client certificate: a test-set name (`<name>.cert.pem`), PEM text made by
+ * `mint`, or none.
+ */
+export type As = string | null | { cert: string; key: string };
+
+/** Client TLS options presenting `as`. */
+export function clientCert(as: As): { cert?: string; key?: string } {
+  if (as === null) return {};
+  if (typeof as !== "string") return as;
+  return { cert: pem(`${as}.cert.pem`), key: pem(`${as}.key.pem`) };
+}
+
 /**
  * Runs openssl commands (space-separated words; none contains a space) in a
  * fresh temporary directory, whose path is `$D` in each command and which is
@@ -59,3 +78,51 @@ export function mint(commands: string[], outputs: string[]): string[] {
 /** openssl's self-signed or CA-issued P-256 certificate request prefix. */
 export const REQ =
   "req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes";
+
+export interface CallInit {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  /** Default `operator`. */
+  as?: As;
+}
+
+/**
+ * One HTTPS request over a fresh connection, presenting `as`'s certificate.
+ * The server is accepted only if it chains to the test CA and its single URI
+ * SAN is spiffe://odc-test/ledger (ADR-0053 decision 7; it has no DNS SAN, so
+ * the hostname check is replaced, not disabled). Rejects when the connection
+ * fails with no HTTP response.
+ */
+export function call(url: string, init: CallInit = {}): Promise<Response> {
+  const as = init.as === undefined ? "operator" : init.as;
+  return new Promise((resolve, reject) => {
+    const req = request(
+      url,
+      {
+        method: init.method ?? "GET",
+        headers: init.headers ?? {},
+        agent: false,
+        ca: pem("ca.cert.pem"),
+        ...clientCert(as),
+        checkServerIdentity: (_host, cert) =>
+          cert.subjectaltname === "URI:spiffe://odc-test/ledger"
+            ? undefined
+            : new Error("server is not spiffe://odc-test/ledger"),
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("error", reject);
+        res.on("end", () => {
+          const type = res.headers["content-type"] ?? "";
+          const headers = { "content-type": type };
+          const status = res.statusCode ?? 0;
+          resolve(new Response(Buffer.concat(chunks), { status, headers }));
+        });
+      },
+    );
+    req.on("error", reject);
+    req.end(init.body);
+  });
+}

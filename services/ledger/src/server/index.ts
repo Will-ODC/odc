@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import type { Ledger } from "../ledger.js";
+import type { TlsConfig } from "../tls/config.js";
 import type { ServerLogger } from "./http.js";
 import { buildInternalApp, type CloseIssue } from "./internal.js";
 import { buildPublicApp } from "./public.js";
@@ -11,6 +12,8 @@ export { buildPublicApp } from "./public.js";
 export interface ServerDeps {
   ledger: Ledger;
   pool: Pool;
+  /** The internal port's mutual TLS (ADR-0053). */
+  tls: TlsConfig;
   closeIssue?: CloseIssue | undefined;
   batchPending?: (() => Promise<boolean>) | undefined;
   clock?: () => number;
@@ -27,6 +30,7 @@ export function buildServers(deps: ServerDeps): {
     publicApp: buildPublicApp({ pool: deps.pool, logger }),
     internalApp: buildInternalApp({
       ledger: deps.ledger,
+      tls: deps.tls,
       closeIssue: deps.closeIssue,
       batchPending: deps.batchPending,
       clock: deps.clock ?? Date.now,

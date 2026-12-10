@@ -1,13 +1,16 @@
 import type { FastifyInstance } from "fastify";
+import { Server as TlsServer } from "node:tls";
 import type { Event, UnhashedEvent } from "../../src/chain/index.js";
 import type { Ledger } from "../../src/ledger.js";
+import { call, type As } from "../support/mtls.js";
 
-/** Listens on an ephemeral loopback port and returns its base URL. */
+/** Listens on an ephemeral loopback port and returns its base URL (https for the internal port). */
 export async function listen(app: FastifyInstance): Promise<string> {
   await app.listen({ port: 0, host: "127.0.0.1" });
   const addr = app.server.address();
   if (addr === null || typeof addr === "string") throw new Error("no port");
-  return `http://127.0.0.1:${addr.port}`;
+  const scheme = app.server instanceof TlsServer ? "https" : "http";
+  return `${scheme}://127.0.0.1:${addr.port}`;
 }
 
 /** Runs `fn` with each app listening, and closes them all afterwards. */
@@ -47,10 +50,18 @@ export async function getBytes(url: string): Promise<Buffer> {
   return Buffer.from(await res.arrayBuffer());
 }
 
-export async function postJson(url: string, body: unknown): Promise<Response> {
-  return fetch(url, {
+/** POSTs JSON; to an https (internal) URL as `as`, by default `operator`. */
+export async function postJson(
+  url: string,
+  body: unknown,
+  as: As = "operator",
+): Promise<Response> {
+  const init = {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: typeof body === "string" ? body : JSON.stringify(body),
-  });
+  };
+  return url.startsWith("https:")
+    ? call(url, { ...init, as })
+    : fetch(url, init);
 }

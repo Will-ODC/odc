@@ -7,6 +7,7 @@ import { buildInternalApp } from "../../src/server/internal.js";
 import { buildPublicApp } from "../../src/server/public.js";
 import type { ServerLogger } from "../../src/server/http.js";
 import { TestChain } from "../chain/support/builders.js";
+import { call, testTls } from "../support/mtls.js";
 import { serving, unhashed } from "./harness.js";
 
 /**
@@ -126,7 +127,8 @@ const ports: readonly Port[] = [
   },
   {
     name: "internal",
-    build: (logger) => buildInternalApp({ ledger: failingLedger(), logger }),
+    build: (logger) =>
+      buildInternalApp({ ledger: failingLedger(), tls: testTls(), logger }),
     cases: [
       {
         name: "an_unknown_path_is_404_not_found",
@@ -198,7 +200,9 @@ for (const port of ports) {
     test(`${port.name}_port_${c.name}`, async () => {
       const { logger, lines } = capture();
       await serving([port.build(logger)], async ([base]) => {
-        const res = await fetch(`${base}${c.path}`, {
+        // The internal port is mutual TLS: the operator's certificate.
+        const send = port.name === "internal" ? call : fetch;
+        const res = await send(`${base}${c.path}`, {
           method: c.method,
           ...(c.contentType === undefined
             ? {}
