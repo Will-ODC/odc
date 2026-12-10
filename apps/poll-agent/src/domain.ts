@@ -1,4 +1,12 @@
 import { randomUUID } from "node:crypto";
+import {
+  getVoteMethod,
+  type MethodParams,
+  type MethodResults,
+  type ResultOptionSummary,
+  type VotePair,
+  type VotingMethodName,
+} from "./voting-methods.js";
 
 export interface PollOption {
   id: string;
@@ -11,6 +19,8 @@ export interface Poll {
   id: string;
   title: string;
   prompt: string;
+  method: VotingMethodName;
+  methodParams?: MethodParams | undefined;
   options: PollOption[];
 }
 
@@ -54,13 +64,17 @@ export interface PollSession {
   messages: ChatMessage[];
   proposal: Proposal | null;
   recordedOptionId: string | null;
+  recordedBallot: VotePair[] | null;
   usage: UsageStats;
 }
 
 export interface PollResults {
   pollId: string;
+  method: VotingMethodName;
+  methodParams?: MethodParams | undefined;
   totalVotes: number;
-  counts: Array<{ optionId: string; label: string; count: number }>;
+  counts: ResultOptionSummary[];
+  methodResults: MethodResults;
 }
 
 export interface TrendingTheme {
@@ -117,6 +131,7 @@ export const SEEDED_POLLS: Poll[] = [
     title: "Riverside Park Upgrade",
     prompt:
       "What improvement should we fund first at Riverside Park? Share what matters most to you in your own words.",
+    method: "single",
     options: [
       {
         id: "playground",
@@ -177,7 +192,8 @@ export const SEEDED_POLLS: Poll[] = [
     id: "meeting-format",
     title: "Monthly Community Meetings",
     prompt:
-      "How should our monthly community meetings run so you can actually participate? Tell me what works best for you.",
+      "Which monthly community meeting formats work for you? Pick every option you'd attend.",
+    method: "approval",
     options: [
       {
         id: "in-person",
@@ -234,7 +250,8 @@ export const SEEDED_POLLS: Poll[] = [
     id: "transit-priority",
     title: "Local Transit Priority",
     prompt:
-      "Which local transit upgrade would improve your daily commute most? Describe what slows you down or what you want fixed.",
+      "Rank the local transit upgrades that would improve your daily commute most, starting with your top choice.",
+    method: "ranked",
     options: [
       {
         id: "bus-freq",
@@ -287,17 +304,55 @@ export const SEEDED_POLLS: Poll[] = [
       },
     ],
   },
+  {
+    id: "park-satisfaction",
+    title: "Neighborhood Amenities Check-In",
+    prompt:
+      "Rate how well each neighborhood amenity serves you today on a 1–5 scale (1 = needs work, 5 = great).",
+    method: "score",
+    methodParams: {
+      minScore: 1,
+      maxScore: 5,
+      displayHint: "rating_scale",
+    },
+    options: [
+      {
+        id: "trails",
+        label: "Walking & bike trails",
+        description: "Condition, lighting, and connectivity of local paths.",
+        keywords: ["trail", "trails", "walk", "walking", "path", "bike"],
+      },
+      {
+        id: "parks",
+        label: "Parks & green space",
+        description: "Maintenance, seating, shade, and play areas.",
+        keywords: ["park", "parks", "green", "tree", "trees", "shade"],
+      },
+      {
+        id: "library",
+        label: "Library & community rooms",
+        description: "Hours, programming, and bookable meeting space.",
+        keywords: ["library", "books", "room", "rooms", "center", "hours"],
+      },
+    ],
+  },
 ];
 
 export class InMemoryPollStore {
   private readonly polls = new Map<string, Poll>();
   private readonly sessions = new Map<string, PollSession>();
-  // Map<pollId, Map<voterId, optionId>> — one vote per voter per poll.
-  private readonly votes = new Map<string, Map<string, string>>();
+  // Map<pollId, Map<voterId, VotePair[]>> — one ADR-0021 ballot per voter per poll.
+  private readonly votes = new Map<string, Map<string, VotePair[]>>();
 
   constructor(initialPolls: Poll[] = SEEDED_POLLS) {
     for (const poll of initialPolls) {
-      this.polls.set(poll.id, poll);
+      this.polls.set(poll.id, {
+        ...poll,
+        options: poll.options.map((opt) => ({
+          ...opt,
+          keywords: [...opt.keywords],
+        })),
+      });
       this.votes.set(poll.id, new Map());
     }
   }
@@ -356,14 +411,18 @@ export class InMemoryPollStore {
   ): { totalVotes: number; themes: TrendingTheme[] } | undefined {
     const poll = this.polls.get(pollId);
     if (!poll) return undefined;
-    const pollVotes = this.votes.get(poll.id) ?? new Map<string, string>();
-    const tally = new Map<string, number>();
-    for (const opt of poll.options) tally.set(opt.id, 0);
-    for (const optionId of pollVotes.values()) {
-      tally.set(optionId, (tally.get(optionId) ?? 0) + 1);
-    }
+    const methodSpec = getVoteMethod(poll.method);
+    const pollVotes = this.votes.get(poll.id) ?? new Map<string, VotePair[]>();
+    const tally = methodSpec
+      ? methodSpec.tally(
+          Array.from(pollVotes.values()),
+          poll.options,
+          poll.methodParams,
+        )
+      : undefined;
+    const weights = tally?.rankWeights ?? new Map<string, number>();
     const sorted = [...poll.options].sort((a, b) => {
-      const diff = (tally.get(b.id) ?? 0) - (tally.get(a.id) ?? 0);
+      const diff = (weights.get(b.id) ?? 0) - (weights.get(a.id) ?? 0);
       if (diff !== 0) return diff;
       if (a.id === "other" && b.id !== "other") return 1;
       if (b.id === "other" && a.id !== "other") return -1;
@@ -404,6 +463,7 @@ export class InMemoryPollStore {
       ],
       proposal: null,
       recordedOptionId: null,
+      recordedBallot: null,
       usage: {
         inputTokens: 0,
         outputTokens: 0,
@@ -419,52 +479,80 @@ export class InMemoryPollStore {
     return this.sessions.get(sessionId);
   }
 
-  recordVote(sessionId: string, optionId: string): PollSession {
+  getVoterBallot(pollId: string, voterId: string): VotePair[] | null {
+    const ballot = this.votes.get(pollId)?.get(voterId);
+    return ballot ? ballot.map((pair) => ({ ...pair })) : null;
+  }
+
+  recordBallot(sessionId: string, pairs: VotePair[]): PollSession {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error("Session not found");
     const poll = this.polls.get(session.pollId);
     if (!poll) throw new Error("Poll not found");
 
-    const option = poll.options.find((opt) => opt.id === optionId);
-    if (!option) {
-      throw new Error(`Invalid option "${optionId}" for poll "${poll.id}"`);
+    const methodSpec = getVoteMethod(poll.method);
+    if (!methodSpec) {
+      throw new Error(`Unsupported voting method "${poll.method}"`);
+    }
+    const validation = methodSpec.validate(
+      pairs,
+      poll.options,
+      poll.methodParams,
+    );
+    if (!validation.ok) {
+      throw new Error(validation.error);
     }
 
-    const pollVotes = this.votes.get(poll.id) ?? new Map<string, string>();
-    pollVotes.set(session.voterId, option.id);
+    const pollVotes = this.votes.get(poll.id) ?? new Map<string, VotePair[]>();
+    pollVotes.set(session.voterId, validation.pairs);
     this.votes.set(poll.id, pollVotes);
 
-    session.recordedOptionId = option.id;
+    const primaryOptionId = validation.pairs[0]?.optionId ?? null;
+    const labels = validation.pairs
+      .map((p) => poll.options.find((opt) => opt.id === p.optionId)?.label)
+      .filter((l): l is string => Boolean(l));
+
+    session.recordedOptionId = primaryOptionId;
+    session.recordedBallot = validation.pairs.map((pair) => ({ ...pair }));
     session.state = "recorded";
     session.proposal = null;
     // Active MVP default (Q-015): discard raw free-form transcript on record.
+    const summaryLabel =
+      labels.length === 1 ? `"${labels[0]}"` : labels.join(", ");
     session.messages = [
       {
         role: "assistant",
-        content: `Vote recorded under "${option.label}". Your chat text was discarded and only your category choice was counted.`,
+        content: `Vote recorded under ${summaryLabel}. Your chat text was discarded and only your ballot was counted.`,
         createdAt: new Date().toISOString(),
       },
     ];
     return session;
   }
 
+  recordVote(sessionId: string, optionId: string): PollSession {
+    return this.recordBallot(sessionId, [{ optionId, value: 1 }]);
+  }
+
   getResults(pollId: string): PollResults | undefined {
     const poll = this.polls.get(pollId);
     if (!poll) return undefined;
-    const pollVotes = this.votes.get(poll.id) ?? new Map<string, string>();
-    const tally = new Map<string, number>();
-    for (const opt of poll.options) tally.set(opt.id, 0);
-    for (const optionId of pollVotes.values()) {
-      tally.set(optionId, (tally.get(optionId) ?? 0) + 1);
+    const methodSpec = getVoteMethod(poll.method);
+    if (!methodSpec) {
+      throw new Error(`Unsupported voting method "${poll.method}"`);
     }
+    const pollVotes = this.votes.get(poll.id) ?? new Map<string, VotePair[]>();
+    const computed = methodSpec.tally(
+      Array.from(pollVotes.values()),
+      poll.options,
+      poll.methodParams,
+    );
     return {
       pollId: poll.id,
-      totalVotes: pollVotes.size,
-      counts: poll.options.map((opt) => ({
-        optionId: opt.id,
-        label: opt.label,
-        count: tally.get(opt.id) ?? 0,
-      })),
+      method: poll.method,
+      ...(poll.methodParams ? { methodParams: poll.methodParams } : {}),
+      totalVotes: computed.totalVotes,
+      counts: computed.counts,
+      methodResults: computed.methodResults,
     };
   }
 }
