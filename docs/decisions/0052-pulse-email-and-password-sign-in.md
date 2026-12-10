@@ -6,7 +6,11 @@
   2026-12-05 matching that code (N2's cost per refusal, decision 4's fold
   order, S6's refund in decisions 6 and 14, decision 9's fixed windows), no
   decision changed; amended 2026-12-05 (#777): confirmation no longer clears
-  the signup cookie, with a matching 4b test in decision 14
+  the signup cookie, with a matching 4b test in decision 14; wording
+  follow-up 2026-12-09 (step 4d, carried from the #777 review): the
+  existing-account email names "the device and browser you signed up on"
+  (decision 5) and the removal notice gives advice that fits a removal
+  (decision 7), no decision changed
 - **Date:** 2026-11-30
 - **Phase:** 0 (pulse workstream, charter-exempt; no ticket, a planned step)
 - **Builds on:** ADR-0051 (credential kinds, levels, recent sign-in, Disconnect,
@@ -287,8 +291,8 @@ Facts that shape this ADR:
        at most 15 minutes after sign-up.
    - **An address that already has an account**: the form still answers
      "Check your email", and the email says "You already have a Pulse
-     account. Open this link on this device to sign in and set the password
-     you just chose." Confirmed in the same browser, the password is saved as
+     account. Open this link on the device and browser you signed up on to
+     sign in and set the password you just chose." Confirmed in the same browser, the password is saved as
      a change (decision 7: generation advanced keeping this session's issue
      time, notice sent). Opened elsewhere it is refused as above.
    - **The owner's address**: confirmed in the same browser, the person is
@@ -371,8 +375,11 @@ Facts that shape this ADR:
      first password saved when a new account is confirmed advances nothing:
      there is no other session.
    - Each change to an existing account sends a notice ("A password was set /
-     changed / removed on your Pulse account. If this was not you, sign in
-     with an emailed link from the sign-in page and remove it.") to every
+     changed on your Pulse account. If this was not you, sign in with an
+     emailed link from the sign-in page and remove it."; for a removal, "A
+     password was removed from your Pulse account. If this was not you, sign
+     in with an emailed link from the sign-in page, then sign out, which signs
+     you out on every device.") to every
      `email` credential the account holds, after commit, best effort, faults
      through `logFault` as class and code only. A brand-new account gets no
      notice; its confirm email was the notice.

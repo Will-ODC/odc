@@ -94,6 +94,48 @@ test("its_server_confirms_a_vote_cast_while_signed_in", async () => {
   await app.close();
 });
 
+test("its_reset_link_carries_the_password_hint_and_the_owner_is_flagged", async () => {
+  // ADR-0052 step 4d wiring: the dev server passes the owner to /api/me and
+  // builds the fallback link the client opens "Choose a password" from.
+  const { app, mailer } = await buildDevServer(
+    devConfig({
+      PULSE_PASSWORD_SIGN_IN: "on",
+      PULSE_OWNER_EMAIL: "owner@example.test",
+    }),
+  );
+  try {
+    const signIn = async (email: string) => {
+      await app.inject({
+        method: "POST",
+        url: "/api/sign-in",
+        payload: { email, intent: "reset" },
+      });
+      const link = new URL(mailer.lastTo(email)?.body ?? "");
+      const redeemed = await app.inject({
+        method: "POST",
+        url: "/api/sign-in/redeem",
+        payload: { token: link.searchParams.get("token") },
+      });
+      const session = redeemed.cookies.find((c) => c.name === "pulse_session");
+      const me = await app.inject({
+        url: "/api/me",
+        headers: { cookie: `pulse_session=${session?.value as string}` },
+      });
+      return { link, me: me.json() };
+    };
+    const jo = await signIn("jo@example.test");
+    assert.equal(jo.link.pathname, "/sign-in");
+    assert.equal(jo.link.searchParams.get("then"), "password");
+    assert.equal(jo.me.owner, false);
+    assert.equal(jo.me.hasPassword, false);
+    const owner = await signIn("owner@example.test");
+    assert.equal(owner.link.searchParams.get("then"), null);
+    assert.equal(owner.me.owner, true);
+  } finally {
+    await app.close();
+  }
+});
+
 test("refuses to start anywhere but development, secret or no secret", () => {
   // Not only "production, and only when the secret is missing": a real secret
   // would not make the cookie Secure, and staging is not development either.

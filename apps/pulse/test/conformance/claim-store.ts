@@ -104,6 +104,33 @@ export function claimStoreConformance(
         });
       }
 
+      for (const held of [false, true]) {
+        test(`confirming_a_signup_for_an_existing_account_${held ? "with" : "without"}_a_password_says_${held ? "changed" : "set"}`, async (t) => {
+          const { claims, voters } = await make(() => AT, t);
+          const pending = claim({
+            community: null,
+            pendingPassword: { hash: PASSWORD.hash, binding: "cookie-hash" },
+          });
+          const voter = account(pending);
+          await voters.create(
+            voter,
+            { kind: "email", value: pending.subject, verifiedAt: AT },
+            held ? { hash: "older", setAt: AT } : undefined,
+          );
+          await insertClaim(claims, pending);
+          const confirmed = await claims.confirmSignup(
+            pending,
+            voter,
+            PASSWORD,
+          );
+          assert.equal(confirmed?.password, "saved");
+          assert.equal(confirmed.passwordChange, held ? "changed" : "set");
+          assert.deepEqual(confirmed.noticeAddresses, [pending.subject]);
+          assert.equal(confirmed.voter.sessionGeneration, 1);
+          assert.deepEqual(await voters.getPassword(voter.id), PASSWORD);
+        });
+      }
+
       test("confirm_signup_leaves_an_ordinary_link_unspent", async (t) => {
         const store = await fresh(t);
         const pending = claim({ community: null });

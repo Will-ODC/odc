@@ -10,11 +10,11 @@
  * detail; this file is the only thing in pulse that knows the word "Resend".
  */
 import {
+  claimMailText,
   MailRejectedError,
   MailSendError,
-  SIGNUP_MAIL_TEXT,
+  type ClaimMail,
   type Mailer,
-  type SignupMail,
 } from "./mailer.js";
 
 const RESEND_ENDPOINT = "https://api.resend.com/emails";
@@ -99,18 +99,13 @@ export class ResendMailer implements Mailer {
   async sendClaimLink(
     to: string,
     link: string,
-    signup?: SignupMail,
+    kind?: ClaimMail,
   ): Promise<void> {
     const safeLink = escapeHtml(link);
-    const intro = signup
-      ? SIGNUP_MAIL_TEXT[signup]
-      : "Here is your link to sign in to pulse.";
-    const action = signup === "new" ? "Confirm your account" : "Sign in";
+    const { subject, intro, action } = claimMailText(kind);
     await this.#send({
       to,
-      subject: signup
-        ? "Confirm your Pulse sign-up"
-        : "Your sign-in link for pulse",
+      subject,
       // The link is repeated as text under the button on purpose: a mail client
       // that strips the anchor, or a person forwarding this to the device they
       // actually read on, still has something to work with.

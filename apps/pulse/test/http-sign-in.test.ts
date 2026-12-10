@@ -319,6 +319,8 @@ test("an_address_no_community_claims_gets_a_link_and_signs_in_with_community_nul
   assert.equal(me.statusCode, 200);
   assert.deepEqual(me.json(), {
     voter: { id: voter.id, email: "someone@gmail.com", community: null },
+    hasPassword: false,
+    owner: false,
   });
 });
 

@@ -1,10 +1,74 @@
-export type SignupMail = "new" | "existing";
+/** Which emailed link this is: sign-up confirmations and the reset fallback. */
+export type ClaimMail = "new" | "existing" | "reset";
+export type SignupMail = Exclude<ClaimMail, "reset">;
 
-export const SIGNUP_MAIL_TEXT: Readonly<Record<SignupMail, string>> = {
-  new: "Open this link on the device and browser you signed up on to confirm your account.",
-  existing:
-    "You already have a Pulse account. Open this link on this device to sign in and set the password you just chose.",
+export interface ClaimMailText {
+  subject: string;
+  /** The first line of the email. */
+  intro: string;
+  /** The button's words. */
+  action: string;
+}
+
+/**
+ * The words of every emailed link, shared by every `Mailer` so the console
+ * and the provider always say the same thing.
+ */
+export const CLAIM_MAIL_TEXT: Readonly<
+  Record<ClaimMail | "sign_in", ClaimMailText>
+> = {
+  sign_in: {
+    subject: "Your sign-in link for Pulse",
+    intro: "Here is your link to sign in to Pulse.",
+    action: "Sign in",
+  },
+  new: {
+    subject: "Confirm your Pulse sign-up",
+    intro:
+      "Open this link on the device and browser you signed up on to confirm your account.",
+    action: "Confirm your account",
+  },
+  existing: {
+    subject: "Confirm your Pulse sign-up",
+    intro:
+      "You already have a Pulse account. Open this link on the device and browser you signed up on to sign in and set the password you just chose.",
+    action: "Sign in",
+  },
+  reset: {
+    subject: "Your sign-in link for Pulse",
+    intro: "Use this link to sign in and choose a password.",
+    action: "Sign in",
+  },
 };
+
+export function claimMailText(kind?: ClaimMail): ClaimMailText {
+  return CLAIM_MAIL_TEXT[kind ?? "sign_in"];
+}
+
+export type PasswordChange = "set" | "changed" | "removed";
+
+/**
+ * The notice sent to every address an account holds after its password is
+ * set, changed or removed (ADR-0052 decision 7). It names what happened. For
+ * set and changed, removing the password through an emailed-link sign-in
+ * also ends every other session; after a removal there is nothing to remove,
+ * so the advice is to sign out, which ends the session on every device.
+ */
+export function passwordNotice(change: PasswordChange): {
+  subject: string;
+  body: string;
+} {
+  const subject = "Your Pulse password";
+  if (change === "removed")
+    return {
+      subject,
+      body: "A password was removed from your Pulse account. If this was not you, sign in with an emailed link from the sign-in page, then sign out, which signs you out on every device.",
+    };
+  return {
+    subject,
+    body: `A password was ${change} on your Pulse account. If this was not you, sign in with an emailed link from the sign-in page and remove it.`,
+  };
+}
 
 /**
  * Sending email. One interface, so the provider is a deployment detail rather
@@ -14,7 +78,7 @@ export const SIGNUP_MAIL_TEXT: Readonly<Record<SignupMail, string>> = {
  */
 export interface Mailer {
   /** The magic link. `link` is the full URL the person clicks. */
-  sendClaimLink(to: string, link: string, signup?: SignupMail): Promise<void>;
+  sendClaimLink(to: string, link: string, kind?: ClaimMail): Promise<void>;
   sendAccountNotice(to: string, subject: string, body: string): Promise<void>;
   /** What came of the vote they took part in. Only ever to people opted in. */
   sendProofOfAction(to: string, subject: string, body: string): Promise<void>;
@@ -85,18 +149,11 @@ export class ConsoleMailer implements Mailer {
   async sendClaimLink(
     to: string,
     link: string,
-    signup?: SignupMail,
+    kind?: ClaimMail,
   ): Promise<void> {
-    const subject = signup && SIGNUP_MAIL_TEXT[signup];
-    this.sent.push({
-      kind: "claim-link",
-      to,
-      body: link,
-      ...(subject && { subject }),
-    });
-    this.#log(
-      `\n  pulse — ${subject ?? "sign-in link"} for ${to}\n  ${link}\n`,
-    );
+    const { subject, intro } = claimMailText(kind);
+    this.sent.push({ kind: "claim-link", to, subject, intro, body: link });
+    this.#log(`\n  pulse — "${subject}" for ${to}\n  ${link}\n`);
   }
 
   async sendAccountNotice(
@@ -127,5 +184,7 @@ export interface SentMessage {
   kind: "claim-link" | "proof-of-action" | "account-notice";
   to: string;
   subject?: string;
+  /** A claim link's first line, as the provider's email would open. */
+  intro?: string;
   body: string;
 }

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MailRejectedError, MailSendError } from "../src/identity/mailer.js";
+import {
+  claimMailText,
+  ConsoleMailer,
+  MailRejectedError,
+  MailSendError,
+} from "../src/identity/mailer.js";
 import {
   DEFAULT_TIMEOUT_MS,
   ResendMailer,
@@ -77,8 +82,9 @@ test("a_signup_link_uses_same_device_copy_in_both_mail_parts", async () => {
     ],
     [
       "existing",
-      "You already have a Pulse account. Open this link on this device to sign in and set the password you just chose.",
+      "You already have a Pulse account. Open this link on the device and browser you signed up on to sign in and set the password you just chose.",
     ],
+    ["reset", "Use this link to sign in and choose a password."],
   ] as const) {
     const h = setup();
     await h.mailer.sendClaimLink("ada@pulse.test", link, signup);
@@ -86,7 +92,30 @@ test("a_signup_link_uses_same_device_copy_in_both_mail_parts", async () => {
       const body = String(h.only().body[part]);
       assert.ok(body.includes(sentence));
       assert.ok(body.includes(link));
+      assert.equal(body.includes("this device"), false);
     }
+  }
+});
+
+test("every_claim_email_has_the_same_subject_and_opening_line_on_the_console_and_resend", async () => {
+  // The console is what development and the dev mailbox show; it must say
+  // what Resend sends, and both capitalise Pulse.
+  const link = "https://pulse.test/sign-in?token=abc";
+  for (const kind of [undefined, "new", "existing", "reset"] as const) {
+    const h = setup();
+    const console = new ConsoleMailer(() => {});
+    await h.mailer.sendClaimLink("ada@pulse.test", link, kind);
+    await console.sendClaimLink("ada@pulse.test", link, kind);
+    const sent = console.lastTo("ada@pulse.test");
+    const text = claimMailText(kind);
+    assert.equal(h.only().body["subject"], text.subject);
+    assert.equal(sent?.subject, text.subject);
+    assert.equal(sent?.intro, text.intro);
+    assert.equal(sent?.body, link);
+    assert.ok(String(h.only().body["text"]).startsWith(text.intro));
+    assert.ok(String(h.only().body["html"]).includes(`>${text.action}</a>`));
+    for (const words of [text.subject, text.intro])
+      assert.equal(/\bpulse\b/.test(words), false, words);
   }
 });
 
