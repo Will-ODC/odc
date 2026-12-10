@@ -29,6 +29,18 @@ const SelectOptionBodySchema = z.object({
   optionId: z.string().trim().min(1).max(80),
 });
 
+const BallotBodySchema = z.object({
+  pairs: z
+    .array(
+      z.object({
+        optionId: z.string().trim().min(1).max(80),
+        value: z.number().int(),
+      }),
+    )
+    .min(1)
+    .max(100),
+});
+
 const VOTER_COOKIE = "poll_voter_id";
 
 function parseCookies(header: string | undefined): Record<string, string> {
@@ -90,6 +102,7 @@ function toPublicSession(session: PollSession) {
     messages: session.messages,
     proposal: session.proposal,
     recordedOptionId: session.recordedOptionId,
+    recordedBallot: session.recordedBallot,
   };
 }
 
@@ -175,6 +188,8 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           id: p.id,
           title: p.title,
           prompt: p.prompt,
+          method: p.method,
+          ...(p.methodParams ? { methodParams: p.methodParams } : {}),
           optionCount: p.options.length,
           totalVotes: trending?.totalVotes ?? 0,
           themes: trending?.themes ?? [],
@@ -488,6 +503,57 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       };
       session.state = "confirming";
       return { session: toPublicSession(session), results: null };
+    },
+  );
+
+  app.post<{ Params: { sessionId: string } }>(
+    "/api/sessions/:sessionId/ballot",
+    async (req, reply) => {
+      const session = store.getSession(req.params.sessionId);
+      if (!session) {
+        return reply.code(404).send({ error: "Session not found" });
+      }
+      if (readCallerVoterId(req, allowHeaderVoterId) !== session.voterId) {
+        return reply.code(403).send({ error: "Forbidden" });
+      }
+      if (inFlightSessions.has(session.id)) {
+        return reply
+          .code(409)
+          .send({ error: "Another message is already in progress" });
+      }
+      const parsed = BallotBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({
+          error: "Ballot must include at least one { optionId, value } pair",
+        });
+      }
+      try {
+        const updated = store.recordBallot(session.id, parsed.data.pairs);
+        const results = store.getResults(session.pollId);
+        const trending = store.getTrendingThemes(session.pollId);
+        return {
+          session: toPublicSession(updated),
+          results,
+          themes: trending?.themes ?? [],
+        };
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Invalid ballot for this poll";
+        return reply.code(400).send({ error: message });
+      }
+    },
+  );
+
+  app.get<{ Params: { pollId: string } }>(
+    "/api/polls/:pollId/my-vote",
+    async (req, reply) => {
+      const poll = store.getPoll(req.params.pollId);
+      if (!poll) {
+        return reply.code(404).send({ error: "Poll not found" });
+      }
+      const voterId = readCallerVoterId(req, allowHeaderVoterId);
+      const ballot = voterId ? store.getVoterBallot(poll.id, voterId) : null;
+      return { pollId: poll.id, method: poll.method, ballot };
     },
   );
 

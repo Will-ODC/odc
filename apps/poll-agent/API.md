@@ -16,10 +16,13 @@ Liveness check for `@odc/poll-agent`.
 
 ### `GET /api/polls`
 
-Lists available polls with `totalVotes` and trending themes ranked by popularity
-(`Q-002`, `Q-037`).
+Lists available polls with `method`, optional `methodParams`, `totalVotes`, and
+trending themes ranked by popularity (`Q-002`, `Q-037`, ADR-0021).
 
-- **200 OK:** `{ "polls": [{ "id", "title", "prompt", "optionCount", "totalVotes", "themes": [{ "optionId", "label", "summary", "rank" }] }] }`
+- **200 OK:** `{ "polls": [{ "id", "title", "prompt", "method", "methodParams"?, "optionCount", "totalVotes", "themes": [{ "optionId", "label", "summary", "rank" }] }] }`
+
+Supported `method` values (stored as `(optionId, value)` integer pairs per ADR-0021):
+`single`, `approval`, `ranked`, `score`.
 
 ### `POST /api/polls/:pollId/options`
 
@@ -111,9 +114,33 @@ poll results.
 - **404 Not Found:** Unknown `sessionId`.
 - **409 Conflict:** No pending proposal in `"confirming"` state or a message is in flight.
 
+### `POST /api/sessions/:sessionId/ballot`
+
+Records a voter-confirmed ballot as ADR-0021 `(optionId, value)` integer pairs
+(`{ "pairs": [{ "optionId": string, "value": integer }] }`). Validated against
+the poll's `method` and `methodParams` (`single`, `approval`, `ranked`, `score`).
+Replaces any prior ballot from the same voter and discards raw chat text (`Q-015`).
+
+- **200 OK:** `{ "session": { ... }, "results": { ... }, "themes": [...] }`
+- **400 Bad Request:** Invalid pairs for the poll's voting method or unknown `optionId`.
+- **403 Forbidden:** Caller does not own the session.
+- **404 Not Found:** Unknown `sessionId` or `pollId`.
+- **409 Conflict:** Another message is currently in flight.
+
+### `GET /api/polls/:pollId/my-vote`
+
+Returns the calling voter's recorded `(optionId, value)` ballot for this poll
+using the `poll_voter_id` cookie (never exposes other voters' ballots).
+
+- **200 OK:** `{ "pollId", "method", "ballot": [{ "optionId", "value" }] | null }`
+- **404 Not Found:** Unknown `pollId`.
+
 ### `GET /api/polls/:pollId/results`
 
-Returns categorized vote counts and total votes (no voter IDs or transcripts).
+Returns categorized vote tallies and method-specific results (`method`, optional
+`methodParams`, `totalVotes`, `counts`, and optional `methodResults` such as IRV
+`rounds`/`winnerOptionId` for `ranked` or `averages`/`distributions` for `score`;
+no voter IDs or transcripts).
 
-- **200 OK:** `{ "results": { "pollId", "totalVotes", "counts": [{ "optionId", "label", "count" }] } }`
+- **200 OK:** `{ "results": { "pollId", "method", "methodParams"?, "totalVotes", "counts": [{ "optionId", "label", "count", "share"?, "average"?, "distribution"? }], "methodResults"?: { ... } } }`
 - **404 Not Found:** Unknown `pollId`.
