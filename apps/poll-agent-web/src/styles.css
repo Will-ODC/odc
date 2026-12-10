@@ -885,7 +885,7 @@ body {
 
 .result-row {
   display: block;
-  width: 100%;
+  width: calc(100% + 16px);
   padding: 6px 8px;
   margin: 0 -8px 4px;
   border-radius: var(--radius-sm);

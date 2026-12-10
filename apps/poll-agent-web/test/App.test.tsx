@@ -232,10 +232,10 @@ describe("Poll Agent Web UI", () => {
     expect(screen.getByText("Your vote")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Switch" })).toBeNull();
 
-    // Clicking another result row directly opens the confirmation card.
+    // Clicking another result row directly triggers selection and includes tally in aria-label.
     await user.click(
       screen.getByRole("button", {
-        name: "Switch vote to Night trail lighting",
+        name: "Switch vote to Night trail lighting, 0 votes (0%)",
       }),
     );
     expect(

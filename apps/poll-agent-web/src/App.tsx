@@ -790,7 +790,7 @@ export function App() {
                           type="button"
                           className="result-row result-row-selectable"
                           disabled={busy}
-                          aria-label={`Switch vote to ${item.label}`}
+                          aria-label={`Switch vote to ${item.label}, ${item.count} ${item.count === 1 ? "vote" : "votes"} (${pct}%)`}
                           onClick={() =>
                             void handleSelectTrending(item.optionId)
                           }
@@ -930,7 +930,7 @@ export function App() {
                         type="button"
                         className="result-row result-row-selectable"
                         disabled={busy}
-                        aria-label={`Switch vote to ${item.label}`}
+                        aria-label={`Switch vote to ${item.label}, ${item.count} ${item.count === 1 ? "vote" : "votes"} (${pct}%)`}
                         onClick={() => void handleSelectTrending(item.optionId)}
                       >
                         {rowContent}
