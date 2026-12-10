@@ -118,6 +118,30 @@ that window. A pre-012 marker is dated at the first startup or redemption
 after upgrading and retained for the full window from then. Account email credentials and database backups have separate
 retention; this cleanup does not erase them from backups.
 
+### Passwords in the database and its backups (ADR-0052)
+
+With `PULSE_PASSWORD_SIGN_IN=on`, the database holds secrets worth stealing:
+`voter_password` keeps one scrypt hash per account that set a password, and
+`pending_claim` keeps the hash of a password chosen at sign-up for up to 15
+minutes until it is confirmed. Hashes are slow to guess, not impossible, and
+people reuse passwords elsewhere. A password removed or changed in the app is
+gone from the live table at once but **stays in every backup taken before**,
+for the backup retention period. So:
+
+- Treat database backups and exports with the same care as
+  `PULSE_SESSION_SECRET`: encrypted at rest, readable only by the operator,
+  never copied to a laptop, a shared drive or a support ticket.
+- Keep backup retention no longer than recovery needs; delete old snapshots
+  rather than archiving them.
+- Restore tests run in a private environment that is deleted afterwards.
+- If a backup or database copy may have leaked, treat every password in it as
+  exposed: tell people to change their password (which ends their other
+  sessions), and rotate `PULSE_SESSION_SECRET`, which also resets the
+  password-guessing counters.
+
+The `password_throttle` table holds no address (its key is a keyed hash) and
+needs no special care.
+
 ### Pictures (ADR-0047, ADR-0049)
 
 Uploaded poll and contribution pictures are stored in this database: `image` holds each
@@ -199,8 +223,16 @@ below; it ignores ambient `DATABASE_URL`, `RESEND_API_KEY`, and `PORT`.
   connection's default schema.
 - `PULSE_OWNER_EMAIL` (optional): normalised email of the owner who may grant
   unlimited posting. Unset means no owner; an invalid address stops startup.
+  The owner's account signs in with an emailed link only and cannot set a
+  password (ADR-0052 decision 12); `/api/me` says `owner: true` for it.
 - `PULSE_PASSWORD_SIGN_IN` (optional): defaults off. The exact value `on`
-  enables ADR-0052 password sign-up and sign-in. Keep it off in production
+  enables ADR-0052 password sign-up, password sign-in, setting or changing a
+  password from the account, and the "choose a password" wording and
+  `then=password` hint on `intent: "reset"` sign-in links. Removing a
+  password and `hasPassword` on `/api/me` work either way, so a password set
+  while it was on can always be removed. With it on, backups need the care in
+  [Passwords in the database](#passwords-in-the-database-and-its-backups-adr-0052).
+  Keep it off in production
   until the [Railway password hash timing](#password-hash-timing), security
   audit, and Resend verification for `onlinedemocracy.org` are complete.
   The Resend test sender delivers confirmation and ordinary sign-in links
