@@ -1,4 +1,7 @@
+import { ConfigError } from "./config-error.js";
 import { databaseUrl } from "./db/config.js";
+
+export { ConfigError } from "./config-error.js";
 
 /**
  * The server's environment. Every name is ledger-owned (see src/db/config.ts
@@ -22,10 +25,6 @@ export interface ServerConfig {
   internalPort: number;
   internalHost: string;
   signerUrl: string;
-}
-
-export class ConfigError extends Error {
-  override name = "ConfigError";
 }
 
 function port(env: Env, name: string, fallback: number): number {
