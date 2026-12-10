@@ -1,11 +1,10 @@
 # signer — API
 
 > **Status: Planned — not built.**
-> `services/signer/` has no implementation yet. Endpoints and rules fixed by
-> ADR-0043 and the already-built `ledger` client (`services/ledger/API.md`,
-> `services/ledger/src/clients/signer.ts`) are shown as specified; every choice
-> left open by ADR-0043 is marked where it comes up. The built ledger client
-> uses a single unauthenticated `LEDGER_SIGNER_URL`. The client and
+> `services/signer/` has no implementation yet. Seal, Declare, and Sign
+> follow ADR-0043 decision 5. The ledger's parts follow-up updates its
+> client and API docs for these calls. The built ledger client uses a single
+> unauthenticated `LEDGER_SIGNER_URL`. The client and
 > `services/ledger/API.md`’s “Calls the ledger makes” section need an mTLS update
 > pending the service-authentication ADR.
 
@@ -24,13 +23,14 @@ public.
 - **Ledger port** (`SIGNER_LEDGER_PORT`, private network; MUST accept only
   `ledger`'s mTLS client certificate):
   - `POST /issues/{issue_id}/seals`
+  - `POST /seals/{seal_id}/parts`
   - `POST /batches/{batch_id}/signatures`
 
 Exact certificate handling (issuance, rotation, and trust configuration) is set
 by **the service-authentication ADR, owed**, not by this document. Together,
 mTLS and port separation prevent `ledger` from submitting ballots on its own
-(ADR-0043) and prevent `identity` from sealing or signing batches (ET-21a,
-ADR-0043).
+(ADR-0043) and prevent `identity` from sealing, declaring, or signing ballots
+(ET-21a, ADR-0043).
 
 ## Common conventions (signer-proposed where not set by `services/ledger/API.md`)
 
@@ -53,7 +53,8 @@ ADR-0043).
   `400 bad_request`, and a server fault (including a registrar-key mismatch
   against `genesis.registrar_pk`) is `500 internal`.
 - **Request body size limits (signer-proposed):** 1024 bytes on Add entry and
-  Seal. See [Open questions](#open-questions-need-an-adr-0043-amendment) for Sign.
+  Seal. See [Declare](#declare-post-sealsseal_idparts) and
+  [Sign](#sign-part-post-batchesbatch_idsignatures) for their limits.
 - **Exact JSON keys:** every `POST` endpoint rejects missing or unexpected keys
   with `400 bad_request`. Standard JSON object key order is accepted (the
   ledger sends `Sign` keys in a fixed order; `signer` accepts any key order).
@@ -77,7 +78,7 @@ crossing fields and semantics are fixed by ADR-0043.
 
 Admit one unattributed ballot entry into an issue's open batch. `issue_id` is in
 the request body, not the path, so infrastructure access logs never pair an
-`issue_id` with a timestamp.
+`issue_id` with a timestamp. Admission has no batch-size cap.
 
 - **Request (`application/json`):**
   `{ "issue_id": "<64 lowercase hex>", "request_id": "<32 lowercase hex>", "choice": <int> }`.
@@ -154,83 +155,126 @@ needed).
 
 ## Ledger port (`ledger` → `signer`)
 
-Seal and Sign use the same built client (`services/ledger/src/clients/signer.ts`)
-and unauthenticated `LEDGER_SIGNER_URL` today. Both the client and “Calls the
-ledger makes” in `services/ledger/API.md` need an mTLS update pending the
-service-authentication ADR.
+In the Sign call, “batch” and the wire name `batch_id` refer to one part of a
+seal. On the log, all parts of a seal form one batch. The ledger gives every
+part the same batch instant (`ts`) and appends them in part order before any
+ballot of a later seal of the same issue. Operator events and ballots of other
+issues may fall between parts (ET-24, ET-24a, ET-25).
 
-**No separate "batch at minimum?" read endpoint.** This closes the ledger's open
-point for a cheap readiness read: `ledger` already answers "batch at minimum?"
-by re-asking one live `seal_id` per issue at most once per batch interval, and
-`409 under_min` stores no rows on either side (`services/ledger/API.md`).
+The ledger checks whether a batch has reached its minimum by re-asking one live
+`seal_id` per issue at most once per batch interval. A `409 under_min` keeps the
+batch open for that retry.
 
 ### Seal: `POST /issues/{issue_id}/seals`
 
-Path, request, response, and the four documented refusal codes match
-`services/ledger/API.md` and `services/ledger/src/clients/signer.ts`.
-`seal_id` idempotency and `under_min` retry behavior are **ledger-proposed;
-ADR-0043 amendment owed**. The zero-ballot `last` seal behavior and `batch_id`
-format are **signer-proposed**.
+Close the issue's entire open batch in one transaction. A `last` seal also
+closes admission for the issue. An already-admitted request ID can still be
+acknowledged under the Add entry replay rules.
 
-Atomically close the issue's entire open batch and return its `batch_id` and
-counts per choice. After a `last` seal, refuse every further entry for that
-issue. An already-admitted request ID can still be acknowledged under the Add
-entry replay rules.
+- **Path parameter** `issue_id` is 64 lowercase hex characters.
+- **Request** `{ "seal_id": "<32 lowercase hex>", "last": <bool> }`.
+  The ledger chooses a random 128-bit `seal_id` and stores it before calling.
+- **Success** `200 { "counts": [<int>, ...], "k": <int>, "P": <int> }`.
+  `counts` has one non-negative integer per choice. Its sum is the sealed total
+  `N`. `k` is the number of parts. `P` is the configured part size the signer
+  stored with the seal. The ledger derives the part IDs from `seal_id`.
+- **Check order and idempotency** After framing, serialize the seal lookup,
+  closed-state and minimum checks, count snapshot, and writes in one
+  transaction against concurrent Seal and Add entry calls. If a ledger sync
+  interrupts the transaction, restart the checks at the `seal_id` lookup
+  (**signer-proposed**).
+  1. Validate framing, exact keys, and the formats of `issue_id`, `seal_id`, and
+     `last` (`400 bad_request`).
+  2. Look up `seal_id` before any other check. A committed seal for the same
+     `(issue_id, last)` returns the stored `counts`, `k`, and `P`, even after
+     the issue closes. A different issue or `last` value returns
+     `409 seal_conflict`.
+  3. Look up the issue, with one on-demand ledger sync on a miss. An unknown
+     issue returns `404 unknown_issue` (or `503 ledger_unavailable` if the
+     sync fails).
+  4. An issue already closed by a different seal returns `409 issue_closed`.
+  5. A non-last seal below `ballot_batch_min` returns `409 under_min`. The
+     batch stays open and the signer stores nothing. A retry with the same
+     `seal_id` is evaluated afresh.
+  6. Close the entire open batch, store `(seal_id, issue_id, last, counts, k, P)`,
+     and close admission if this is the last seal. Commit and return the stored
+     outcome.
+- **Definite refusals** are `404 unknown_issue`, `409 issue_closed`,
+  `409 seal_conflict`, and `409 under_min`. Framing errors and
+  `503 ledger_unavailable` are “no answer” to the ledger under the common
+  conventions above.
 
-- **Path parameter:** `issue_id` — 64 lowercase hex characters.
-- **Request (`application/json`):**
-  `{ "seal_id": "<32 lowercase hex>", "last": <bool> }`.
-  - `seal_id`: 32 lowercase hex characters (`^[0-9a-f]{32}$`), chosen and
-    persisted by `ledger` before calling (ledger-proposed; ADR-0043 amendment
-    owed).
-  - `last`: boolean. `true` seals the issue's final batch and permanently closes
-    the issue to new entries.
-- **Success (`200`, `application/json`):**
-  `{ "batch_id": "<32 lowercase hex>", "counts": [<int>, ...] }`.
-  - `batch_id`: random, non-sequential 32 lowercase hex characters
-    (**signer-proposed**; fits `ledger`'s `<1-128 of [A-Za-z0-9_-]>` rule).
-  - `counts`: array of non-negative integers of length `choice_count`, where
-    `counts[c]` is the ballot count for choice `c`.
-  - **Zero-ballot `last` seal (signer-proposed):** if `last` is `true` and the
-    open batch holds 0 ballots, the seal succeeds with `200`, a `batch_id`, and
-    all-zero `counts` (length `choice_count`), and permanently closes the issue.
-    `ledger` sees total count 0 and does not call `Sign`.
-- **Check order and idempotency (in one atomic transaction):**
-  1. Validate `issue_id`, `seal_id`, `last`, and exact keys (`400 bad_request`).
-  2. Look up `seal_id` **before** checking `issue_closed` (ledger-proposed;
-     ADR-0043 amendment owed):
-     - If `seal_id` was committed for this exact `(issue_id, last)`, return the
-       stored `200 { "batch_id", "counts" }` — even if the issue is now closed.
-     - If `seal_id` was committed for a different `issue_id` or different
-       `last`, return `409 seal_conflict`.
-  3. Look up `issue_id` (with one on-demand ledger sync on miss):
-     `404 unknown_issue` (or `503 ledger_unavailable`).
-  4. If the issue is already closed (a `last: true` seal was committed under
-     another `seal_id`), return `409 issue_closed`.
-  5. If `last` is `false` and the open batch total is `< ballot_batch_min`:
-     seal nothing, do **not** record `seal_id`, leave the open batch untouched,
-     and return `409 under_min` (ledger-proposed; ADR-0043 amendment owed — a
-     later call with the same `seal_id` is evaluated afresh).
-  6. Otherwise, close the entire open batch, persist it and
-     `seal_id -> (issue_id, last, batch_id, counts)`, and mark the issue closed
-     if `last` is `true`, all in the same transaction. Return `200`.
-- **Documented refusal codes (matches `SEAL_REFUSALS` in
-  `services/ledger/src/clients/signer.ts`):**
-  - `404 unknown_issue`: `issue_id` is not an `issue_created` on the log.
-  - `409 under_min`: `last` is `false` and open-batch total `< ballot_batch_min`
-    (batch stays open; `seal_id` not recorded).
-  - `409 issue_closed`: the issue already has a committed `last` seal under a
-    different `seal_id`.
-  - `409 seal_conflict`: `seal_id` was already committed for a different
-    `issue_id` or a different `last`.
-- **Framing/retryable errors ("no answer" to `ledger`):** `400 bad_request`
-  (malformed JSON, invalid `issue_id` or `seal_id`, non-boolean `last`, or
-  missing/extra keys), `503 ledger_unavailable`, `500 internal`, `408`, `429`,
-  timeouts, network errors, malformed responses.
+### Part sizes and the ledger's draw
 
-### Sign batch: `POST /batches/{batch_id}/signatures`
+Let `m` be the issue's `ballot_batch_min`. Both services use the same
+configured `P` (10,000 recommended). The ledger checks the returned `P`
+against its own, checks that the counts have `choice_count` entries and total at
+least `m` for a non-last seal, and checks that `k` follows the rule below.
+A failed check raises an ALERT and leaves the seal pending. Both services use
+the stored `P` for all later steps of that seal. Change `P` on both services
+together, only when every stored seal's parts are complete.
 
-Path, request fields, response shape, and the four documented refusal codes
+- `k = min(ceil(N / P), max(1, floor(N / m)))`, with `k = 0` when `N = 0`.
+  When `0 < N ≤ P`, there is one part.
+- For `k > 0`, the first `N mod k` parts hold `ceil(N / k)` ballots each,
+  and the rest hold `floor(N / k)` each. Sizes differ by at most one, with
+  larger parts first.
+- The ledger names part `i` as `<seal_id>-<i>`, with `i` a decimal index
+  starting at zero.
+
+The ledger expands the sealed counts into choices, shuffles the entire
+multiset with a cryptographically secure random number generator, and cuts it
+into consecutive parts of the required sizes. This fixes both part membership
+and order within each part. It checks the sizes and choice totals before
+storing the draw. A failed check raises an ALERT and leaves the seal pending.
+The ledger writes the seal outcome and all parts in one transaction before
+declaring. In ledger storage, a seal outcomes table and a
+parts table replace `batch_seal_results`. The outcomes store `seal_id`,
+`counts`, `k`, and `P`. The parts store `seal_id`, part index, `batch_id`, and
+the part's ordered choices. Sign requests and completions reference the part's
+`batch_id`. Once the draw is stored, the ledger never redraws it.
+
+The ledger closes the issue when every part of its last seal is complete.
+For a zero-ballot last seal (`k = 0`), the ledger closes the issue as soon as
+it stores the outcome, with no part rows, Declare call, or Sign call.
+
+### Declare: `POST /seals/{seal_id}/parts`
+
+The path, JSON envelopes, and refusal codes are **signer-proposed**. The
+ledger declares every part in one call before signing any part of the seal.
+
+- **Path parameter** `seal_id` is 32 lowercase hex characters.
+- **Request** `{ "parts": [{ "batch_id": "<seal_id>-<i>", "counts": [<int>, ...] }, ...] }`.
+  Parts are in index order. Each `counts` array has one non-negative integer
+  per choice.
+- **Body size limit (signer-proposed)** One part's entry is under 2 KiB:
+  `choice_count ≤ 64` (ET-14a), each count at most 20 digits, and a
+  `batch_id` of at most 128 characters. The request limit is therefore
+  `(k + 1) × 2 KiB`, using `k` from the stored seal outcome, so all `k` parts
+  fit in one call.
+- **Success** `200 { "status": "declared" }`.
+- **Checks and commit**
+  1. Validate framing, exact keys, and field types (`400 bad_request`).
+  2. Look up the committed seal (`404 unknown_seal` if absent). If it
+     already has a declaration, return the stored success for an identical
+     declaration or `409 declaration_conflict` for a different one.
+  3. Using the seal's stored `P`, check that there are exactly `k` parts
+     and that their IDs, order, and sizes follow the rule above. Each part
+     must have at least `m` ballots, except for a last seal with
+     `0 < N < m`, which has one part. Check that the counts sum to the
+     sealed counts choice by choice. A zero-part seal or a declaration that
+     fails these checks returns `409 invalid_parts`.
+  4. Commit all part counts as one declaration. Concurrent calls for the
+     same seal follow the same idempotency rule.
+- **Definite refusals** are `404 unknown_seal`, `409 declaration_conflict`,
+  and `409 invalid_parts`. On a refusal the ledger raises an ALERT and
+  leaves the seal pending. On a refusal or “no answer,” it retries with the
+  stored draw, unchanged. The ledger limits refusal alerts to one per minute
+  per issue.
+
+### Sign part: `POST /batches/{batch_id}/signatures`
+
+Path, request fields, response shape, and the existing refusal codes
 (`404 unknown_batch`, `409 position_taken`, `409 payload_mismatch`,
 `409 counts_mismatch`) match `services/ledger/API.md` and `SIGN_REFUSALS` in
 `services/ledger/src/clients/signer.ts`. Durable-commit timing on timeout,
@@ -238,13 +282,24 @@ folding ET-23 `ts` quantization and `first_seq` checks into
 `409 payload_mismatch`, and accepting any JSON key order
 are **signer-proposed**.
 
-Sign every ballot of a sealed batch in one call, chaining `prev_hash` and
+`409 seal_not_declared` and the Declare refusal codes are not yet in
+`SIGN_REFUSALS`; until the ledger's parts ticket (#803) adds them, the built
+ledger client treats them as "no answer" and retries.
+
+Sign every ballot of a declared part in one call, chaining `prev_hash` and
 computing `hash` in the ledger's exact order, at **exactly one position**.
 
-- **Path parameter:** `batch_id` — 1–128 characters of `[A-Za-z0-9_-]`.
+- **Path parameter** `batch_id` is the part ID, within the wire format of
+  1–128 characters of `[A-Za-z0-9_-]`.
+- **Body size limits (signer-proposed)** At `P = 10000` and `m ≤ P / 2`,
+  the request limit is 1 MiB and the response limit is 5 MiB (the largest
+  part's bodies are about 0.92 MB and 4.8 MB). In general a part can hold
+  up to `max(P, 2m)` ballots. Set the signer's request limit and the ledger's
+  response limit to 1 MiB and 5 MiB respectively, each multiplied by
+  `ceil(max(P, 2m) / 10000)` using the seal's stored `P`.
 - **Request (`application/json`):**
   `{ "issue_id": "<64 lowercase hex>", "first_seq": <int>, "ts": "<ES-20>", "first_prev_hash": "<64 lowercase hex>", "payloads": [{ "issue_id": "<64 lowercase hex>", "choice": <int> }, ...] }`.
-  - `issue_id`: must equal the sealed batch's `issue_id`.
+  - `issue_id`: must equal the part's `issue_id`.
   - `first_seq`: canonical integer `> issue_created.seq` (and
     `first_seq + payloads.length - 1 <= 2^53 - 1`).
   - `ts`: valid ES-20 UTC timestamp, quantized to the issue's
@@ -273,7 +328,9 @@ computing `hash` in the ledger's exact order, at **exactly one position**.
   2. Verify the loaded registrar key matches `genesis.registrar_pk`
      (`500 internal` if not).
   3. In one atomic, row-locked database transaction on `batch_id`:
-     - Look up the sealed batch (`404 unknown_batch` if absent).
+     - Look up the part's seal and committed declaration. Refuse an unknown
+       part with `404 unknown_batch`. If the seal has that part index but no
+       committed declaration, return `409 seal_not_declared` (**signer-proposed**).
      - **If a first sign-call record already exists for `batch_id`:**
        - Compare incoming `(issue_id, first_seq, ts, first_prev_hash, payloads)`
          for exact equality (including `payloads` order) against the stored
@@ -282,15 +339,15 @@ computing `hash` in the ledger's exact order, at **exactly one position**.
          `200 { "events": [...] }`.
        - If anything differs, return `409 position_taken`.
      - **If no sign-call record exists yet for `batch_id`:**
-       - Validate before committing so an invalid call never locks the batch:
-         - Total sealed count is 0, `issue_id` differs from the batch's
-           `issue_id`, any payload's `issue_id` differs, any payload's `choice`
+       - Validate before committing so an invalid call never locks the part:
+         - `issue_id` differs from the part's `issue_id`, any payload's
+           `issue_id` differs, any payload's `choice`
            is outside `[0, choice_count - 1]`, `ts` is not quantized to the
            issue's `ballot_batch_interval_ms` (ET-23), or `first_seq` is not
            `> issue_created.seq` (or `first_seq + len - 1 > 2^53 - 1`) →
            `409 payload_mismatch`.
-         - Multiset of `choice` values in `payloads` does not equal the sealed
-           batch's `counts` exactly → `409 counts_mismatch`.
+         - Multiset of `choice` values in `payloads` does not equal the part's
+           declared `counts` exactly → `409 counts_mismatch`.
        - **Durably commit** `(batch_id, issue_id, first_seq, ts, first_prev_hash, payloads)`
          **before** computing or returning any signature.
   4. After commit, deterministically sign and chain the events in order and
@@ -300,32 +357,26 @@ computing `hash` in the ledger's exact order, at **exactly one position**.
     from its persisted sign request) commits and succeeds. If it times out
     _after_ the commit (during signing or on the response wire), the position is
     already locked: `ledger`'s identical retry returns the exact same signed
-    run, and any attempt to sign the batch at a different position is refused
-    with `409 position_taken`. A batch can never be signed at two positions.
-- **Documented refusal codes (matches `SIGN_REFUSALS` in
-  `services/ledger/src/clients/signer.ts`):**
-  - `404 unknown_batch`: `batch_id` does not name a sealed batch.
+    run, and any attempt to sign the part at a different position is refused
+    with `409 position_taken`. Each part is signed at one position.
+- **Documented refusal codes**
+  - `404 unknown_batch` if `batch_id` does not name a part of a committed seal.
+  - `409 seal_not_declared` if the seal has no committed declaration.
   - `409 position_taken`: `batch_id` already has committed sign inputs that
     differ from this request in any field or payload order.
   - `409 payload_mismatch`: top-level `issue_id` or any payload's `issue_id`
-    does not match the sealed batch's `issue_id`, a payload's `choice` is out
+    does not match the part's `issue_id`, a payload's `choice` is out
     of range, `ts` is not quantized to the issue's `ballot_batch_interval_ms`
     (ET-23), `first_seq` is not `> issue_created.seq` (or overflows
-    `2^53 - 1`), or the sealed batch has zero ballots.
+    `2^53 - 1`).
   - `409 counts_mismatch`: payloads' `(issue_id, choice)` multiset does not
-    equal the sealed batch's `counts` exactly.
+    equal the part's declared `counts` exactly.
 - **Framing/retryable errors ("no answer" to `ledger`):** `400 bad_request`
   (malformed JSON, missing/extra keys, wrong types, malformed `ts` or
   `first_prev_hash`), `500 internal`, `408`, `429`, timeouts, network errors,
   malformed responses.
 
-## Open questions (need an ADR-0043 amendment)
+## Decision record
 
-Both questions this section held (how large an open batch can grow, and
-`seal_id` idempotency) are answered by ADR-0043 decision 5 ("Amendment
-2026-12-09", **proposed**, awaiting the operator): a large seal is signed in
-parts that share one batch instant, the ledger draws the split and declares it
-to the signer before signing, admission is never capped, and `seal_id` is
-written in as the ledger already uses it. This document's Seal and Sign
-sections are rewritten for it once the operator accepts (that amendment's
-follow-up 2).
+[ADR-0043 decision 5](../../docs/decisions/0043-registrar-signer-and-position-free-registration.md#decision-5)
+settles seal sizing and `seal_id` idempotency.

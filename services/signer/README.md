@@ -3,8 +3,8 @@
 **Status: not started. Phase 1 — builds against the contracts RELEASE CANDIDATE
 (ADR-0007); nothing waits on the freeze.** No code exists yet. This directory
 currently holds its design docs only (`README.md`, `CLAUDE.md`, `API.md`).
-The Sign endpoint must not be built until the ADR-0043 amendment on batch
-sizing lands (see [Open questions](API.md#open-questions-need-an-adr-0043-amendment)).
+The planned Seal, Declare, and Sign endpoints follow ADR-0043 decision 5.
+Implement these endpoints after the [API design](API.md) lands.
 
 ## What it is
 
@@ -13,8 +13,9 @@ The signing half of the ballot registrar (ADR-0043, `docs/charter.md` §10 item
 unattributed `(issue_id, choice)` entries here. `signer` holds each issue's open
 batch as counts per choice. A seal from `ledger` closes the entire open batch
 atomically. After the last seal, `signer` refuses further entries for the issue.
-`signer` signs each sealed batch's ordered `vote_cast` v1 run once `ledger`
-fixes its starting log position.
+`ledger` draws and declares the parts of each seal. `signer` signs each part's
+ordered `vote_cast` v1 run at the position `ledger` fixes. All parts of one
+seal share one batch instant on the log.
 
 `signer` reads `ledger`'s public API (`GET /events?since=`, `contracts/read-api.md`)
 to learn `genesis.registrar_pk` and each issue's `choice_count` and batch
@@ -31,8 +32,8 @@ planned HTTP interface. On first code commit, consult `odc-service-boundaries`,
 ## What it holds — and never holds
 
 - **Holds:** the **registrar private key** (matching `registrar_pk` in
-  `genesis`), open-batch counts per choice, sealed-batch records, first
-  sign-call inputs per batch, and per-issue admitted `request_id` sets until
+  `genesis`), open-batch counts per choice, seal records, first
+  sign-call inputs per part, and per-issue admitted `request_id` sets until
   released.
 - **Never holds:** the **operator key** (ET-9a, ET-9d), any **participant key**,
   or the **private linkage map**.
@@ -59,14 +60,14 @@ Its database stores four things:
 2. **Open batch per issue and issue close state.** At most one unsealed batch
    per issue, stored only as counts per choice (no arrival order, no arrival
    time), plus whether the issue's last batch has been sealed.
-3. **Sealed batches and `seal_id` records.** Each sealed batch's `batch_id`,
-   `issue_id`, counts per choice, `last` flag, and the `seal_id` that produced
-   it (`seal_id` idempotency is ledger-proposed and listed under
-   [Open questions](API.md#open-questions-need-an-adr-0043-amendment)).
-   Immutable once committed.
-4. **Stored first sign-call inputs per batch.** Durably written before computing
-   or returning any signature for that batch, so identical retries return the
-   identical signed run and differing inputs are refused. Immutable once
+3. **Seal records.** Each committed `seal_id` stores `issue_id`, `last`,
+   counts per choice, the number of parts `k`, and the configured part size
+   `P` used for that seal. The signer stores the declared counts for each
+   part when it commits the whole declaration. Seal and declaration records
+   are immutable once committed.
+4. **First sign-call inputs per part.** Durably written before computing or
+   returning any signature for the part. Identical retries return the same
+   signed run. Differing inputs are refused. The inputs are immutable once
    committed.
 
 It may also cache its `GET /events?since=` cursor and known issues
