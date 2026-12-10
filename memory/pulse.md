@@ -214,7 +214,7 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
   single-choice vs approval polls; its 24px tap area (`ResultsPanel.css`) makes
   the line taller and is below 44px on phones.
   Merged 2026-12-09: #810 (`69f0221`, ADR-0052 step 4d): `POST
-  /api/me/password` (set/change, switch-gated) and `/remove` (always served),
+/api/me/password` (set/change, switch-gated) and `/remove` (always served),
   10-minute recent-sign-in check (`recent-sign-in.ts`, at most 60 s clock
   skew; ADR-0051 step 5 reuses it), generation advance in the same
   transaction with this session re-issued at its original issue time,
