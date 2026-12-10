@@ -443,7 +443,14 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         optionIdToRecord = added.option.id;
       }
 
-      const updated = store.recordVote(session.id, optionIdToRecord);
+      let updated;
+      try {
+        updated = store.recordVote(session.id, optionIdToRecord);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Invalid ballot for this poll";
+        return reply.code(400).send({ error: message });
+      }
       const results = store.getResults(session.pollId);
       const trending = store.getTrendingThemes(session.pollId);
       return {
@@ -486,7 +493,14 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
 
       // Per Q-012 (Decided): once results are shown (recorded), picking another option switches the vote immediately.
       if (session.state === "recorded") {
-        const updated = store.recordVote(session.id, option.id);
+        let updated;
+        try {
+          updated = store.recordVote(session.id, option.id);
+        } catch (err) {
+          const message =
+            err instanceof Error ? err.message : "Invalid ballot for this poll";
+          return reply.code(400).send({ error: message });
+        }
         const results = store.getResults(session.pollId);
         const trending = store.getTrendingThemes(session.pollId);
         return {
@@ -527,6 +541,9 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           error: "Ballot must include at least one { optionId, value } pair",
         });
       }
+      if (!store.getPoll(session.pollId)) {
+        return reply.code(404).send({ error: "Poll not found" });
+      }
       try {
         const updated = store.recordBallot(session.id, parsed.data.pairs);
         const results = store.getResults(session.pollId);
@@ -551,6 +568,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!poll) {
         return reply.code(404).send({ error: "Poll not found" });
       }
+      reply.header("Cache-Control", "no-store");
       const voterId = readCallerVoterId(req, allowHeaderVoterId);
       const ballot = voterId ? store.getVoterBallot(poll.id, voterId) : null;
       return { pollId: poll.id, method: poll.method, ballot };

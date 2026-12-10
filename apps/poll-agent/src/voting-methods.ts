@@ -399,5 +399,7 @@ export const VOTE_METHODS: Record<VotingMethodName, VoteMethodSpec> = {
 };
 
 export function getVoteMethod(name: string): VoteMethodSpec | undefined {
-  return VOTE_METHODS[name as VotingMethodName];
+  return Object.hasOwn(VOTE_METHODS, name)
+    ? VOTE_METHODS[name as VotingMethodName]
+    : undefined;
 }
