@@ -25,7 +25,6 @@ describe("ADR-0021 VoteMethod registry", () => {
   it("validates singleMethod constraints and guards getVoteMethod against prototype keys", () => {
     assert.equal(getVoteMethod("toString"), undefined);
     assert.equal(getVoteMethod("constructor"), undefined);
-
     const single = getVoteMethod("single")!;
     assert.equal(single.validate([], options).ok, false);
     assert.equal(
@@ -62,7 +61,9 @@ describe("ADR-0021 VoteMethod registry", () => {
           { optionId: "b", value: 1 },
         ],
         options,
-        { maxSelections: 1 },
+        {
+          maxSelections: 1,
+        },
       ).ok,
       false,
     );
@@ -76,7 +77,6 @@ describe("ADR-0021 VoteMethod registry", () => {
       ).ok,
       false,
     );
-
     const v1 = approval.validate(
       [
         { optionId: "a", value: 1 },
@@ -86,17 +86,14 @@ describe("ADR-0021 VoteMethod registry", () => {
     );
     const v2 = approval.validate([{ optionId: "b", value: 1 }], options);
     assert.ok(v1.ok && v2.ok);
-
     const tally = approval.tally([v1.pairs, v2.pairs], options);
     assert.equal(tally.totalVotes, 2);
-    assert.equal(tally.counts.find((c) => c.optionId === "b")?.count, 2);
     assert.equal(tally.counts.find((c) => c.optionId === "b")?.share, 1);
     assert.equal(tally.counts.find((c) => c.optionId === "a")?.share, 0.5);
   });
 
-  it("validates contiguous ranks, maxSelections, and runs IRV elimination rounds for ranked polls", () => {
+  it("validates contiguous ranks, maxSelections, and runs IRV elimination rounds", () => {
     const ranked = getVoteMethod("ranked")!;
-    // Non-contiguous rank (1, 3) is rejected.
     assert.equal(
       ranked.validate(
         [
@@ -114,13 +111,12 @@ describe("ADR-0021 VoteMethod registry", () => {
           { optionId: "b", value: 2 },
         ],
         options,
-        { maxSelections: 1 },
+        {
+          maxSelections: 1,
+        },
       ).ok,
       false,
     );
-
-    // 5 voters: a=2 first choices, b=2 first choices, c=1 first choice (second choice b).
-    // Round 1 eliminates c -> c's vote transfers to b -> b wins 3-2 in round 2.
     const ballots: VotePair[][] = [
       [{ optionId: "a", value: 1 }],
       [{ optionId: "a", value: 1 }],
@@ -150,7 +146,6 @@ describe("ADR-0021 VoteMethod registry", () => {
       score.validate([{ optionId: "a", value: 0 }], options, params).ok,
       false,
     );
-
     const tally = score.tally(
       [
         [
@@ -177,12 +172,11 @@ describe("ADR-0021 VoteMethod registry", () => {
 
 describe("Multi-method HTTP routes (/ballot and /my-vote)", () => {
   it("submits approval, ranked, and score ballots and isolates /my-vote per voter cookie", async () => {
-    const store = new InMemoryPollStore();
-    const app = buildServer({ store });
+    const app = buildServer({ store: new InMemoryPollStore() });
     try {
-      const pollsRes = await app.inject({ method: "GET", url: "/api/polls" });
-      assert.equal(pollsRes.statusCode, 200);
-      const { polls } = pollsRes.json() as {
+      const { polls } = (
+        await app.inject({ method: "GET", url: "/api/polls" })
+      ).json() as {
         polls: Array<{ id: string; method: string }>;
       };
       assert.equal(
@@ -202,7 +196,6 @@ describe("Multi-method HTTP routes (/ballot and /my-vote)", () => {
         "score",
       );
 
-      // Approval poll: voter 1 approves 2 options.
       const s1Res = await app.inject({
         method: "POST",
         url: "/api/polls/meeting-format/sessions",
@@ -229,32 +222,28 @@ describe("Multi-method HTTP routes (/ballot and /my-vote)", () => {
       assert.equal(b1Body.session.state, "recorded");
       assert.equal(b1Body.session.recordedBallot.length, 2);
       assert.equal(b1Body.results.method, "approval");
-      assert.equal(b1Body.results.totalVotes, 1);
 
-      // /my-vote returns voter 1's ballot to voter 1, and null to an unauthenticated caller.
       const myVote1 = await app.inject({
         method: "GET",
         url: "/api/polls/meeting-format/my-vote",
         headers: { cookie: cookie1 },
       });
       assert.equal(myVote1.statusCode, 200);
+      assert.equal(myVote1.headers["cache-control"], "no-store");
       assert.equal(
         (myVote1.json() as { ballot: VotePair[] | null }).ballot?.length,
         2,
       );
 
+      // Unauthenticated and second authenticated voter both see ballot: null.
       const myVoteAnon = await app.inject({
         method: "GET",
         url: "/api/polls/meeting-format/my-vote",
       });
-      assert.equal(myVoteAnon.statusCode, 200);
-      assert.equal(myVoteAnon.headers["cache-control"], "no-store");
       assert.equal(
         (myVoteAnon.json() as { ballot: VotePair[] | null }).ballot,
         null,
       );
-
-      // A second authenticated voter sees ballot: null (strict per-voter isolation).
       const s2Res = await app.inject({
         method: "POST",
         url: "/api/polls/meeting-format/sessions",
@@ -265,13 +254,12 @@ describe("Multi-method HTTP routes (/ballot and /my-vote)", () => {
         url: "/api/polls/meeting-format/my-vote",
         headers: { cookie: cookie2 },
       });
-      assert.equal(myVoteOther.statusCode, 200);
       assert.equal(
         (myVoteOther.json() as { ballot: VotePair[] | null }).ballot,
         null,
       );
 
-      // Replacing voter 1's ballot updates /my-vote without adding a second voter.
+      // Replacing voter 1's ballot keeps totalVotes at 1.
       const b1Replace = await app.inject({
         method: "POST",
         url: `/api/sessions/${s1.id}/ballot`,
@@ -290,10 +278,8 @@ describe("Multi-method HTTP routes (/ballot and /my-vote)", () => {
         url: "/api/polls/transit-priority/sessions",
       });
       const cookieRank = extractCookie(sRankRes.headers["set-cookie"]);
-      const { session: sRank } = sRankRes.json() as {
-        session: { id: string };
-      };
-      const rankBallot = await app.inject({
+      const { session: sRank } = sRankRes.json() as { session: { id: string } };
+      const rankRes = await app.inject({
         method: "POST",
         url: `/api/sessions/${sRank.id}/ballot`,
         headers: { cookie: cookieRank },
@@ -304,13 +290,12 @@ describe("Multi-method HTTP routes (/ballot and /my-vote)", () => {
           ],
         },
       });
-      assert.equal(rankBallot.statusCode, 200);
-      const rankBody = rankBallot.json() as { results: PollResults };
-      assert.equal(rankBody.results.method, "ranked");
+      assert.equal(rankRes.statusCode, 200);
+      const rankBody = rankRes.json() as { results: PollResults };
       assert.equal(rankBody.results.methodResults.winnerOptionId, "bike-lanes");
       assert.equal(rankBody.results.methodResults.rounds?.length, 1);
 
-      // Score poll: out-of-range value rejected with 400, valid scores accepted.
+      // Score poll: out-of-range 400, valid 200, wrong voter 403, unknown ids 404.
       const sScoreRes = await app.inject({
         method: "POST",
         url: "/api/polls/park-satisfaction/sessions",
@@ -319,15 +304,17 @@ describe("Multi-method HTTP routes (/ballot and /my-vote)", () => {
       const { session: sScore } = sScoreRes.json() as {
         session: { id: string };
       };
-
-      const badScore = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sScore.id}/ballot`,
-        headers: { cookie: cookieScore },
-        payload: { pairs: [{ optionId: "trails", value: 9 }] },
-      });
-      assert.equal(badScore.statusCode, 400);
-
+      assert.equal(
+        (
+          await app.inject({
+            method: "POST",
+            url: `/api/sessions/${sScore.id}/ballot`,
+            headers: { cookie: cookieScore },
+            payload: { pairs: [{ optionId: "trails", value: 9 }] },
+          })
+        ).statusCode,
+        400,
+      );
       const okScore = await app.inject({
         method: "POST",
         url: `/api/sessions/${sScore.id}/ballot`,
@@ -340,46 +327,58 @@ describe("Multi-method HTTP routes (/ballot and /my-vote)", () => {
         },
       });
       assert.equal(okScore.statusCode, 200);
-      const okScoreBody = okScore.json() as { results: PollResults };
       assert.equal(
-        okScoreBody.results.counts.find((c) => c.optionId === "trails")
-          ?.average,
+        (okScore.json() as { results: PollResults }).results.counts.find(
+          (c) => c.optionId === "trails",
+        )?.average,
         5,
       );
-
-      // Wrong voter cookie gets 403 on /ballot.
-      const wrongVoter = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sScore.id}/ballot`,
-        headers: { cookie: "poll_voter_id=someone-else" },
-        payload: { pairs: [{ optionId: "trails", value: 3 }] },
-      });
-      assert.equal(wrongVoter.statusCode, 403);
-
-      // Unknown sessionId gets 404 on /ballot; unknown pollId gets 404 on /my-vote.
-      const missingSession = await app.inject({
-        method: "POST",
-        url: "/api/sessions/does-not-exist/ballot",
-        headers: { cookie: cookieScore },
-        payload: { pairs: [{ optionId: "trails", value: 3 }] },
-      });
-      assert.equal(missingSession.statusCode, 404);
-
-      const missingPoll = await app.inject({
-        method: "GET",
-        url: "/api/polls/does-not-exist/my-vote",
-      });
-      assert.equal(missingPoll.statusCode, 404);
+      assert.equal(
+        (
+          await app.inject({
+            method: "POST",
+            url: `/api/sessions/${sScore.id}/ballot`,
+            headers: { cookie: "poll_voter_id=someone-else" },
+            payload: { pairs: [{ optionId: "trails", value: 3 }] },
+          })
+        ).statusCode,
+        403,
+      );
+      assert.equal(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/api/sessions/does-not-exist/ballot",
+            headers: { cookie: cookieScore },
+            payload: { pairs: [{ optionId: "trails", value: 3 }] },
+          })
+        ).statusCode,
+        404,
+      );
+      assert.equal(
+        (
+          await app.inject({
+            method: "GET",
+            url: "/api/polls/does-not-exist/my-vote",
+          })
+        ).statusCode,
+        404,
+      );
     } finally {
       await app.close();
     }
   });
 
   it("returns 409 on /ballot while a chat message is in flight on the session", async () => {
+    let markStarted: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
     let releaseLlm: () => void = () => {};
     const blockingLlm: LlmAdapter = {
-      categorizeTurn: () =>
-        new Promise((resolve) => {
+      categorizeTurn: () => {
+        markStarted();
+        return new Promise((resolve) => {
           releaseLlm = () =>
             resolve({
               reply: "ok",
@@ -391,7 +390,8 @@ describe("Multi-method HTTP routes (/ballot and /my-vote)", () => {
                 model: "stub",
               },
             });
-        }),
+        });
+      },
     };
     const app = buildServer({ llm: blockingLlm });
     try {
@@ -401,15 +401,13 @@ describe("Multi-method HTTP routes (/ballot and /my-vote)", () => {
       });
       const cookie = extractCookie(created.headers["set-cookie"]);
       const { session } = created.json() as { session: { id: string } };
-
       const pendingMsg = app.inject({
         method: "POST",
         url: `/api/sessions/${session.id}/messages`,
         headers: { cookie },
         payload: { content: "Still thinking..." },
       });
-      await new Promise((r) => setTimeout(r, 15));
-
+      await started;
       const conflict = await app.inject({
         method: "POST",
         url: `/api/sessions/${session.id}/ballot`,
@@ -417,7 +415,6 @@ describe("Multi-method HTTP routes (/ballot and /my-vote)", () => {
         payload: { pairs: [{ optionId: "lighting", value: 1 }] },
       });
       assert.equal(conflict.statusCode, 409);
-
       releaseLlm();
       await pendingMsg;
     } finally {

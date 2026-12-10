@@ -1,28 +1,24 @@
 /**
  * Pluggable voting methods following ODC ADR-0021:
- * every ballot is stored as a set of (optionId, value) integer pairs, and each
- * method contributes validation + pure tallying through a registry.
+ * every ballot is stored as (optionId, value) integer pairs, and each method
+ * supplies validation + pure tallying via VOTE_METHODS.
  */
 
 export type VotingMethodName = "single" | "approval" | "ranked" | "score";
-
 export interface VotePair {
   optionId: string;
   value: number;
 }
-
 export interface MethodParams {
   maxSelections?: number | undefined;
   minScore?: number | undefined;
   maxScore?: number | undefined;
   displayHint?: "list" | "rating_scale" | undefined;
 }
-
 export interface MethodOptionRef {
   id: string;
   label: string;
 }
-
 export interface ResultOptionSummary {
   optionId: string;
   label: string;
@@ -31,14 +27,12 @@ export interface ResultOptionSummary {
   average?: number | undefined;
   distribution?: Record<number, number> | undefined;
 }
-
 export interface RankedRound {
   round: number;
   counts: Record<string, number>;
   eliminatedOptionId?: string | undefined;
   winnerOptionId?: string | undefined;
 }
-
 export interface MethodResults {
   kind: VotingMethodName;
   rounds?: RankedRound[] | undefined;
@@ -46,18 +40,14 @@ export interface MethodResults {
   minScore?: number | undefined;
   maxScore?: number | undefined;
 }
-
 export interface ComputedTally {
   totalVotes: number;
   counts: ResultOptionSummary[];
   methodResults: MethodResults;
-  /** Primary numeric weight per option for trending rank sorting. */
   rankWeights: Map<string, number>;
 }
-
 export type BallotValidationResult =
   { ok: true; pairs: VotePair[] } | { ok: false; error: string };
-
 export interface VoteMethodSpec {
   name: VotingMethodName;
   validate(
@@ -75,39 +65,63 @@ export interface VoteMethodSpec {
 function validateCommonPairs(
   pairs: VotePair[],
   options: MethodOptionRef[],
-): { ok: true; optionIds: Set<string> } | { ok: false; error: string } {
+): { ok: true } | { ok: false; error: string } {
   if (!Array.isArray(pairs) || pairs.length === 0) {
     return { ok: false, error: "Ballot must include at least one choice" };
   }
   const validIds = new Set(options.map((o) => o.id));
   const seen = new Set<string>();
-  for (const pair of pairs) {
-    if (typeof pair.optionId !== "string" || !validIds.has(pair.optionId)) {
+  for (const p of pairs) {
+    if (typeof p.optionId !== "string" || !validIds.has(p.optionId)) {
+      return { ok: false, error: `Invalid option "${String(p.optionId)}"` };
+    }
+    if (seen.has(p.optionId)) {
+      return { ok: false, error: `Duplicate option "${p.optionId}" in ballot` };
+    }
+    if (!Number.isInteger(p.value)) {
       return {
         ok: false,
-        error: `Invalid option "${String(pair.optionId)}"`,
+        error: `Vote value for "${p.optionId}" must be an integer`,
       };
     }
-    if (seen.has(pair.optionId)) {
-      return {
-        ok: false,
-        error: `Duplicate option "${pair.optionId}" in ballot`,
-      };
-    }
-    if (!Number.isInteger(pair.value)) {
-      return {
-        ok: false,
-        error: `Vote value for "${pair.optionId}" must be an integer`,
-      };
-    }
-    seen.add(pair.optionId);
+    seen.add(p.optionId);
   }
-  return { ok: true, optionIds: seen };
+  return { ok: true };
 }
 
 function roundShare(count: number, total: number): number {
-  if (total <= 0) return 0;
-  return Math.round((count / total) * 1000) / 1000;
+  return total > 0 ? Math.round((count / total) * 1000) / 1000 : 0;
+}
+
+function countShareTally(
+  kind: "single" | "approval",
+  ballots: VotePair[][],
+  options: MethodOptionRef[],
+): ComputedTally {
+  const map = new Map<string, number>(options.map((o) => [o.id, 0]));
+  for (const ballot of ballots) {
+    const items = kind === "single" ? ballot.slice(0, 1) : ballot;
+    for (const pair of items) {
+      if (map.has(pair.optionId)) {
+        map.set(pair.optionId, (map.get(pair.optionId) ?? 0) + 1);
+      }
+    }
+  }
+  const totalVotes = ballots.length;
+  return {
+    totalVotes,
+    counts: options.map((opt) => {
+      const count = map.get(opt.id) ?? 0;
+      return {
+        optionId: opt.id,
+        label: opt.label,
+        count,
+        share: roundShare(count, totalVotes),
+      };
+    }),
+    methodResults: { kind },
+    rankWeights: map,
+  };
 }
 
 const singleMethod: VoteMethodSpec = {
@@ -121,37 +135,12 @@ const singleMethod: VoteMethodSpec = {
         error: "Single-choice polls accept exactly 1 option",
       };
     }
-    const only = pairs[0]!;
-    if (only.value !== 1) {
+    if (pairs[0]!.value !== 1) {
       return { ok: false, error: "Single-choice vote value must be 1" };
     }
-    return { ok: true, pairs: [{ optionId: only.optionId, value: 1 }] };
+    return { ok: true, pairs: [{ optionId: pairs[0]!.optionId, value: 1 }] };
   },
-  tally(ballots, options) {
-    const countsMap = new Map<string, number>();
-    for (const opt of options) countsMap.set(opt.id, 0);
-    for (const ballot of ballots) {
-      const first = ballot[0];
-      if (first && countsMap.has(first.optionId)) {
-        countsMap.set(first.optionId, (countsMap.get(first.optionId) ?? 0) + 1);
-      }
-    }
-    const totalVotes = ballots.length;
-    return {
-      totalVotes,
-      counts: options.map((opt) => {
-        const count = countsMap.get(opt.id) ?? 0;
-        return {
-          optionId: opt.id,
-          label: opt.label,
-          count,
-          share: roundShare(count, totalVotes),
-        };
-      }),
-      methodResults: { kind: "single" },
-      rankWeights: countsMap,
-    };
-  },
+  tally: (ballots, options) => countShareTally("single", ballots, options),
 };
 
 const approvalMethod: VoteMethodSpec = {
@@ -166,42 +155,15 @@ const approvalMethod: VoteMethodSpec = {
         error: `Approval polls allow at most ${maxSel} selections`,
       };
     }
-    for (const pair of pairs) {
-      if (pair.value !== 1) {
-        return { ok: false, error: "Approval vote values must be 1" };
-      }
+    if (pairs.some((p) => p.value !== 1)) {
+      return { ok: false, error: "Approval vote values must be 1" };
     }
     return {
       ok: true,
       pairs: pairs.map((p) => ({ optionId: p.optionId, value: 1 })),
     };
   },
-  tally(ballots, options) {
-    const countsMap = new Map<string, number>();
-    for (const opt of options) countsMap.set(opt.id, 0);
-    for (const ballot of ballots) {
-      for (const pair of ballot) {
-        if (countsMap.has(pair.optionId)) {
-          countsMap.set(pair.optionId, (countsMap.get(pair.optionId) ?? 0) + 1);
-        }
-      }
-    }
-    const totalVotes = ballots.length;
-    return {
-      totalVotes,
-      counts: options.map((opt) => {
-        const count = countsMap.get(opt.id) ?? 0;
-        return {
-          optionId: opt.id,
-          label: opt.label,
-          count,
-          share: roundShare(count, totalVotes),
-        };
-      }),
-      methodResults: { kind: "approval" },
-      rankWeights: countsMap,
-    };
-  },
+  tally: (ballots, options) => countShareTally("approval", ballots, options),
 };
 
 const rankedMethod: VoteMethodSpec = {
@@ -216,88 +178,66 @@ const rankedMethod: VoteMethodSpec = {
         error: `Ranked polls allow at most ${maxSel} ranked options`,
       };
     }
-    const ranks = pairs.map((p) => p.value).sort((a, b) => a - b);
-    for (let i = 0; i < ranks.length; i += 1) {
-      if (ranks[i] !== i + 1) {
+    const sorted = [...pairs].sort((a, b) => a.value - b.value);
+    for (let i = 0; i < sorted.length; i += 1) {
+      if (sorted[i]!.value !== i + 1) {
         return {
           ok: false,
           error: "Ranks must be contiguous integers starting at 1",
         };
       }
     }
-    const sorted = [...pairs].sort((a, b) => a.value - b.value);
     return { ok: true, pairs: sorted };
   },
   tally(ballots, options) {
     const totalVotes = ballots.length;
-    const firstChoice = new Map<string, number>();
-    for (const opt of options) firstChoice.set(opt.id, 0);
-
-    const orderedBallots = ballots.map((b) =>
-      [...b].sort((a, bPair) => a.value - bPair.value).map((p) => p.optionId),
+    const firstChoice = new Map<string, number>(options.map((o) => [o.id, 0]));
+    const ordered = ballots.map((b) =>
+      [...b].sort((a, x) => a.value - x.value).map((p) => p.optionId),
     );
-    for (const b of orderedBallots) {
-      const top = b[0];
-      if (top && firstChoice.has(top)) {
-        firstChoice.set(top, (firstChoice.get(top) ?? 0) + 1);
+    for (const b of ordered) {
+      if (b[0] && firstChoice.has(b[0])) {
+        firstChoice.set(b[0], (firstChoice.get(b[0]) ?? 0) + 1);
       }
     }
 
-    // Instant-Runoff Voting (IRV) rounds.
     const active = new Set(options.map((o) => o.id));
     const rounds: RankedRound[] = [];
     let winnerOptionId: string | null = null;
-
-    if (totalVotes > 0 && active.size > 0) {
-      for (let roundNum = 1; roundNum <= options.length; roundNum += 1) {
-        const roundCounts: Record<string, number> = {};
-        for (const id of active) roundCounts[id] = 0;
-        let activeTotal = 0;
-
-        for (const b of orderedBallots) {
-          const pick = b.find((id) => active.has(id));
-          if (pick) {
-            roundCounts[pick] = (roundCounts[pick] ?? 0) + 1;
-            activeTotal += 1;
-          }
+    for (let r = 1; totalVotes > 0 && r <= options.length && active.size; r++) {
+      const roundCounts: Record<string, number> = {};
+      for (const id of active) roundCounts[id] = 0;
+      let activeTotal = 0;
+      for (const b of ordered) {
+        const pick = b.find((id) => active.has(id));
+        if (pick) {
+          roundCounts[pick] = (roundCounts[pick] ?? 0) + 1;
+          activeTotal += 1;
         }
-
-        if (activeTotal === 0) {
-          rounds.push({ round: roundNum, counts: roundCounts });
-          break;
-        }
-
-        const entries = Object.entries(roundCounts);
-        const topEntry = entries.reduce((best, cur) =>
-          cur[1] > best[1] ? cur : best,
-        );
-        if (topEntry[1] * 2 > activeTotal || active.size === 1) {
-          winnerOptionId = topEntry[0];
-          rounds.push({
-            round: roundNum,
-            counts: roundCounts,
-            winnerOptionId,
-          });
-          break;
-        }
-
-        // Eliminate lowest-scoring active candidate (deterministic tie-break by option order).
-        let lowestId = entries[entries.length - 1]![0];
-        let lowestCount = entries[entries.length - 1]![1];
-        for (let i = entries.length - 2; i >= 0; i -= 1) {
-          const entry = entries[i]!;
-          if (entry[1] < lowestCount) {
-            lowestCount = entry[1];
-            lowestId = entry[0];
-          }
-        }
-        rounds.push({
-          round: roundNum,
-          counts: roundCounts,
-          eliminatedOptionId: lowestId,
-        });
-        active.delete(lowestId);
       }
+      if (activeTotal === 0) {
+        rounds.push({ round: r, counts: roundCounts });
+        break;
+      }
+      const entries = Object.entries(roundCounts);
+      const top = entries.reduce((best, cur) =>
+        cur[1] > best[1] ? cur : best,
+      );
+      if (top[1] * 2 > activeTotal || active.size === 1) {
+        winnerOptionId = top[0];
+        rounds.push({ round: r, counts: roundCounts, winnerOptionId });
+        break;
+      }
+      let lowest = entries[entries.length - 1]!;
+      for (let i = entries.length - 2; i >= 0; i -= 1) {
+        if (entries[i]![1] < lowest[1]) lowest = entries[i]!;
+      }
+      rounds.push({
+        round: r,
+        counts: roundCounts,
+        eliminatedOptionId: lowest[0],
+      });
+      active.delete(lowest[0]);
     }
 
     return {
@@ -311,11 +251,7 @@ const rankedMethod: VoteMethodSpec = {
           share: roundShare(count, totalVotes),
         };
       }),
-      methodResults: {
-        kind: "ranked",
-        rounds,
-        winnerOptionId,
-      },
+      methodResults: { kind: "ranked", rounds, winnerOptionId },
       rankWeights: firstChoice,
     };
   },
@@ -328,11 +264,11 @@ const scoreMethod: VoteMethodSpec = {
     if (!common.ok) return common;
     const minScore = params?.minScore ?? 1;
     const maxScore = params?.maxScore ?? 5;
-    for (const pair of pairs) {
-      if (pair.value < minScore || pair.value > maxScore) {
+    for (const p of pairs) {
+      if (p.value < minScore || p.value > maxScore) {
         return {
           ok: false,
-          error: `Score for "${pair.optionId}" must be between ${minScore} and ${maxScore}`,
+          error: `Score for "${p.optionId}" must be between ${minScore} and ${maxScore}`,
         };
       }
     }
@@ -344,48 +280,37 @@ const scoreMethod: VoteMethodSpec = {
   tally(ballots, options, params) {
     const minScore = params?.minScore ?? 1;
     const maxScore = params?.maxScore ?? 5;
-    const sums = new Map<string, number>();
-    const counts = new Map<string, number>();
+    const sums = new Map<string, number>(options.map((o) => [o.id, 0]));
+    const counts = new Map<string, number>(options.map((o) => [o.id, 0]));
     const dists = new Map<string, Record<number, number>>();
-
     for (const opt of options) {
-      sums.set(opt.id, 0);
-      counts.set(opt.id, 0);
       const dist: Record<number, number> = {};
       for (let s = minScore; s <= maxScore; s += 1) dist[s] = 0;
       dists.set(opt.id, dist);
     }
-
     for (const ballot of ballots) {
-      for (const pair of ballot) {
-        if (!sums.has(pair.optionId)) continue;
-        sums.set(pair.optionId, (sums.get(pair.optionId) ?? 0) + pair.value);
-        counts.set(pair.optionId, (counts.get(pair.optionId) ?? 0) + 1);
-        const dist = dists.get(pair.optionId)!;
-        dist[pair.value] = (dist[pair.value] ?? 0) + 1;
+      for (const p of ballot) {
+        if (!sums.has(p.optionId)) continue;
+        sums.set(p.optionId, (sums.get(p.optionId) ?? 0) + p.value);
+        counts.set(p.optionId, (counts.get(p.optionId) ?? 0) + 1);
+        const dist = dists.get(p.optionId)!;
+        dist[p.value] = (dist[p.value] ?? 0) + 1;
       }
     }
-
-    const totalVotes = ballots.length;
     return {
-      totalVotes,
+      totalVotes: ballots.length,
       counts: options.map((opt) => {
         const count = counts.get(opt.id) ?? 0;
         const sum = sums.get(opt.id) ?? 0;
-        const average = count > 0 ? Math.round((sum / count) * 100) / 100 : 0;
         return {
           optionId: opt.id,
           label: opt.label,
           count,
-          average,
+          average: count > 0 ? Math.round((sum / count) * 100) / 100 : 0,
           distribution: dists.get(opt.id),
         };
       }),
-      methodResults: {
-        kind: "score",
-        minScore,
-        maxScore,
-      },
+      methodResults: { kind: "score", minScore, maxScore },
       rankWeights: sums,
     };
   },
