@@ -278,7 +278,102 @@ describe("Poll Agent Web UI", () => {
     expect(
       await screen.findByRole("region", { name: "LL-Lamb embedded poll chat" }),
     ).toBeTruthy();
+    expect(
+      screen.getByRole("complementary", { name: "Vote and live results" }),
+    ).toBeTruthy();
     expect(screen.getByRole("button", { name: "LL-Lamb Chat" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Built-in Chat" })).toBeTruthy();
+  });
+
+  it("casts an approval ballot from the native side-by-side Vote panel in Embed mode", async () => {
+    const approvalPoll = {
+      ...SAMPLE_POLL,
+      id: "meeting-format",
+      title: "Monthly Community Meetings",
+      method: "approval" as const,
+    };
+    let submittedPairs: unknown = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/polls") {
+          return jsonResponse({ polls: [approvalPoll] });
+        }
+        if (
+          url === "/api/polls/meeting-format/sessions" &&
+          init?.method === "POST"
+        ) {
+          return jsonResponse({
+            session: makeSession({ pollId: "meeting-format" }),
+          });
+        }
+        if (url === "/api/embed/token" && init?.method === "POST") {
+          return jsonResponse({
+            enabled: true,
+            embedToken: "tok_demo",
+            appOrigin: "https://ll-lamb.com",
+            mode: "bridge",
+          });
+        }
+        if (url === "/api/sessions/sess-1/ballot" && init?.method === "POST") {
+          submittedPairs = JSON.parse(String(init.body ?? "{}")) as unknown;
+          return jsonResponse({
+            session: makeSession({
+              pollId: "meeting-format",
+              state: "recorded",
+              recordedBallot: [
+                { optionId: "lighting", value: 1 },
+                { optionId: "dog-park", value: 1 },
+              ],
+            }),
+            results: {
+              pollId: "meeting-format",
+              method: "approval",
+              totalVotes: 1,
+              counts: [
+                {
+                  optionId: "lighting",
+                  label: "Night trail lighting",
+                  count: 1,
+                },
+                { optionId: "dog-park", label: "Fenced dog park", count: 1 },
+              ],
+            },
+          });
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(
+      await screen.findByRole("button", {
+        name: /Monthly Community Meetings/i,
+      }),
+    );
+
+    // Select both options in the native side VotePanel and cast vote.
+    const panel = await screen.findByRole("complementary", {
+      name: "Vote and live results",
+    });
+    expect(panel.textContent).toContain("Pick any");
+    await user.click(
+      screen.getByRole("button", { name: "Night trail lighting" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Fenced dog park" }));
+    await user.click(screen.getByRole("button", { name: "Cast vote" }));
+
+    expect(submittedPairs).toEqual({
+      pairs: [
+        { optionId: "lighting", value: 1 },
+        { optionId: "dog-park", value: 1 },
+      ],
+    });
+    expect(
+      await screen.findByRole("region", { name: "Live poll results" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Change vote" })).toBeTruthy();
   });
 });

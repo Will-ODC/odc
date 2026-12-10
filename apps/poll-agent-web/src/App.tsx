@@ -11,16 +11,20 @@ import {
   confirmProposal,
   fetchEmbedToken,
   fetchPolls,
+  fetchResults,
   selectOption,
   sendMessage,
   startSession,
+  submitBallot,
   type EmbedTokenResponse,
   type PollResults,
   type PollSession,
   type PollSummary,
   type PollTheme,
+  type VotePair,
 } from "./api.js";
 import { EmbedChatPane } from "./EmbedChatPane.js";
+import { VotePanel } from "./VotePanel.js";
 
 export function App() {
   const [polls, setPolls] = useState<PollSummary[]>([]);
@@ -29,6 +33,7 @@ export function App() {
   const [activePollId, setActivePollId] = useState<string | null>(null);
   const [session, setSession] = useState<PollSession | null>(null);
   const [results, setResults] = useState<PollResults | null>(null);
+  const [draftBallot, setDraftBallot] = useState<VotePair[] | null>(null);
   const [draft, setDraft] = useState("");
   const [showAddOption, setShowAddOption] = useState(false);
   const [newOptionLabel, setNewOptionLabel] = useState("");
@@ -275,6 +280,43 @@ export function App() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleSubmitBallot = async (pairs: VotePair[]) => {
+    if (!session || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await submitBallot(session.id, pairs);
+      setSession(res.session);
+      setResults(res.results);
+      setDraftBallot(null);
+      if (res.themes && activePollId) {
+        updatePollThemes(activePollId, res.themes, res.results.totalVotes);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not record your vote.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGetResults = async (): Promise<PollResults | null> => {
+    if (!activePollId) return null;
+    try {
+      const res = await fetchResults(activePollId);
+      setResults(res.results);
+      return res.results;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleBridgeProposeBallot = (pairs: VotePair[]) => {
+    setDraftBallot(pairs);
+    return { ok: true };
   };
 
   const handleBridgeAddAndSelect = async (
@@ -700,109 +742,20 @@ export function App() {
               embedToken={embedInfo.embedToken}
               appOrigin={embedInfo.appOrigin}
               onSelectOption={handleSelectTrending}
+              onProposeBallot={handleBridgeProposeBallot}
+              onGetResults={handleGetResults}
               onAddAndSelectOption={handleBridgeAddAndSelect}
             />
-            {(session?.state === "confirming" && session.proposal) ||
-            (session?.state === "recorded" && results) ? (
-              <div className="embed-action-tray">
-                {session?.state === "confirming" && session.proposal && (
-                  <div
-                    className="confirm-card"
-                    role="region"
-                    aria-label="Confirm your categorized vote"
-                  >
-                    <p className="card-eyebrow">
-                      {session.proposal.isNewOption
-                        ? "New option · Confirm your vote"
-                        : "Confirm your vote"}
-                    </p>
-                    <p className="card-choice">
-                      {session.proposal.optionLabel}
-                    </p>
-                    <p className="card-summary">{session.proposal.summary}</p>
-                    <div className="card-actions">
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        onClick={() => void handleConfirm("confirm")}
-                        disabled={busy}
-                      >
-                        {session.proposal.isNewOption
-                          ? "Add & confirm vote"
-                          : "Confirm vote"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        onClick={() => void handleConfirm("revise")}
-                        disabled={busy}
-                      >
-                        Edit / Clarify
-                      </button>
-                    </div>
-                  </div>
-                )}
-                {session?.state === "recorded" && results && (
-                  <div
-                    className="results-card"
-                    role="region"
-                    aria-label="Live poll results"
-                  >
-                    <p className="card-eyebrow">
-                      Live results ({results.totalVotes}{" "}
-                      {results.totalVotes === 1 ? "vote" : "votes"})
-                    </p>
-                    {results.counts.map((item) => {
-                      const pct =
-                        results.totalVotes > 0
-                          ? Math.round((item.count / results.totalVotes) * 100)
-                          : 0;
-                      const isYourVote =
-                        session.recordedOptionId === item.optionId;
-                      const rowContent = (
-                        <>
-                          <span className="result-meta">
-                            <span>
-                              {item.label}
-                              {isYourVote && (
-                                <span className="your-vote-tag">Your vote</span>
-                              )}
-                            </span>
-                            <span className="result-meta-right">
-                              {item.count} ({pct}%)
-                            </span>
-                          </span>
-                          <span className="result-bar-track">
-                            <span
-                              className="result-bar-fill"
-                              style={{ width: `${pct}%` }}
-                            />
-                          </span>
-                        </>
-                      );
-                      return isYourVote ? (
-                        <div key={item.optionId} className="result-row">
-                          {rowContent}
-                        </div>
-                      ) : (
-                        <button
-                          key={item.optionId}
-                          type="button"
-                          className="result-row result-row-selectable"
-                          disabled={busy}
-                          aria-label={`Switch vote to ${item.label}, ${item.count} ${item.count === 1 ? "vote" : "votes"} (${pct}%)`}
-                          onClick={() =>
-                            void handleSelectTrending(item.optionId)
-                          }
-                        >
-                          {rowContent}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            ) : null}
+            <VotePanel
+              poll={activePoll}
+              session={session}
+              results={results}
+              draftPairs={draftBallot}
+              busy={busy}
+              onSelectSingle={handleSelectTrending}
+              onConfirmProposal={handleConfirm}
+              onSubmitBallot={handleSubmitBallot}
+            />
           </div>
         ) : (
           <>
