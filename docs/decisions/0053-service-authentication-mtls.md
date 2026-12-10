@@ -170,7 +170,9 @@ Refusals:
   registration). For `POST /appends` the caller check runs right after the
   body is parsed (`400 bad_request` first), before every other check: before
   `422 type_not_accepted`, `409 stale_tail`, `503 batch_pending` and EV-26.
-  The operator signature checks are unchanged.
+  For `POST /issues/{issue_id}/close`, which is operator-only, a call by
+  `identity` is refused `403 caller_not_allowed` first, before the body is
+  read. The operator signature checks are unchanged.
 
 Callers treat a TLS failure as "no answer" (`services/ledger/API.md`, "Calls
 the ledger makes"): the other side may be misconfigured or restarting, and a
@@ -182,7 +184,10 @@ A client trusts only its CA bundle, and accepts the server only if its
 certificate chains to that bundle, is inside its validity window, is not on
 the client's own deny list (decision 8), and has a URI SAN of exactly
 `spiffe://<own trust domain>/<expected service>`. Hostnames are not used for
-identity, so certificates name no platform hostname.
+identity, so certificates name no platform hostname. This binds every
+client: the ledger, identity, and operator tooling calling the ledger's
+internal port, which applies these checks and its own deny list like any
+service.
 
 _Implementer note._ Server certificates carry no DNS SAN, so Node's default
 `checkServerIdentity` (a hostname check) would refuse every server. Each
@@ -234,11 +239,16 @@ check. The ledger's `LEDGER_SIGNER_URL` must be `https:`.
   published `0x01…01` and `0x02…02` seeds S-G names. Test certificates run
   until 2036, so CI does not break on expiry; the script's `test-set` mode
   alone may exceed 90 days.
-- **Published CA fingerprints are compiled in.** Each service carries, as
-  constants in its own source, the SHA-256 fingerprints of **every** CA
-  certificate in `tools/service-certs/test/`, the other CA included. It never
-  reads `tools/` at run time. A test in each service checks that its constants
-  match the committed test set, so a regenerated set cannot drift.
+- **Published CA fingerprints are compiled in, append-only.** Each service
+  carries, as constants in its own source, the SHA-256 fingerprints of
+  **every** CA certificate ever committed under `tools/service-certs/test/`,
+  the other CA included. It never reads `tools/` at run time. The list only
+  grows: a regenerated test set adds its new CA fingerprints and never removes
+  an old one, because the old test CA keys stay public in git history. A test
+  in each service checks that every CA in the committed set is in its
+  constants (a subset check, not equality), so a regenerated set cannot slip
+  past it. The script's `test-set` mode prints the new fingerprints and says
+  to append them, never delete; its README says the same.
 - At start, a service whose own certificate's trust domain is **not**
   `odc-test` **refuses to start** if its CA bundle holds any certificate with a
   published fingerprint, **whatever the flag says**.
@@ -257,17 +267,21 @@ check. The ledger's `LEDGER_SIGNER_URL` must be `https:`.
 
 - Each service takes `<SERVICE>_TLS_CERT`, `<SERVICE>_TLS_KEY` and
   `<SERVICE>_TLS_CA` (PEM text) and `<SERVICE>_TLS_DENY` (decision 8), for
-  example `LEDGER_TLS_CERT`. PEM text, not file paths, because platform secret
+  example `LEDGER_TLS_CERT`. All four are required: `<SERVICE>_TLS_DENY` may
+  be empty, but unset it refuses start, so an omitted deny list is never
+  mistaken for an empty one. PEM text, not file paths, because platform secret
   stores hold values. A configuration error names the variable and never
   echoes its value.
 - Mutual TLS adds no request logging. A server may log a refused handshake
   with the presented URI SAN (if any) and the reason. On the signer admission
-  port, nothing records a successful connection or request: no log line,
-  metric, trace, or per-connection or per-request counter with a timestamp,
+  port, and in identity's client to that port, nothing records a successful
+  connection or request: no log line, metric, trace, or per-connection or
+  per-request counter with a timestamp,
   including TLS-library and runtime debug output (for example `NODE_DEBUG`
   for `tls`, `net` or `http`, which must stay off). Each would record when an
   entry was pushed, which ADR-0043 decision 1 ("No arrival time anywhere")
-  forbids in "request logs, metrics, traces". Keys are never logged.
+  forbids in "request logs, metrics, traces", "on identity and on the signer
+  alike". Keys are never logged.
 - The ledger keeps binding its internal port to a private interface
   (`LEDGER_INTERNAL_HOST`); the private network stays as a second layer.
 - Mutually authenticated ports are never platform health-checked: a probe has
@@ -309,7 +323,9 @@ parallel.
    below).
 5. **Identity** (`services/identity/`): its clients for the ledger internal
    port and the signer admission port present the identity certificate and
-   check the server and identity's own deny list (decisions 7, 8).
+   check the server and identity's own deny list (decisions 7, 8). Its signer
+   client records no successful connection or request (decision 10), with a
+   test for it.
 6. **Production issuance runbook**, before any production deployment of the
    core: the CA ceremony, issuing each service, where each secret goes,
    rotation dates, revocation (every service in either direction) and CA
