@@ -5,6 +5,7 @@ export interface EmbedServiceConfig {
   baseUrl: string;
   appOrigin: string;
   childAllowance: number;
+  pinnedModel?: string | undefined;
 }
 
 export interface EmbedTokenResult {
@@ -75,6 +76,18 @@ export class LlLambEmbedService implements EmbedService {
     const childId = await this.getOrCreateChildId(input.voterId);
     const base = this.config.baseUrl.replace(/\/$/, "");
 
+    const pinnedModel = this.config.pinnedModel?.trim();
+    const embedConfig: Record<string, unknown> = {
+      mode: "bridge",
+      allowed_origins: [input.allowedOrigin],
+      ui: {
+        ...(pinnedModel ? { model_picker: false } : {}),
+        voice: false,
+        session_history: false,
+      },
+      ...(pinnedModel ? { allowed_models: [pinnedModel] } : {}),
+    };
+
     const res = await fetch(`${base}/api/v1/auth/embed-token`, {
       method: "POST",
       signal: AbortSignal.timeout(30_000),
@@ -85,15 +98,7 @@ export class LlLambEmbedService implements EmbedService {
       body: JSON.stringify({
         child_id: childId,
         expires_in_hours: 24,
-        config: {
-          mode: "bridge",
-          allowed_origins: [input.allowedOrigin],
-          ui: {
-            model_picker: false,
-            voice: false,
-            session_history: false,
-          },
-        },
+        config: embedConfig,
       }),
     });
     if (!res.ok) {
@@ -129,5 +134,6 @@ export function createDefaultEmbedService(
     baseUrl: env.ON_STEP_BASE_URL?.trim() || "https://ll.lambapi.com",
     appOrigin: env.ON_STEP_APP_ORIGIN?.trim() || "https://ll-lamb.com",
     childAllowance,
+    pinnedModel: env.ON_STEP_EMBED_MODEL?.trim() || undefined,
   });
 }

@@ -757,40 +757,46 @@ export function App() {
                         results.totalVotes > 0
                           ? Math.round((item.count / results.totalVotes) * 100)
                           : 0;
-                      return (
-                        <div key={item.optionId} className="result-row">
-                          <div className="result-meta">
+                      const isYourVote =
+                        session.recordedOptionId === item.optionId;
+                      const rowContent = (
+                        <>
+                          <span className="result-meta">
                             <span>
                               {item.label}
-                              {session.recordedOptionId === item.optionId && (
+                              {isYourVote && (
                                 <span className="your-vote-tag">Your vote</span>
                               )}
                             </span>
                             <span className="result-meta-right">
-                              <span>
-                                {item.count} ({pct}%)
-                              </span>
-                              {session.recordedOptionId !== item.optionId && (
-                                <button
-                                  type="button"
-                                  className="switch-vote-btn"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void handleSelectTrending(item.optionId)
-                                  }
-                                >
-                                  Switch
-                                </button>
-                              )}
+                              {item.count} ({pct}%)
                             </span>
-                          </div>
-                          <div className="result-bar-track">
-                            <div
+                          </span>
+                          <span className="result-bar-track">
+                            <span
                               className="result-bar-fill"
                               style={{ width: `${pct}%` }}
                             />
-                          </div>
+                          </span>
+                        </>
+                      );
+                      return isYourVote ? (
+                        <div key={item.optionId} className="result-row">
+                          {rowContent}
                         </div>
+                      ) : (
+                        <button
+                          key={item.optionId}
+                          type="button"
+                          className="result-row result-row-selectable"
+                          disabled={busy}
+                          aria-label={`Switch vote to ${item.label}`}
+                          onClick={() =>
+                            void handleSelectTrending(item.optionId)
+                          }
+                        >
+                          {rowContent}
+                        </button>
                       );
                     })}
                   </div>
@@ -891,40 +897,44 @@ export function App() {
                       results.totalVotes > 0
                         ? Math.round((item.count / results.totalVotes) * 100)
                         : 0;
-                    return (
-                      <div key={item.optionId} className="result-row">
-                        <div className="result-meta">
+                    const isYourVote =
+                      session.recordedOptionId === item.optionId;
+                    const rowContent = (
+                      <>
+                        <span className="result-meta">
                           <span>
                             {item.label}
-                            {session.recordedOptionId === item.optionId && (
+                            {isYourVote && (
                               <span className="your-vote-tag">Your vote</span>
                             )}
                           </span>
                           <span className="result-meta-right">
-                            <span>
-                              {item.count} ({pct}%)
-                            </span>
-                            {session.recordedOptionId !== item.optionId && (
-                              <button
-                                type="button"
-                                className="switch-vote-btn"
-                                disabled={busy}
-                                onClick={() =>
-                                  void handleSelectTrending(item.optionId)
-                                }
-                              >
-                                Switch
-                              </button>
-                            )}
+                            {item.count} ({pct}%)
                           </span>
-                        </div>
-                        <div className="result-bar-track">
-                          <div
+                        </span>
+                        <span className="result-bar-track">
+                          <span
                             className="result-bar-fill"
                             style={{ width: `${pct}%` }}
                           />
-                        </div>
+                        </span>
+                      </>
+                    );
+                    return isYourVote ? (
+                      <div key={item.optionId} className="result-row">
+                        {rowContent}
                       </div>
+                    ) : (
+                      <button
+                        key={item.optionId}
+                        type="button"
+                        className="result-row result-row-selectable"
+                        disabled={busy}
+                        aria-label={`Switch vote to ${item.label}`}
+                        onClick={() => void handleSelectTrending(item.optionId)}
+                      >
+                        {rowContent}
+                      </button>
                     );
                   })}
                   {activePoll && (
