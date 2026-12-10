@@ -9,6 +9,7 @@ dist/
 .DS_Store
 coverage/
 services/verifier/verifier
+tools/service-certs/.test-set-in-progress/
 .claude/worktrees/
 /wt-*/
 
