@@ -92,12 +92,16 @@ with its own process, database, and two private-network HTTPS ports (one for
 
 - **Mutual TLS from day one.** Both ports require a client certificate for the
   expected caller (`identity` on the admission port, `ledger` on the ledger
-  port) and refuse any other caller; the two ports remain as defense in depth.
-  Exact certificate handling (issuance and rotation) is set by the
-  service-authentication ADR, owed.
+  port) and refuse any other caller. The two ports remain as defense in depth.
+  Certificate handling follows
+  [ADR-0053](../../docs/decisions/0053-service-authentication-mtls.md).
   The built ledger client uses a single unauthenticated `LEDGER_SIGNER_URL`.
   The client and “Calls the ledger makes” in `services/ledger/API.md` need an
-  mTLS update pending that ADR.
+  mTLS update pending ADR-0053 build step 3.
+- **Admission port.** Successful connections and requests must leave no log
+  line, metric, trace, or timestamped per-connection or per-request counter.
+  Keep TLS-library and runtime debug output off for this traffic (ADR-0053
+  decision 10, ADR-0043 decision 1).
 - **Deterministic Ed25519 (RFC 8032 §5.1.6).** Every `vote_cast` signature uses
   standard deterministic Ed25519 with no random or caller-supplied nonce, so the
   signature bytes depend only on the registrar key and the HA-15 signing
