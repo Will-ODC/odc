@@ -95,6 +95,13 @@ end_date() {
   openssl x509 -in "$1" -noout -enddate -dateopt iso_8601
 }
 
+ca_fingerprint() {
+  local fingerprint
+  fingerprint=$(openssl x509 -in "$1" -noout -fingerprint -sha256) || return 1
+  fingerprint=${fingerprint#*=}
+  printf '%s\n' "${fingerprint//:/}" | tr 'A-F' 'a-f'
+}
+
 service_eku() {
   case "$1" in
     ledger|signer) printf '%s\n' clientAuth,serverAuth ;;
@@ -105,8 +112,13 @@ service_eku() {
 
 issue() {
   local kind=${1-} domain=${2-} service days eku ca_cert ca_key output name ca_public_key ca_end leaf_end
-  local passphrase_source=
+  local fingerprint passphrase_source=
   [[ $domain =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || fail "Invalid trust domain."
+  case "$domain" in
+    odc-test|odc-wrong)
+      fail "Trust domain '$domain' is reserved for the published test set. Use a different trust domain for issue, or run test-set to regenerate fixtures."
+      ;;
+  esac
   if [[ ${ODC_CA_PASSPHRASE+x} ]]; then
     [[ -n $ODC_CA_PASSPHRASE ]] || fail "ODC_CA_PASSPHRASE must be nonempty."
     passphrase_source=env:ODC_CA_PASSPHRASE
@@ -124,6 +136,12 @@ issue() {
         fail "Service certificate lifetime must be between 1 and 90 days."
       ca_cert=$(realpath -- "$5")
       ca_key=$(realpath -- "$6")
+      fingerprint=$(ca_fingerprint "$ca_cert")
+      if grep -Fx -- "$fingerprint" "$tool_dir/test/fingerprints.txt" >/dev/null; then
+        fail "Refusing to sign with a published test CA. Use a private CA for this environment."
+      else
+        [[ $? == 1 ]] || fail "Could not check the published test CA fingerprints. Restore test/fingerprints.txt and retry."
+      fi
       ca_end=$(end_date "$ca_cert")
       output=$(new_output_path "$7")
       ca_public_key=$(openssl x509 -in "$ca_cert" -noout -pubkey | openssl pkey -pubin -noout -text)
@@ -175,7 +193,7 @@ fixture_leaf() {
 }
 
 test_set() {
-  local destination="$tool_dir/test" service ca fingerprint file
+  local destination="$tool_dir/test" service ca file
   # A fixed scratch directory also serializes regenerations in this checkout.
   mkdir -- "$tool_dir/.test-set-in-progress" || fail "Test-set regeneration is already in progress."
   scratch="$tool_dir/.test-set-in-progress"
@@ -195,9 +213,7 @@ test_set() {
   fixture_leaf wrong-usage ca serverAuth URI:spiffe://odc-test/ledger
 
   for ca in ca other-ca; do
-    fingerprint=$(openssl x509 -in "$ca.cert.pem" -noout -fingerprint -sha256)
-    fingerprint=${fingerprint#*=}
-    printf '%s\n' "${fingerprint//:/}" | tr 'A-F' 'a-f' >> fingerprints.txt
+    ca_fingerprint "$ca.cert.pem" >> fingerprints.txt
   done
 
   if [[ -L $destination || ( -e $destination && ! -d $destination ) ]]; then

@@ -209,22 +209,46 @@ for (const service of services) {
   });
 }
 
-test("issue refuses 91 days before creating an output directory", () => {
-  const output = join(scratch, "too-long");
-  assertRefusal(
-    runScript(
-      "issue",
-      "service",
-      "odc-local",
-      "ledger",
-      "91",
-      certPath(issuedCa, "ca"),
-      keyPath(issuedCa, "ca"),
-      output,
-    ),
-    /between 1 and 90 days/,
-  );
-  assert.ok(!existsSync(output));
+for (const days of ["91", "0", "abc", "090"]) {
+  test(`issue refuses a lifetime of ${days} days before creating output`, () => {
+    const output = join(scratch, `invalid-days-${days}`);
+    assertRefusal(
+      runScript(
+        "issue",
+        "service",
+        "odc-local",
+        "ledger",
+        days,
+        certPath(issuedCa, "ca"),
+        keyPath(issuedCa, "ca"),
+        output,
+      ),
+      /between 1 and 90 days/,
+    );
+    assert.ok(!existsSync(output));
+  });
+}
+
+test("issue refuses both published test CAs by SHA-256 fingerprint", () => {
+  for (const name of ["ca", "other-ca"]) {
+    const copiedCert = certPath(scratch, `copied-${name}`);
+    copyFileSync(certPath(fixtures, name), copiedCert);
+    const output = join(scratch, `issued-by-${name}`);
+    assertRefusal(
+      runScript(
+        "issue",
+        "service",
+        "odc-local",
+        "ledger",
+        "1",
+        copiedCert,
+        keyPath(fixtures, name),
+        output,
+      ),
+      /published test CA.*Use a private CA/,
+    );
+    assert.ok(!existsSync(output));
+  }
 });
 
 test("issue refuses a CA with a key on a different curve", () => {
@@ -307,7 +331,7 @@ test("issue refuses a leaf that would outlive an otherwise valid CA", () => {
   assert.ok(!existsSync(output));
 });
 
-test("issue refuses an unknown service and a trust domain containing SAN syntax", () => {
+test("issue refuses an unknown service and invalid or reserved trust domains", () => {
   const output = join(scratch, "invalid-identity");
   const args = ["1", certPath(issuedCa, "ca"), keyPath(issuedCa, "ca"), output];
   assertRefusal(
@@ -318,6 +342,16 @@ test("issue refuses an unknown service and a trust domain containing SAN syntax"
     runScript("issue", "service", "odc-local,DNS:local", "ledger", ...args),
     /Invalid trust domain/,
   );
+  for (const domain of ["odc-test", "odc-wrong"]) {
+    const reason = new RegExp(
+      `${domain}.*reserved.*Use a different trust domain`,
+    );
+    assertRefusal(runScript("issue", "ca", domain, output), reason);
+    assertRefusal(
+      runScript("issue", "service", domain, "ledger", ...args),
+      reason,
+    );
+  }
   assert.ok(!existsSync(output));
 });
 
@@ -456,4 +490,12 @@ test("test-set replaces the fixtures on regeneration and prints both new fingerp
   assert.deepEqual(printed, regenerated);
   assertSuccess(verify(destination, "identity"));
   assertSuccess(verify(destination, "wrong-ca", "other-ca"));
+  assert.equal(
+    cert(destination, "identity").subjectAltName,
+    "URI:spiffe://odc-test/identity",
+  );
+  assert.equal(
+    cert(destination, "wrong-trust-domain").subjectAltName,
+    "URI:spiffe://odc-wrong/identity",
+  );
 });
