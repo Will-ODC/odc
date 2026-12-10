@@ -7,7 +7,8 @@ The ledger listens on two ports.
 - **Internal** (`LEDGER_INTERNAL_PORT`): the write path and the operator's
   close call. Bind it to a private network only. It needs no session or token:
   every request it accepts carries a signature the ledger checks against keys on
-  the log.
+  the log. ADR-0053 (proposed) adds mutual TLS to this port and to the signer
+  calls; this text changes when that is built.
 
 Ballots are never submitted to the ledger. They reach the log only through
 batches the ledger seals and the signer signs (see "Calls the ledger makes").
