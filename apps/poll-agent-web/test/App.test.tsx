@@ -202,12 +202,18 @@ describe("Poll Agent Web UI", () => {
     });
     await user.click(card);
 
-    expect(await screen.findByText(SAMPLE_POLL.prompt)).toBeTruthy();
+    expect(
+      (await screen.findAllByText(SAMPLE_POLL.prompt)).length,
+    ).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/token|cost|\$/i)).toBeNull();
+    // Left Trending sidebar rail is removed.
+    expect(
+      screen.queryByRole("region", { name: "Trending options" }),
+    ).toBeNull();
 
-    // Click a trending option directly from the left panel.
+    // Click an option directly in the native Vote panel.
     await user.click(
-      screen.getByRole("button", { name: /#1 Night trail lighting/i }),
+      screen.getByRole("button", { name: "Night trail lighting" }),
     );
     expect(
       await screen.findByRole("region", {
@@ -215,7 +221,7 @@ describe("Poll Agent Web UI", () => {
       }),
     ).toBeTruthy();
 
-    // Add an arbitrary new option via sidebar form.
+    // Add an arbitrary new option inline below VotePanel.
     await user.click(screen.getByRole("button", { name: "+ Add new option" }));
     await user.type(
       screen.getByLabelText("New option name"),
@@ -223,7 +229,9 @@ describe("Poll Agent Web UI", () => {
     );
     await user.click(screen.getByRole("button", { name: "Add & select" }));
 
-    expect((await screen.findAllByText("Pickleball courts")).length).toBe(2);
+    expect(
+      (await screen.findAllByText("Pickleball courts")).length,
+    ).toBeGreaterThanOrEqual(1);
     await user.click(screen.getByRole("button", { name: "Confirm vote" }));
 
     expect(
@@ -390,6 +398,14 @@ describe("Poll Agent Web UI", () => {
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url === "/api/polls") return jsonResponse({ polls: [rankedPoll] });
+        if (url.startsWith("/api/polls/transit-priority/comments")) {
+          return jsonResponse({
+            pollId: "transit-priority",
+            sort: "balanced",
+            framing: "",
+            comments: [],
+          });
+        }
         if (url === "/api/polls/transit-priority/sessions") {
           return jsonResponse({
             session: makeSession({ pollId: "transit-priority" }),
@@ -462,5 +478,95 @@ describe("Poll Agent Web UI", () => {
       "Save failed",
     );
     expect(screen.getByRole("button", { name: "Cast vote" })).toBeTruthy();
+  });
+
+  it("loads Conversation feed with Balanced/Trending/Random sort, anonymous posting, and moderation error retention", async () => {
+    let lastSort = "";
+    let postAttempt = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/polls") return jsonResponse({ polls: [SAMPLE_POLL] });
+        if (url === "/api/polls/park-upgrade/sessions") {
+          return jsonResponse({ session: makeSession() }, 201);
+        }
+        if (url === "/api/embed/token") return jsonResponse({ enabled: false });
+        if (url.startsWith("/api/polls/park-upgrade/comments")) {
+          if (init?.method === "POST") {
+            postAttempt += 1;
+            if (postAttempt === 1) {
+              return jsonResponse(
+                { error: "Personal attacks cannot be posted." },
+                422,
+              );
+            }
+            const body = JSON.parse(String(init.body ?? "{}")) as {
+              content: string;
+              anonymous: boolean;
+            };
+            return jsonResponse(
+              {
+                comment: {
+                  id: "c-new",
+                  pollId: "park-upgrade",
+                  optionId: null,
+                  authorLabel: body.anonymous ? "Anonymous" : "Neighbor",
+                  anonymous: body.anonymous,
+                  content: body.content,
+                  endorsements: 0,
+                  createdAt: "2026-12-10T02:00:00Z",
+                },
+              },
+              201,
+            );
+          }
+          lastSort = new URL(`http://x${url}`).searchParams.get("sort") ?? "";
+          return jsonResponse({
+            pollId: "park-upgrade",
+            sort: lastSort,
+            framing: "Goal: collective action — agree to disagree.",
+            comments: [
+              {
+                id: "c-1",
+                pollId: "park-upgrade",
+                optionId: "lighting",
+                authorLabel: "Maya R.",
+                anonymous: false,
+                content: "Solar LEDs help everyone after dusk.",
+                endorsements: 5,
+                createdAt: "2026-12-10T01:00:00Z",
+              },
+            ],
+          });
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(
+      await screen.findByRole("button", { name: /Riverside Park Upgrade/i }),
+    );
+    expect(
+      await screen.findByText("Solar LEDs help everyone after dusk."),
+    ).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Random" }));
+    await waitFor(() => expect(lastSort).toBe("random"));
+
+    const input = screen.getByLabelText("Add your perspective");
+    await user.type(input, "Blocked draft text");
+    await user.click(screen.getByLabelText("Post anonymously"));
+    await user.click(screen.getByRole("button", { name: "Post" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Personal attacks cannot be posted.",
+    );
+    // Draft is preserved after moderation rejection so user can revise.
+    expect((input as HTMLTextAreaElement).value).toBe("Blocked draft text");
+
+    await user.click(screen.getByRole("button", { name: "Post" }));
+    expect(await screen.findByText("Anonymous")).toBeTruthy();
   });
 });
