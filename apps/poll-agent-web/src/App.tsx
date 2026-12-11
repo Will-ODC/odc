@@ -59,6 +59,13 @@ export function App() {
   const [embedInfo, setEmbedInfo] = useState<EmbedTokenResponse | null>(null);
   const [chatMode, setChatMode] = useState<"builtin" | "embed">("builtin");
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const voteModalRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  const closeVoteModal = useCallback(() => {
+    setVoteModalOpen(false);
+    setShowAddOption(false);
+  }, []);
 
   const loadComments = useCallback(
     async (pollId: string, sort: CommentSort) => {
@@ -155,12 +162,56 @@ export function App() {
 
   useEffect(() => {
     if (!voteModalOpen) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    voteModalRef.current?.focus();
+
+    const focusableSelector =
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") setVoteModalOpen(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeVoteModal();
+        return;
+      }
+      if (e.key === "Tab" && voteModalRef.current) {
+        const focusables = Array.from(
+          voteModalRef.current.querySelectorAll<HTMLElement>(focusableSelector),
+        );
+        if (focusables.length === 0) {
+          e.preventDefault();
+          voteModalRef.current.focus();
+          return;
+        }
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        if (e.shiftKey) {
+          if (
+            document.activeElement === first ||
+            document.activeElement === voteModalRef.current
+          ) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [voteModalOpen]);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && prev.isConnected) {
+        prev.focus();
+      }
+    };
+  }, [voteModalOpen, closeVoteModal]);
 
   useEffect(() => {
     const el = messagesEndRef.current;
@@ -190,6 +241,9 @@ export function App() {
     try {
       const { session: updated } = await sendMessage(session.id, text);
       setSession(updated);
+      if (updated.state === "confirming") {
+        setVoteModalOpen(true);
+      }
       setDraft("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not send message.");
@@ -278,6 +332,7 @@ export function App() {
       setShowAddOption(false);
       const res = await selectOption(session.id, added.option.optionId);
       setSession(res.session);
+      setVoteModalOpen(true);
       if (res.results) setResults(res.results);
       if (res.themes) {
         updatePollThemes(activePollId, res.themes, res.results?.totalVotes);
@@ -395,6 +450,7 @@ export function App() {
       updatePollThemes(activePollId, added.themes);
       const res = await selectOption(session.id, added.option.optionId);
       setSession(res.session);
+      setVoteModalOpen(true);
       if (res.results) setResults(res.results);
       if (res.themes) {
         updatePollThemes(activePollId, res.themes, res.results?.totalVotes);
@@ -617,7 +673,7 @@ export function App() {
           </div>
         </header>
 
-        {error && (
+        {error && !voteModalOpen && (
           <div className="error-banner" role="alert">
             <span>{error}</span>
             <div className="card-actions">
@@ -752,25 +808,41 @@ export function App() {
             className="vote-modal-backdrop"
             role="presentation"
             onClick={(e) => {
-              if (e.target === e.currentTarget) setVoteModalOpen(false);
+              if (e.target === e.currentTarget) closeVoteModal();
             }}
           >
             <div
+              ref={voteModalRef}
               className="vote-modal"
               role="dialog"
               aria-modal="true"
               aria-label={`Vote on ${activePoll.title}`}
+              tabIndex={-1}
             >
               <div className="vote-modal-head">
                 <h2 className="vote-modal-title">{activePoll.title}</h2>
                 <button
                   type="button"
                   className="ghost-btn btn-sm"
-                  onClick={() => setVoteModalOpen(false)}
+                  onClick={closeVoteModal}
                 >
                   Close
                 </button>
               </div>
+              {error && (
+                <div className="error-banner" role="alert">
+                  <span>{error}</span>
+                  <div className="card-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => setError(null)}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
               <VotePanel
                 poll={activePoll}
                 session={session}
