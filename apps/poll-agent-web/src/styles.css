@@ -709,13 +709,6 @@ body {
   overflow: hidden;
 }
 
-.poll-question-lead {
-  margin: 0;
-  font-size: 0.96rem;
-  line-height: 1.5;
-  color: var(--text);
-}
-
 .add-option-inline {
   margin-top: -4px;
 }
@@ -766,8 +759,8 @@ body {
 .feed-poll-card.switchable {
   cursor: pointer;
   transition:
-    border-color 0.14s ease,
-    background-color 0.14s ease;
+    border-color var(--ease),
+    background-color var(--ease);
 }
 
 .feed-poll-card.switchable:hover {
@@ -1588,6 +1581,7 @@ body {
   .search-input,
   .mode-pill,
   .btn,
+  .feed-poll-card.switchable,
   .result-row-selectable,
   .composer-box {
     transition: none;

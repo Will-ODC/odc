@@ -88,30 +88,29 @@ export function ConversationFeed({
 
   const interleaved = useMemo<InterleavedItem[]>(() => {
     const out: InterleavedItem[] = [];
-    const maxLen = Math.max(
-      comments.length,
-      articles.length,
-      otherPolls.length,
-    );
-    for (let i = 0; i < maxLen; i += 1) {
-      const c = comments[i];
-      if (c) out.push({ kind: "comment", comment: c });
-      // Interleave one article after the first comment (and every 2 comments)
-      if (i % 2 === 0) {
-        const a = articles[Math.floor(i / 2)];
-        if (a) out.push({ kind: "article", article: a });
+    let ci = 0;
+    let ai = 0;
+    let pi = 0;
+    while (
+      ci < comments.length ||
+      ai < articles.length ||
+      pi < otherPolls.length
+    ) {
+      if (ci < comments.length) {
+        out.push({ kind: "comment", comment: comments[ci]! });
+        ci += 1;
       }
-      // Interleave another poll after the second comment (and every 2 comments)
-      if (i % 2 === 1) {
-        const p = otherPolls[Math.floor(i / 2)];
-        if (p) out.push({ kind: "poll", poll: p });
+      if (ai < articles.length) {
+        out.push({ kind: "article", article: articles[ai]! });
+        ai += 1;
       }
-    }
-    // If there are very few comments, still surface at least one article and one poll
-    if (comments.length <= 1 && otherPolls[0]) {
-      const firstOther = otherPolls[0];
-      if (!out.some((x) => x.kind === "poll" && x.poll.id === firstOther.id)) {
-        out.push({ kind: "poll", poll: firstOther });
+      if (ci < comments.length) {
+        out.push({ kind: "comment", comment: comments[ci]! });
+        ci += 1;
+      }
+      if (pi < otherPolls.length) {
+        out.push({ kind: "poll", poll: otherPolls[pi]! });
+        pi += 1;
       }
     }
     return out;
@@ -146,12 +145,13 @@ export function ConversationFeed({
   }
 
   function renderActivePollCard() {
+    const votes = poll.totalVotes ?? 0;
     return (
       <article className="feed-card feed-poll-card active">
         <div className="feed-card-meta">
           <span className="feed-type-badge badge-poll">Active poll</span>
           <span className="feed-meta-muted">
-            {poll.totalVotes} {poll.totalVotes === 1 ? "vote" : "votes"}
+            {votes} {votes === 1 ? "vote" : "votes"}
           </span>
         </div>
         <p className="feed-poll-prompt">{poll.prompt}</p>
@@ -171,6 +171,7 @@ export function ConversationFeed({
   }
 
   function renderOtherPollCard(item: PollSummary) {
+    const votes = item.totalVotes ?? 0;
     return (
       <li key={`poll-${item.id}`} className="feed-list-item">
         <button
@@ -178,12 +179,12 @@ export function ConversationFeed({
           className="feed-card feed-poll-card switchable"
           onClick={() => onSelectPoll?.(item.id)}
         >
-          <div className="feed-card-meta">
+          <span className="feed-card-meta">
             <span className="feed-type-badge badge-poll">Poll</span>
             <span className="feed-meta-muted">
-              {item.totalVotes} {item.totalVotes === 1 ? "vote" : "votes"}
+              {votes} {votes === 1 ? "vote" : "votes"}
             </span>
-          </div>
+          </span>
           <span className="feed-card-title">{item.title}</span>
           <span className="feed-card-snippet">{item.prompt}</span>
         </button>
