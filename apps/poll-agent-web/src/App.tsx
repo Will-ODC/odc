@@ -31,6 +31,38 @@ import { ConversationFeed } from "./ConversationFeed.js";
 import { EmbedChatPane } from "./EmbedChatPane.js";
 import { VotePanel } from "./VotePanel.js";
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function handleDialogTabTrap(
+  e: globalThis.KeyboardEvent,
+  container: HTMLElement | null,
+) {
+  if (e.key !== "Tab" || !container) return;
+  const focusables = Array.from(
+    container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+  );
+  if (focusables.length === 0) {
+    e.preventDefault();
+    container.focus();
+    return;
+  }
+  const first = focusables[0]!;
+  const last = focusables[focusables.length - 1]!;
+  if (e.shiftKey) {
+    if (
+      document.activeElement === first ||
+      document.activeElement === container
+    ) {
+      e.preventDefault();
+      last.focus();
+    }
+  } else if (document.activeElement === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
 export function App() {
   const [polls, setPolls] = useState<PollSummary[]>([]);
   const [view, setView] = useState<"home" | "poll">("home");
@@ -64,7 +96,14 @@ export function App() {
   const feedDrawerRef = useRef<HTMLElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const feedPreviousFocusRef = useRef<HTMLElement | null>(null);
+  const voteModalOpenRef = useRef(voteModalOpen);
+  voteModalOpenRef.current = voteModalOpen;
   const commentsReqRef = useRef(0);
+
+  const openVoteModal = useCallback(() => {
+    setFeedDrawerOpen(false);
+    setVoteModalOpen(true);
+  }, []);
 
   const closeVoteModal = useCallback(() => {
     setVoteModalOpen(false);
@@ -178,39 +217,13 @@ export function App() {
         : null;
     voteModalRef.current?.focus();
 
-    const focusableSelector =
-      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         closeVoteModal();
         return;
       }
-      if (e.key === "Tab" && voteModalRef.current) {
-        const focusables = Array.from(
-          voteModalRef.current.querySelectorAll<HTMLElement>(focusableSelector),
-        );
-        if (focusables.length === 0) {
-          e.preventDefault();
-          voteModalRef.current.focus();
-          return;
-        }
-        const first = focusables[0]!;
-        const last = focusables[focusables.length - 1]!;
-        if (e.shiftKey) {
-          if (
-            document.activeElement === first ||
-            document.activeElement === voteModalRef.current
-          ) {
-            e.preventDefault();
-            last.focus();
-          }
-        } else if (document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
+      handleDialogTabTrap(e, voteModalRef.current);
     };
     window.addEventListener("keydown", onKey);
     return () => {
@@ -232,21 +245,24 @@ export function App() {
     feedDrawerRef.current?.focus();
 
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape" && !voteModalOpen) {
+      if (voteModalOpenRef.current) return;
+      if (e.key === "Escape") {
         e.preventDefault();
         setFeedDrawerOpen(false);
+        return;
       }
+      handleDialogTabTrap(e, feedDrawerRef.current);
     };
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
       const prev = feedPreviousFocusRef.current;
       feedPreviousFocusRef.current = null;
-      if (prev && prev.isConnected) {
+      if (!voteModalOpenRef.current && prev && prev.isConnected) {
         prev.focus();
       }
     };
-  }, [feedDrawerOpen, voteModalOpen]);
+  }, [feedDrawerOpen]);
 
   useEffect(() => {
     const el = messagesEndRef.current;
@@ -277,7 +293,7 @@ export function App() {
       const { session: updated } = await sendMessage(session.id, text);
       setSession(updated);
       if (updated.state === "confirming") {
-        setVoteModalOpen(true);
+        openVoteModal();
       }
       setDraft("");
     } catch (err) {
@@ -334,7 +350,7 @@ export function App() {
       const res = await selectOption(session.id, optionId);
       setSession(res.session);
       if (res.results) setResults(res.results);
-      setVoteModalOpen(true);
+      openVoteModal();
       if (res.themes && activePollId) {
         updatePollThemes(activePollId, res.themes, res.results?.totalVotes);
       }
@@ -367,7 +383,7 @@ export function App() {
       setShowAddOption(false);
       const res = await selectOption(session.id, added.option.optionId);
       setSession(res.session);
-      setVoteModalOpen(true);
+      openVoteModal();
       if (res.results) setResults(res.results);
       if (res.themes) {
         updatePollThemes(activePollId, res.themes, res.results?.totalVotes);
@@ -415,7 +431,7 @@ export function App() {
 
   const handleBridgeProposeBallot = (pairs: VotePair[]) => {
     setDraftBallot(pairs);
-    setVoteModalOpen(true);
+    openVoteModal();
     return { ok: true };
   };
 
@@ -486,7 +502,7 @@ export function App() {
       updatePollThemes(activePollId, added.themes);
       const res = await selectOption(session.id, added.option.optionId);
       setSession(res.session);
-      setVoteModalOpen(true);
+      openVoteModal();
       if (res.results) setResults(res.results);
       if (res.themes) {
         updatePollThemes(activePollId, res.themes, res.results?.totalVotes);
@@ -671,7 +687,7 @@ export function App() {
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => setVoteModalOpen(true)}
+                onClick={() => openVoteModal()}
                 disabled={busy || !session}
               >
                 {session?.state === "recorded" ? "Vote / Results" : "Vote"}
@@ -847,11 +863,13 @@ export function App() {
               id="community-feed-drawer"
               ref={feedDrawerRef}
               className="feed-drawer"
+              role="dialog"
+              aria-modal="true"
               aria-label="Community feed"
               tabIndex={-1}
             >
               <div className="feed-drawer-head">
-                <h2 className="vote-modal-title">Community feed</h2>
+                <h2 className="overlay-title">Community feed</h2>
                 <button
                   type="button"
                   className="ghost-btn btn-sm"
@@ -874,10 +892,7 @@ export function App() {
                     setFeedDrawerOpen(false);
                     void openPollSession(pollId);
                   }}
-                  onOpenVote={() => {
-                    setFeedDrawerOpen(false);
-                    setVoteModalOpen(true);
-                  }}
+                  onOpenVote={openVoteModal}
                   draftFromAgent={commentDraftFromAgent}
                   onChangeSort={handleChangeCommentSort}
                   onPostComment={handlePostComment}

@@ -701,8 +701,14 @@ body {
   box-shadow: var(--shadow-elevated);
 }
 
-.feed-drawer:focus {
+.feed-drawer:focus:not(:focus-visible) {
   outline: none;
+}
+
+.overlay-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
 }
 
 .feed-drawer-head {
