@@ -1,0 +1,233 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  buildServer,
+  DefaultModerationService,
+  sortComments,
+  type PollComment,
+} from "../src/index.js";
+
+describe("Comment moderation & anti-echo-chamber sorting", () => {
+  it("allows constructive disagreement and blocks abuse, violence, and doxxing", () => {
+    const mod = new DefaultModerationService();
+    assert.deepEqual(
+      mod.screenComment(
+        "I strongly disagree with dog-park funding first; lighting helps more people.",
+      ),
+      { allowed: true },
+    );
+    const violent = mod.screenComment("I will hurt them if this passes.");
+    assert.equal(violent.allowed, false);
+    if (!violent.allowed) assert.equal(violent.category, "violence_or_harm");
+
+    const harass = mod.screenComment("You are worthless and should leave.");
+    assert.equal(harass.allowed, false);
+    if (!harass.allowed) assert.equal(harass.category, "harassment");
+
+    const dox = mod.screenComment("Let's dox them and post their address.");
+    assert.equal(dox.allowed, false);
+    if (!dox.allowed) assert.equal(dox.category, "illegal_or_doxxing");
+  });
+
+  it("interleaves perspectives in balanced mode and supports trending/random", () => {
+    const sample: PollComment[] = [
+      {
+        id: "1",
+        pollId: "p",
+        optionId: "a",
+        authorLabel: "A1",
+        anonymous: false,
+        content: "a1",
+        endorsements: 10,
+        createdAt: "2026-12-10T01:00:00Z",
+      },
+      {
+        id: "2",
+        pollId: "p",
+        optionId: "a",
+        authorLabel: "A2",
+        anonymous: false,
+        content: "a2",
+        endorsements: 9,
+        createdAt: "2026-12-10T02:00:00Z",
+      },
+      {
+        id: "3",
+        pollId: "p",
+        optionId: "b",
+        authorLabel: "B1",
+        anonymous: false,
+        content: "b1",
+        endorsements: 3,
+        createdAt: "2026-12-10T03:00:00Z",
+      },
+      {
+        id: "4",
+        pollId: "p",
+        optionId: "c",
+        authorLabel: "C1",
+        anonymous: false,
+        content: "c1",
+        endorsements: 1,
+        createdAt: "2026-12-10T04:00:00Z",
+      },
+    ];
+
+    const trending = sortComments(sample, "trending");
+    assert.deepEqual(
+      trending.map((c) => c.id),
+      ["1", "2", "3", "4"],
+    );
+
+    // Balanced puts distinct perspectives (a, b) in slots 0 and 1 before a's second comment.
+    const balanced = sortComments(sample, "balanced", () => 0.99);
+    assert.equal(balanced[0]?.optionId, "a");
+    assert.equal(balanced[1]?.optionId, "b");
+    assert.equal(balanced.length, 4);
+
+    const randomized = sortComments(sample, "random", () => 0);
+    assert.equal(randomized.length, 4);
+  });
+});
+
+describe("Comments HTTP API and MCP get_comments", () => {
+  it("lists, posts (named & anonymous), moderates (422), and validates errors (400/404)", async () => {
+    const app = buildServer();
+    try {
+      const listRes = await app.inject({
+        method: "GET",
+        url: "/api/polls/park-upgrade/comments?sort=balanced",
+      });
+      assert.equal(listRes.statusCode, 200);
+      const listBody = listRes.json() as {
+        sort: string;
+        framing: string;
+        comments: PollComment[];
+      };
+      assert.equal(listBody.sort, "balanced");
+      assert.ok(listBody.framing.includes("collective action"));
+      assert.ok(listBody.comments.length >= 3);
+
+      // Invalid sort -> 400; unknown poll -> 404.
+      assert.equal(
+        (
+          await app.inject({
+            method: "GET",
+            url: "/api/polls/park-upgrade/comments?sort=bogus",
+          })
+        ).statusCode,
+        400,
+      );
+      assert.equal(
+        (
+          await app.inject({
+            method: "GET",
+            url: "/api/polls/nope/comments",
+          })
+        ).statusCode,
+        404,
+      );
+
+      // Post an anonymous comment -> 201 with authorLabel forced to "Anonymous".
+      const anonRes = await app.inject({
+        method: "POST",
+        url: "/api/polls/park-upgrade/comments",
+        payload: {
+          content: "Solar lights near the south entrance would help commuters.",
+          optionId: "lighting",
+          anonymous: true,
+          authorLabel: "ShouldNotAppear",
+        },
+      });
+      assert.equal(anonRes.statusCode, 201);
+      const anonComment = (anonRes.json() as { comment: PollComment }).comment;
+      assert.equal(anonComment.anonymous, true);
+      assert.equal(anonComment.authorLabel, "Anonymous");
+
+      // Post a named comment -> 201.
+      const namedRes = await app.inject({
+        method: "POST",
+        url: "/api/polls/park-upgrade/comments",
+        payload: {
+          content:
+            "Let's try a small dog-park pilot and trail lights together.",
+          anonymous: false,
+          authorLabel: "Alex M.",
+        },
+      });
+      assert.equal(namedRes.statusCode, 201);
+      assert.equal(
+        (namedRes.json() as { comment: PollComment }).comment.authorLabel,
+        "Alex M.",
+      );
+
+      // Blocked by moderation -> 422.
+      const blocked = await app.inject({
+        method: "POST",
+        url: "/api/polls/park-upgrade/comments",
+        payload: { content: "I will hurt anyone who votes against this." },
+      });
+      assert.equal(blocked.statusCode, 422);
+      assert.equal(
+        (blocked.json() as { category: string }).category,
+        "violence_or_harm",
+      );
+
+      // Short content / unknown optionId -> 400; unknown poll -> 404.
+      assert.equal(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/api/polls/park-upgrade/comments",
+            payload: { content: "hi" },
+          })
+        ).statusCode,
+        400,
+      );
+      assert.equal(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/api/polls/park-upgrade/comments",
+            payload: { content: "Valid text", optionId: "nonexistent" },
+          })
+        ).statusCode,
+        400,
+      );
+      assert.equal(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/api/polls/nope/comments",
+            payload: { content: "Valid text here" },
+          })
+        ).statusCode,
+        404,
+      );
+
+      // MCP get_comments returns the moderated comments.
+      const mcpRes = await app.inject({
+        method: "POST",
+        url: "/api/mcp",
+        payload: {
+          jsonrpc: "2.0",
+          id: 9,
+          method: "tools/call",
+          params: {
+            name: "get_comments",
+            arguments: { pollId: "park-upgrade", sort: "trending" },
+          },
+        },
+      });
+      assert.equal(mcpRes.statusCode, 200);
+      const mcpComments = (
+        mcpRes.json() as {
+          result: { structuredContent: { comments: PollComment[] } };
+        }
+      ).result.structuredContent.comments;
+      assert.ok(mcpComments.some((c) => c.authorLabel === "Alex M."));
+    } finally {
+      await app.close();
+    }
+  });
+});

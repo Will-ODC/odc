@@ -145,12 +145,34 @@ no voter IDs or transcripts).
 - **200 OK:** `{ "results": { "pollId", "method", "methodParams"?, "totalVotes", "counts": [{ "optionId", "label", "count", "share"?, "average"?, "distribution"? }], "methodResults"?: { ... } } }`
 - **404 Not Found:** Unknown `pollId`.
 
+### `GET /api/polls/:pollId/comments`
+
+Returns moderated community comments for a poll with customizable ordering to
+avoid echo chambers (`sort=balanced|trending|random`, default `balanced`).
+`balanced` interleaves perspectives across distinct options and mixes in a
+random pick so no viewpoint is cut off.
+
+- **200 OK:** `{ "pollId", "sort", "framing", "comments": [{ "id", "pollId", "optionId", "authorLabel", "anonymous", "content", "endorsements", "createdAt" }] }`
+- **400 Bad Request:** Invalid `sort` parameter.
+- **404 Not Found:** Unknown `pollId`.
+
+### `POST /api/polls/:pollId/comments`
+
+Submits a user comment (`{ "content": string (3–600 chars), "optionId"?: string, "anonymous"?: boolean, "authorLabel"?: string (1–40 chars) }`).
+Runs server-side safety moderation (abuse, harassment, violence/harm, illegal
+threats) before storing, treating comment text strictly as untrusted data.
+
+- **201 Created:** `{ "comment": { ... } }`
+- **400 Bad Request:** Invalid body or unknown `optionId` on this poll.
+- **404 Not Found:** Unknown `pollId`.
+- **422 Unprocessable Entity:** `{ "error", "category" }` when blocked by moderation.
+
 ### `POST /api/mcp`
 
 Streamable HTTP MCP endpoint (JSON-RPC 2.0, per ADR-0036) exposing Poll Agent's
 read and option-discovery tools to LL-Lamb or external MCP clients:
 `initialize`, `notifications/initialized`, `tools/list`, and `tools/call`
-(`list_polls`, `get_poll`, `get_results`, `add_option`). Rejects untrusted
+(`list_polls`, `get_poll`, `get_results`, `get_comments`, `add_option`). Rejects untrusted
 `Origin` headers with `403` when `Origin` is present, enforces strict object
 schemas, and returns operational failures as MCP tool results with `isError: true`.
 

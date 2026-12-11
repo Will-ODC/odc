@@ -5,6 +5,12 @@ import Fastify, {
   type FastifyRequest,
 } from "fastify";
 import { z } from "zod";
+import {
+  COLLECTIVE_ACTION_FRAMING,
+  DefaultModerationService,
+  type CommentSort,
+  type ModerationService,
+} from "./comments.js";
 import { InMemoryPollStore, type PollSession } from "./domain.js";
 import {
   createDefaultEmbedService,
@@ -40,6 +46,15 @@ const BallotBodySchema = z.object({
     )
     .min(1)
     .max(100),
+});
+
+const CommentSortSchema = z.enum(["balanced", "trending", "random"]);
+
+const CreateCommentBodySchema = z.object({
+  content: z.string().trim().min(3).max(600),
+  optionId: z.string().trim().min(1).max(80).nullable().optional(),
+  anonymous: z.boolean().optional(),
+  authorLabel: z.string().trim().min(1).max(40).optional(),
 });
 
 const VOTER_COOKIE = "poll_voter_id";
@@ -132,6 +147,7 @@ export interface ServerDeps {
   store?: InMemoryPollStore;
   llm?: LlmAdapter;
   embed?: EmbedService | null;
+  moderation?: ModerationService;
   allowedEmbedOrigins?: string[];
   /** Test-only escape hatch; production/dev always use the HttpOnly cookie. */
   allowHeaderVoterId?: boolean;
@@ -142,6 +158,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   const llm = deps.llm ?? createDefaultLlmAdapter();
   const embed =
     deps.embed !== undefined ? deps.embed : createDefaultEmbedService();
+  const moderation = deps.moderation ?? new DefaultModerationService();
   const allowedEmbedOrigins = resolveAllowedEmbedOrigins(
     deps.allowedEmbedOrigins,
   );
@@ -573,6 +590,68 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       const voterId = readCallerVoterId(req, allowHeaderVoterId);
       const ballot = voterId ? store.getVoterBallot(poll.id, voterId) : null;
       return { pollId: poll.id, method: poll.method, ballot };
+    },
+  );
+
+  app.get<{
+    Params: { pollId: string };
+    Querystring: { sort?: string };
+  }>("/api/polls/:pollId/comments", async (req, reply) => {
+    const rawSort = req.query.sort?.trim() || "balanced";
+    const parsedSort = CommentSortSchema.safeParse(rawSort);
+    if (!parsedSort.success) {
+      return reply
+        .code(400)
+        .send({ error: "sort must be balanced, trending, or random" });
+    }
+    const sort: CommentSort = parsedSort.data;
+    const comments = store.listComments(req.params.pollId, sort);
+    if (!comments) {
+      return reply.code(404).send({ error: "Poll not found" });
+    }
+    return {
+      pollId: req.params.pollId,
+      sort,
+      framing: COLLECTIVE_ACTION_FRAMING,
+      comments,
+    };
+  });
+
+  app.post<{ Params: { pollId: string } }>(
+    "/api/polls/:pollId/comments",
+    async (req, reply) => {
+      const poll = store.getPoll(req.params.pollId);
+      if (!poll) {
+        return reply.code(404).send({ error: "Poll not found" });
+      }
+      const parsed = CreateCommentBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply
+          .code(400)
+          .send({ error: "Comment must be 3 to 600 characters" });
+      }
+      if (
+        parsed.data.optionId &&
+        !poll.options.some((opt) => opt.id === parsed.data.optionId)
+      ) {
+        return reply.code(400).send({ error: "Option not found on this poll" });
+      }
+      const decision = await moderation.screenComment(parsed.data.content);
+      if (!decision.allowed) {
+        return reply.code(422).send({
+          error: decision.reason,
+          category: decision.category,
+        });
+      }
+      const comment = store.addComment(poll.id, {
+        content: parsed.data.content,
+        optionId: parsed.data.optionId ?? null,
+        anonymous: parsed.data.anonymous ?? false,
+        ...(parsed.data.authorLabel !== undefined
+          ? { authorLabel: parsed.data.authorLabel }
+          : {}),
+      });
+      return reply.code(201).send({ comment });
     },
   );
 

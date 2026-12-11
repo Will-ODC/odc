@@ -38,6 +38,7 @@ describe("MCP Streamable HTTP endpoint (POST /api/mcp)", () => {
         "list_polls",
         "get_poll",
         "get_results",
+        "get_comments",
         "add_option",
       ]);
 
