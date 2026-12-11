@@ -558,6 +558,15 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       await screen.findByRole("button", { name: /Riverside Park Upgrade/i }),
     );
+    // Feed drawer starts closed for chat-first layout; open it via Feed button.
+    expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
+    const feedBtn = await screen.findByRole("button", { name: "Feed" });
+    expect(feedBtn.getAttribute("aria-expanded")).toBe("false");
+    await user.click(feedBtn);
+    expect(feedBtn.getAttribute("aria-expanded")).toBe("true");
+    const drawer = screen.getByRole("dialog", { name: "Community feed" });
+    expect(drawer.getAttribute("aria-modal")).toBe("true");
+    expect(drawer.contains(document.activeElement)).toBe(true);
     expect(
       await screen.findByText("Solar LEDs help everyone after dusk."),
     ).toBeTruthy();
@@ -577,6 +586,41 @@ describe("Poll Agent Web UI", () => {
 
     await user.click(screen.getByRole("button", { name: "Post" }));
     expect(await screen.findByText("Anonymous")).toBeTruthy();
+
+    // Pressing Escape dismisses the Feed drawer and restores focus to Feed button.
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
+    expect(feedBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(feedBtn);
+
+    // Reopen and dismiss via Close button, then via backdrop click.
+    await user.click(feedBtn);
+    const reopened = screen.getByRole("dialog", { name: "Community feed" });
+    await user.click(within(reopened).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
+    expect(document.activeElement).toBe(feedBtn);
+
+    await user.click(feedBtn);
+    const backdrop = screen.getByRole("dialog", {
+      name: "Community feed",
+    }).parentElement!;
+    await user.click(backdrop);
+    expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
+    expect(document.activeElement).toBe(feedBtn);
+
+    // Opening Vote from inside the Feed drawer closes the drawer and moves focus into the Vote dialog.
+    await user.click(feedBtn);
+    const drawerForVote = screen.getByRole("dialog", {
+      name: "Community feed",
+    });
+    await user.click(
+      within(drawerForVote).getByRole("button", { name: "Vote on this poll" }),
+    );
+    expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
+    const voteDialog = screen.getByRole("dialog", {
+      name: /Vote on Riverside Park Upgrade/i,
+    });
+    expect(voteDialog.contains(document.activeElement)).toBe(true);
   });
 
   it("manages vote modal lifecycle, Escape/backdrop/Close dismiss, focus restoration, and add-option reset", async () => {
@@ -787,11 +831,14 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       await screen.findByRole("button", { name: /Riverside Park Upgrade/i }),
     );
-    // Switch immediately to the second poll via the Polls feed tab while first comments are pending.
+    // Open Feed drawer and switch immediately to the second poll while first comments are pending.
+    await user.click(await screen.findByRole("button", { name: "Feed" }));
     await user.click(screen.getByRole("button", { name: "Polls" }));
     await user.click(
       screen.getByRole("button", { name: /Local Transit Priority/i }),
     );
+    // Selecting a poll closes the drawer; reopen Feed to inspect the newer poll's comments.
+    await user.click(await screen.findByRole("button", { name: "Feed" }));
     await user.click(screen.getByRole("button", { name: "Comments" }));
     expect(
       await screen.findByText("Bus signal priority helps commuters."),

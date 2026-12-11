@@ -664,37 +664,73 @@ body {
   cursor: not-allowed;
 }
 
-/* ── Two-Panel Poll Workspace (Conversation + Vote | AI Moderator) ── */
+/* ── Chat-First Poll Workspace + Slide-Over Feed Drawer ───────────── */
 
 .poll-workspace {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
-  gap: 16px;
+  display: flex;
+  flex-direction: column;
   padding: 12px 16px 16px;
   background: var(--bg);
 }
 
-@media (max-width: 960px) {
-  .poll-workspace {
-    grid-template-columns: 1fr;
-    overflow-y: auto;
-  }
-}
-
-.main-column {
+.ai-column {
+  flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  min-height: 0;
+}
+
+.feed-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  display: flex;
+  justify-content: flex-start;
+  background: var(--backdrop);
+}
+
+.feed-drawer {
+  width: min(400px, 92vw);
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-right: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-elevated);
+}
+
+.feed-drawer:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.overlay-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.feed-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.feed-drawer-body {
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
+  padding: 12px;
 }
 
-.ai-column {
-  display: flex;
-  flex-direction: column;
-  min-height: 420px;
+.feed-drawer .conversation-section {
+  border: 0;
+  padding: 4px;
+  background: transparent;
 }
 
 .ai-column > .embed-shell,
