@@ -31,9 +31,7 @@ describe("ConversationFeed and comments API client", () => {
       <ConversationFeed
         poll={POLL}
         comments={[]}
-        sort="balanced"
         loading={true}
-        onChangeSort={() => {}}
         onPostComment={async () => ({ ok: true })}
       />,
     );
@@ -43,11 +41,9 @@ describe("ConversationFeed and comments API client", () => {
       <ConversationFeed
         poll={POLL}
         comments={[]}
-        sort="balanced"
         loading={false}
         error="Comments offline"
         onRetry={onRetry}
-        onChangeSort={() => {}}
         onPostComment={async () => ({ ok: true })}
       />,
     );
@@ -61,17 +57,15 @@ describe("ConversationFeed and comments API client", () => {
       <ConversationFeed
         poll={POLL}
         comments={[]}
-        sort="balanced"
         loading={false}
-        onChangeSort={() => {}}
         onPostComment={async () => ({ ok: true })}
       />,
     );
     expect(screen.getByText(/No perspectives shared yet/i)).toBeTruthy();
   });
 
-  it("renders comments, switches sort, pre-fills agent draft, posts anonymously, and retains draft on error", async () => {
-    const onChangeSort = vi.fn();
+  it("renders comments without manual sort controls, supports upvotes, pre-fills agent draft, posts anonymously, and retains draft on error", async () => {
+    const onEndorseComment = vi.fn();
     const onPostComment = vi
       .fn()
       .mockResolvedValueOnce({ ok: false, error: "Blocked by moderation" })
@@ -93,22 +87,26 @@ describe("ConversationFeed and comments API client", () => {
             createdAt: "2026-12-10T01:00:00Z",
           },
         ]}
-        sort="balanced"
         loading={false}
+        onEndorseComment={onEndorseComment}
         draftFromAgent={{
           content: "Let's fund both in phases",
           anonymous: true,
         }}
-        onChangeSort={onChangeSort}
         onPostComment={onPostComment}
       />,
     );
 
     expect(screen.getByText("Trail lamps help everyone.")).toBeTruthy();
     expect(screen.getByText("Night trail lighting")).toBeTruthy();
+    // Balanced / Trending / Random sort controls are abstracted away from users.
+    expect(screen.queryByRole("button", { name: "Balanced" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Random" })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Random" }));
-    expect(onChangeSort).toHaveBeenCalledWith("random");
+    await user.click(
+      screen.getByRole("button", { name: /Upvote comment by Maya R./i }),
+    );
+    expect(onEndorseComment).toHaveBeenCalledWith("c1");
 
     const textarea = screen.getByLabelText(
       "Add your perspective",
@@ -166,6 +164,7 @@ describe("ConversationFeed and comments API client", () => {
       id: "transit-priority",
       title: "Local Transit Priority",
       prompt: "Which transit upgrade should come first?",
+      category: "governance",
       optionCount: 2,
       totalVotes: 9,
       themes: [],
@@ -200,11 +199,9 @@ describe("ConversationFeed and comments API client", () => {
             createdAt: "2026-12-10T01:05:00Z",
           },
         ]}
-        sort="balanced"
         loading={false}
         onSelectPoll={onSelectPoll}
         onOpenVote={onOpenVote}
-        onChangeSort={() => {}}
         onPostComment={async () => ({ ok: true })}
       />,
     );
@@ -216,6 +213,7 @@ describe("ConversationFeed and comments API client", () => {
       screen.getByText("Riverside Park capital budget: what $180k covers"),
     ).toBeTruthy();
     expect(screen.getByText("Local Transit Priority")).toBeTruthy();
+    expect(screen.getByText("Governance")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Vote on this poll" }));
     expect(onOpenVote).toHaveBeenCalledTimes(1);

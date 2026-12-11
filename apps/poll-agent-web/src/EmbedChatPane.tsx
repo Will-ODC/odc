@@ -18,11 +18,13 @@ interface OnStepToolDef {
   handler: (args: Record<string, unknown>) => Promise<unknown> | unknown;
 }
 
+type OnStepAgentTool = OnStepToolDef | { name: string; target: "server" };
+
 interface OnStepBridgeInstance {
   setContext(fn: () => Record<string, unknown>): OnStepBridgeInstance;
   defineAgent(def: {
     system_prompt: string;
-    tools: OnStepToolDef[];
+    tools: OnStepAgentTool[];
   }): OnStepBridgeInstance;
   setAppearance?(appearance: {
     mode?: "light" | "dark" | "system";
@@ -91,6 +93,7 @@ export interface EmbedChatPaneProps {
   appOrigin: string;
   onSelectOption: (optionId: string) => Promise<BridgeActionResult>;
   onProposeBallot?: (pairs: VotePair[]) => BridgeActionResult;
+  onCastConfirmedBallot?: (pairs: VotePair[]) => Promise<BridgeActionResult>;
   onGetResults?: () => Promise<PollResults | null>;
   onGetComments?: (sort?: CommentSort) => Promise<PollComment[] | null>;
   onProposeComment?: (input: {
@@ -109,6 +112,7 @@ export function EmbedChatPane({
   appOrigin,
   onSelectOption,
   onProposeBallot,
+  onCastConfirmedBallot,
   onGetResults,
   onGetComments,
   onProposeComment,
@@ -121,6 +125,8 @@ export function EmbedChatPane({
   selectRef.current = onSelectOption;
   const proposeBallotRef = useRef(onProposeBallot);
   proposeBallotRef.current = onProposeBallot;
+  const castBallotRef = useRef(onCastConfirmedBallot);
+  castBallotRef.current = onCastConfirmedBallot;
   const getResultsRef = useRef(onGetResults);
   getResultsRef.current = onGetResults;
   const getCommentsRef = useRef(onGetComments);
@@ -346,6 +352,87 @@ export function EmbedChatPane({
           },
         });
 
+        const castConfirmedVote = OnStep.defineTool({
+          name: "cast_confirmed_vote",
+          description:
+            "Record the voter's ballot against the poll API ONLY AFTER they explicitly submitted their selection via LL-Lamb's built-in create_form UI. Pass optionId (or optionLabels) for single-choice, or pairs ([{optionId, value}]) for approval/ranked/score.",
+          parameters: {
+            type: "object",
+            properties: {
+              optionId: { type: "string" },
+              optionLabels: {
+                type: "array",
+                items: { type: "string" },
+              },
+              pairs: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    optionId: { type: "string" },
+                    value: { type: "integer" },
+                  },
+                  required: ["optionId", "value"],
+                },
+              },
+            },
+          },
+          handler: async (args) => {
+            if (!castBallotRef.current) {
+              return { ok: false, error: "Ballot submission not wired" };
+            }
+            const currentPoll = pollRef.current;
+            const byId = new Set(currentPoll.themes.map((t) => t.optionId));
+            const idByLabel = new Map(
+              currentPoll.themes.map((t) => [
+                t.label.trim().toLowerCase(),
+                t.optionId,
+              ]),
+            );
+            const resolveId = (raw: string): string | null => {
+              const trimmed = raw.trim();
+              if (byId.has(trimmed)) return trimmed;
+              return idByLabel.get(trimmed.toLowerCase()) ?? null;
+            };
+
+            const pairs: VotePair[] = [];
+            if (Array.isArray(args.pairs)) {
+              for (const raw of args.pairs) {
+                if (raw && typeof raw === "object") {
+                  const r = raw as Record<string, unknown>;
+                  const oid = resolveId(String(r.optionId ?? ""));
+                  const val = Number(r.value);
+                  if (!oid || !Number.isInteger(val)) {
+                    return {
+                      ok: false,
+                      error: "Invalid ballot option or value",
+                    };
+                  }
+                  pairs.push({ optionId: oid, value: val });
+                }
+              }
+            } else if (Array.isArray(args.optionLabels)) {
+              for (const raw of args.optionLabels) {
+                const oid = resolveId(String(raw ?? ""));
+                if (!oid) {
+                  return { ok: false, error: `Unknown option: ${String(raw)}` };
+                }
+                pairs.push({ optionId: oid, value: 1 });
+              }
+            } else if (typeof args.optionId === "string") {
+              const oid = resolveId(args.optionId);
+              if (!oid) {
+                return { ok: false, error: "Unknown optionId for this poll" };
+              }
+              pairs.push({ optionId: oid, value: 1 });
+            }
+            if (pairs.length === 0) {
+              return { ok: false, error: "No valid option selected" };
+            }
+            return castBallotRef.current(pairs);
+          },
+        });
+
         const embedded = OnStep.embed({
           el: containerRef.current,
           token: embedToken,
@@ -356,6 +443,7 @@ export function EmbedChatPane({
             pollId: pollRef.current.id,
             pollTitle: pollRef.current.title,
             pollPrompt: pollRef.current.prompt,
+            category: pollRef.current.category ?? "community",
             method: pollRef.current.method ?? "single",
             methodParams: pollRef.current.methodParams ?? null,
             options: pollRef.current.themes.map((t) => ({
@@ -365,21 +453,25 @@ export function EmbedChatPane({
           }))
           .defineAgent({
             system_prompt: [
-              `You are a calm, neutral community moderator and vote assistant for "${pollRef.current.title}".`,
+              `You are a calm, neutral civic-engagement guide and vote moderator for "${pollRef.current.title}".`,
               `Question: ${pollRef.current.prompt}`,
               `Voting method: ${pollRef.current.method ?? "single"}.`,
-              "Framing: collective action — help people agree to disagree and explore parallel solutions rather than either/or.",
-              "Never cast a vote or publish a comment automatically: always use propose_vote (which opens the native multiple-choice/select vote popup), propose_new_option, or propose_comment so the user explicitly confirms.",
-              "Refuse to draft abusive, harassing, harmful, or illegal content.",
-              "Whenever you call get_results, always display a standardized visual bar graph directly in chat using ONLY the exact numbers returned:",
-              "- For single/approval: one line per option with label, 12-char bar using █ and ░, count, and % (plus total votes).",
-              "- For ranked: first-choice bars + IRV winner and round count.",
-              "- For score: label, 12-char bar scaled to maxScore, and average / maxScore (plus rating count).",
+              "Style: simple, visual, and educational — offer short, consumable bites (1–3 sentences) of civic context (tradeoffs, how voting methods find consensus, how parallel solutions work) without lecturing.",
+              "Voting flow:",
+              "- For single-choice or approval polls, use LL-Lamb's built-in create_form tool (type 'radio' for single, 'checkbox' for approval) with the exact option labels so the user selects directly inside chat.",
+              "- ONLY after create_form returns the user's explicit submitted choice, call cast_confirmed_vote to record it against the vote API, then call get_results to show the updated graph.",
+              "- For ranked or score polls (or if create_form is unavailable), call propose_vote to open the native vote popup for explicit confirmation.",
+              "- Never cast a vote or publish a comment without explicit user submission/confirmation. Refuse abusive, harassing, harmful, or illegal drafts.",
+              "Graphical & community context:",
+              "- Proactively show standardized visual bar graphs from get_results using ONLY exact returned numbers (12-char █/░ bars, counts, %, IRV rounds, or score averages).",
+              "- Highlight top-upvoted neighbor perspectives from get_comments (use the default balanced blend — never mention sorting algorithms to the user).",
             ].join("\n"),
             tools: [
+              { name: "create_form", target: "server" },
               getPollContext,
               getResultsTool,
               getCommentsTool,
+              castConfirmedVote,
               proposeVote,
               proposeCommentTool,
               proposeNewOption,

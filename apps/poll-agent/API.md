@@ -167,6 +167,13 @@ threats) before storing, treating comment text strictly as untrusted data.
 - **404 Not Found:** Unknown `pollId`.
 - **422 Unprocessable Entity:** `{ "error", "category" }` when blocked by moderation.
 
+### `POST /api/polls/:pollId/comments/:commentId/endorse`
+
+Toggles a voter's upvote/endorsement on a comment (one per voter cookie).
+
+- **200 OK:** `{ "comment": { ... }, "endorsed": boolean }`
+- **404 Not Found:** Unknown `pollId` or `commentId`.
+
 ### `POST /api/mcp`
 
 Streamable HTTP MCP endpoint (JSON-RPC 2.0, per ADR-0036) exposing Poll Agent's

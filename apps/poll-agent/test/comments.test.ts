@@ -284,6 +284,58 @@ describe("Comments HTTP API and MCP get_comments", () => {
         ).statusCode,
         422,
       );
+
+      // Endorse (upvote) toggles cleanly per voter cookie and returns 404 for unknown comment.
+      const endorse1 = await app.inject({
+        method: "POST",
+        url: `/api/polls/park-upgrade/comments/${anonComment.id}/endorse`,
+      });
+      assert.equal(endorse1.statusCode, 200);
+      const cookie = String(endorse1.headers["set-cookie"]).split(";")[0] ?? "";
+      assert.equal(
+        (endorse1.json() as { endorsed: boolean; comment: PollComment })
+          .endorsed,
+        true,
+      );
+      assert.equal(
+        (endorse1.json() as { comment: PollComment }).comment.endorsements,
+        1,
+      );
+
+      const endorse2 = await app.inject({
+        method: "POST",
+        url: `/api/polls/park-upgrade/comments/${anonComment.id}/endorse`,
+        headers: { cookie },
+      });
+      assert.equal(endorse2.statusCode, 200);
+      assert.equal((endorse2.json() as { endorsed: boolean }).endorsed, false);
+      assert.equal(
+        (endorse2.json() as { comment: PollComment }).comment.endorsements,
+        0,
+      );
+      assert.equal(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/api/polls/park-upgrade/comments/missing/endorse",
+          })
+        ).statusCode,
+        404,
+      );
+
+      // Seeded site-guidance and app-governance meta-polls are exposed with categories.
+      const pollsRes = await app.inject({ method: "GET", url: "/api/polls" });
+      const polls = (
+        pollsRes.json() as { polls: Array<{ id: string; category?: string }> }
+      ).polls;
+      assert.equal(
+        polls.find((p) => p.id === "site-roadmap")?.category,
+        "site",
+      );
+      assert.equal(
+        polls.find((p) => p.id === "app-governance")?.category,
+        "governance",
+      );
     } finally {
       await app.close();
     }

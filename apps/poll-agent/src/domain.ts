@@ -21,10 +21,13 @@ export interface PollOption {
   keywords: string[];
 }
 
+export type PollCategory = "community" | "site" | "governance";
+
 export interface Poll {
   id: string;
   title: string;
   prompt: string;
+  category?: PollCategory | undefined;
   method: VotingMethodName;
   methodParams?: MethodParams | undefined;
   options: PollOption[];
@@ -342,6 +345,90 @@ export const SEEDED_POLLS: Poll[] = [
       },
     ],
   },
+  {
+    id: "site-roadmap",
+    title: "Guide This Site: Next Feature Priority",
+    prompt:
+      "Which upgrades would make this civic chat tool more useful for you? Pick up to two.",
+    category: "site",
+    method: "approval",
+    methodParams: { maxSelections: 2 },
+    options: [
+      {
+        id: "in-chat-charts",
+        label: "Richer vote charts in chat",
+        description:
+          "Clearer graphical breakdowns of tallies, rounds, and consensus directly inside chat.",
+        keywords: ["chart", "charts", "graph", "visual", "tally", "results"],
+      },
+      {
+        id: "civic-briefs",
+        label: "Short civic-education briefs",
+        description:
+          "Two-minute neutral explainers on voting methods, budgets, and tradeoffs.",
+        keywords: [
+          "education",
+          "learn",
+          "brief",
+          "briefs",
+          "explainer",
+          "civic",
+        ],
+      },
+      {
+        id: "public-audits",
+        label: "Exportable public tally audits",
+        description:
+          "One-click downloadable proof anyone can verify independently.",
+        keywords: ["audit", "verify", "proof", "export", "transparent"],
+      },
+      {
+        id: "issue-tracker",
+        label: "Neighborhood follow-through tracker",
+        description:
+          "Track whether winning ideas actually get funded and built.",
+        keywords: ["track", "tracker", "follow", "funded", "progress"],
+      },
+    ],
+  },
+  {
+    id: "app-governance",
+    title: "App Governance: Moderation & Rules",
+    prompt:
+      "How should moderation guidelines and platform rules for this app be governed over time?",
+    category: "governance",
+    method: "single",
+    options: [
+      {
+        id: "open-polls",
+        label: "Open community votes on rule changes",
+        description:
+          "Any major rule change goes through a public poll before taking effect.",
+        keywords: ["vote", "poll", "open", "community", "rules"],
+      },
+      {
+        id: "rotating-stewards",
+        label: "Rotating volunteer stewards",
+        description:
+          "Short-term community stewards review edge cases and publish monthly logs.",
+        keywords: ["steward", "stewards", "volunteer", "rotate", "council"],
+      },
+      {
+        id: "ai-plus-appeal",
+        label: "Automated screening + transparent human appeal",
+        description:
+          "Fast automated harm checks paired with an open peer appeal process.",
+        keywords: ["ai", "appeal", "human", "transparent", "moderation"],
+      },
+      {
+        id: "published-charter",
+        label: "Published charter with quarterly review",
+        description:
+          "A plain-language constitution revisited by voters every quarter.",
+        keywords: ["charter", "constitution", "quarterly", "principles"],
+      },
+    ],
+  },
 ];
 
 export class InMemoryPollStore {
@@ -350,6 +437,7 @@ export class InMemoryPollStore {
   // Map<pollId, Map<voterId, VotePair[]>> — one ADR-0021 ballot per voter per poll.
   private readonly votes = new Map<string, Map<string, VotePair[]>>();
   private readonly comments = new Map<string, PollComment[]>();
+  private readonly commentEndorsers = new Map<string, Set<string>>();
 
   constructor(initialPolls: Poll[] = SEEDED_POLLS) {
     for (const poll of initialPolls) {
@@ -586,6 +674,34 @@ export class InMemoryPollStore {
     list.push(comment);
     this.comments.set(poll.id, list);
     return { ...comment };
+  }
+
+  endorseComment(
+    pollId: string,
+    commentId: string,
+    voterId: string,
+  ): { comment: PollComment; endorsed: boolean } | undefined {
+    const list = this.comments.get(pollId);
+    if (!list) return undefined;
+    const comment = list.find((c) => c.id === commentId);
+    if (!comment) return undefined;
+    const key = `${pollId}:${commentId}`;
+    let voters = this.commentEndorsers.get(key);
+    if (!voters) {
+      voters = new Set<string>();
+      this.commentEndorsers.set(key, voters);
+    }
+    let endorsed: boolean;
+    if (voters.has(voterId)) {
+      voters.delete(voterId);
+      comment.endorsements = Math.max(0, comment.endorsements - 1);
+      endorsed = false;
+    } else {
+      voters.add(voterId);
+      comment.endorsements += 1;
+      endorsed = true;
+    }
+    return { comment: { ...comment }, endorsed };
   }
 
   getResults(pollId: string): PollResults | undefined {

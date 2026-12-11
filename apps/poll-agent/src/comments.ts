@@ -239,4 +239,48 @@ export const SEEDED_COMMENTS: PollComment[] = [
     endorsements: 6,
     createdAt: "2026-12-09T20:00:00.000Z",
   },
+  {
+    id: "c-site-1",
+    pollId: "site-roadmap",
+    optionId: "civic-briefs",
+    authorLabel: "Devon M.",
+    anonymous: false,
+    content:
+      "Short 2-minute explainers right in the chat help new neighbors understand why ranked or approval ballots work differently than winner-take-all.",
+    endorsements: 9,
+    createdAt: "2026-12-10T01:20:00.000Z",
+  },
+  {
+    id: "c-site-2",
+    pollId: "site-roadmap",
+    optionId: "in-chat-charts",
+    authorLabel: "Anonymous",
+    anonymous: true,
+    content:
+      "Seeing visual bars and top-upvoted perspectives inline makes it much easier to grasp where the neighborhood actually agrees.",
+    endorsements: 7,
+    createdAt: "2026-12-10T01:30:00.000Z",
+  },
+  {
+    id: "c-gov-1",
+    pollId: "app-governance",
+    optionId: "open-polls",
+    authorLabel: "Nadia K.",
+    anonymous: false,
+    content:
+      "If the app hosts community votes, changes to its own moderation rules should go through the same transparent voting process.",
+    endorsements: 11,
+    createdAt: "2026-12-10T01:40:00.000Z",
+  },
+  {
+    id: "c-gov-2",
+    pollId: "app-governance",
+    optionId: "rotating-stewards",
+    authorLabel: "Chris W.",
+    anonymous: false,
+    content:
+      "Rotating stewards prevent burnout and stop any single clique from owning moderation forever.",
+    endorsements: 6,
+    createdAt: "2026-12-10T01:50:00.000Z",
+  },
 ];

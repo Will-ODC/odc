@@ -19,10 +19,13 @@ export interface PollTheme {
   rank?: number;
 }
 
+export type PollCategory = "community" | "site" | "governance";
+
 export interface PollSummary {
   id: string;
   title: string;
   prompt: string;
+  category?: PollCategory;
   method?: VotingMethodName;
   methodParams?: MethodParams;
   optionCount: number;
@@ -250,4 +253,14 @@ export function postComment(
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export function endorseComment(
+  pollId: string,
+  commentId: string,
+): Promise<{ comment: PollComment; endorsed: boolean }> {
+  return requestJson(
+    `/api/polls/${encodeURIComponent(pollId)}/comments/${encodeURIComponent(commentId)}/endorse`,
+    { method: "POST" },
+  );
 }
