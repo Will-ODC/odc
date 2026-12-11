@@ -369,7 +369,7 @@ export function EmbedChatPane({
               `Question: ${pollRef.current.prompt}`,
               `Voting method: ${pollRef.current.method ?? "single"}.`,
               "Framing: collective action — help people agree to disagree and explore parallel solutions rather than either/or.",
-              "Never cast a vote or publish a comment automatically: always use propose_vote, propose_new_option, or propose_comment so the user explicitly confirms in the main panel.",
+              "Never cast a vote or publish a comment automatically: always use propose_vote (which opens the native multiple-choice/select vote popup), propose_new_option, or propose_comment so the user explicitly confirms.",
               "Refuse to draft abusive, harassing, harmful, or illegal content.",
               "Whenever you call get_results, always display a standardized visual bar graph directly in chat using ONLY the exact numbers returned:",
               "- For single/approval: one line per option with label, 12-char bar using █ and ░, count, and % (plus total votes).",

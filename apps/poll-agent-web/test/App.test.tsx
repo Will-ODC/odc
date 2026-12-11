@@ -1,4 +1,10 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
@@ -206,12 +212,13 @@ describe("Poll Agent Web UI", () => {
       (await screen.findAllByText(SAMPLE_POLL.prompt)).length,
     ).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/token|cost|\$/i)).toBeNull();
-    // Left Trending sidebar rail is removed.
+    // Left panel is pure feed; Vote opens the native selector popup.
     expect(
       screen.queryByRole("region", { name: "Trending options" }),
     ).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Vote" }));
 
-    // Click an option directly in the native Vote panel.
+    // Click an option directly in the native Vote popup.
     await user.click(
       screen.getByRole("button", { name: "Night trail lighting" }),
     );
@@ -286,14 +293,12 @@ describe("Poll Agent Web UI", () => {
     expect(
       await screen.findByRole("region", { name: "LL-Lamb embedded poll chat" }),
     ).toBeTruthy();
-    expect(
-      screen.getByRole("complementary", { name: "Vote and live results" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Vote" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "LL-Lamb Chat" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Built-in Chat" })).toBeTruthy();
   });
 
-  it("casts an approval ballot from the native side-by-side Vote panel in Embed mode", async () => {
+  it("casts an approval ballot from the native Vote selector popup in Embed mode", async () => {
     const approvalPoll = {
       ...SAMPLE_POLL,
       id: "meeting-format",
@@ -362,7 +367,8 @@ describe("Poll Agent Web UI", () => {
       }),
     );
 
-    // Select both options in the native side VotePanel and cast vote.
+    // Open the native Vote selector popup and select both options.
+    await user.click(await screen.findByRole("button", { name: "Vote" }));
     const panel = await screen.findByRole("complementary", {
       name: "Vote and live results",
     });
@@ -458,6 +464,7 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       await screen.findByRole("button", { name: /Local Transit Priority/i }),
     );
+    await user.click(await screen.findByRole("button", { name: "Vote" }));
     await user.click(
       await screen.findByRole("button", { name: "Fenced dog park" }),
     );
@@ -471,10 +478,12 @@ describe("Poll Agent Web UI", () => {
     });
     expect(results.textContent).toContain("Winner: Fenced dog park");
 
-    // Enter Change vote and trigger a failed save: edit form must remain open.
+    // Enter Change vote and trigger a failed save: edit form must remain open,
+    // and the alert must render inside the open dialog (not occluded behind it).
     await user.click(screen.getByRole("button", { name: "Change vote" }));
     await user.click(screen.getByRole("button", { name: "Cast vote" }));
-    expect((await screen.findByRole("alert")).textContent).toContain(
+    const dialog = screen.getByRole("dialog");
+    expect((await within(dialog).findByRole("alert")).textContent).toContain(
       "Save failed",
     );
     expect(screen.getByRole("button", { name: "Cast vote" })).toBeTruthy();
@@ -568,5 +577,153 @@ describe("Poll Agent Web UI", () => {
 
     await user.click(screen.getByRole("button", { name: "Post" }));
     expect(await screen.findByText("Anonymous")).toBeTruthy();
+  });
+
+  it("manages vote modal lifecycle, Escape/backdrop/Close dismiss, focus restoration, and add-option reset", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/polls") return jsonResponse({ polls: [SAMPLE_POLL] });
+        if (url === "/api/polls/park-upgrade/sessions") {
+          return jsonResponse({ session: makeSession() }, 201);
+        }
+        if (url === "/api/embed/token") return jsonResponse({ enabled: false });
+        if (url.startsWith("/api/polls/park-upgrade/comments")) {
+          return jsonResponse({
+            pollId: "park-upgrade",
+            sort: "balanced",
+            framing: "",
+            comments: [],
+          });
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(
+      await screen.findByRole("button", { name: /Riverside Park Upgrade/i }),
+    );
+    const voteBtn = await screen.findByRole("button", { name: "Vote" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Open modal: focus moves inside dialog; Escape closes and restores focus.
+    await user.click(voteBtn);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    // Open "+ Add new option" then dismiss with Escape; reopening resets it.
+    await user.click(
+      within(dialog).getByRole("button", { name: "+ Add new option" }),
+    );
+    expect(within(dialog).getByLabelText("New option name")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(voteBtn);
+
+    // Reopen and dismiss via Close button.
+    await user.click(voteBtn);
+    const reopened = screen.getByRole("dialog");
+    expect(within(reopened).queryByLabelText("New option name")).toBeNull();
+    await user.click(within(reopened).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(voteBtn);
+
+    // Reopen and dismiss via backdrop click.
+    await user.click(voteBtn);
+    const backdrop = screen.getByRole("dialog").parentElement!;
+    await user.click(backdrop);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(voteBtn);
+  });
+
+  it("auto-opens vote modal when chat proposes a vote and updates header button after recording", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/polls") return jsonResponse({ polls: [SAMPLE_POLL] });
+        if (url === "/api/polls/park-upgrade/sessions") {
+          return jsonResponse({ session: makeSession() }, 201);
+        }
+        if (url === "/api/embed/token") return jsonResponse({ enabled: false });
+        if (url.startsWith("/api/polls/park-upgrade/comments")) {
+          return jsonResponse({
+            pollId: "park-upgrade",
+            sort: "balanced",
+            framing: "",
+            comments: [],
+          });
+        }
+        if (
+          url === "/api/sessions/sess-1/messages" &&
+          init?.method === "POST"
+        ) {
+          return jsonResponse({
+            session: makeSession({
+              state: "confirming",
+              proposal: {
+                optionId: "lighting",
+                label: "Night trail lighting",
+                confidence: "high",
+                reasoning: "You prioritized evening safety.",
+              },
+            }),
+          });
+        }
+        if (url === "/api/sessions/sess-1/confirm" && init?.method === "POST") {
+          return jsonResponse({
+            session: makeSession({
+              state: "recorded",
+              recordedOptionId: "lighting",
+              recordedBallot: [{ optionId: "lighting", value: 1 }],
+            }),
+            results: {
+              pollId: "park-upgrade",
+              method: "single",
+              totalVotes: 6,
+              counts: [
+                { optionId: "dog-park", label: "Fenced dog park", count: 3 },
+                {
+                  optionId: "lighting",
+                  label: "Night trail lighting",
+                  count: 3,
+                },
+              ],
+            },
+          });
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(
+      await screen.findByRole("button", { name: /Riverside Park Upgrade/i }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    const composer = await screen.findByLabelText(
+      "Share your view in your own words",
+    );
+    await user.type(composer, "I want night trail lighting for safety");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    // Modal auto-opens with the confirmation card.
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Confirm vote" }),
+    );
+    expect(
+      await within(dialog).findByRole("region", { name: "Live poll results" }),
+    ).toBeTruthy();
+
+    // Header button updates from "Vote" to "Vote / Results".
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("button", { name: "Vote / Results" })).toBeTruthy();
   });
 });
