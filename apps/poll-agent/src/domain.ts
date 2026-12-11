@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
 import {
+  SEEDED_COMMENTS,
+  sortComments,
+  type CommentSort,
+  type PollComment,
+} from "./comments.js";
+import {
   getVoteMethod,
   type MethodParams,
   type MethodResults,
@@ -343,6 +349,7 @@ export class InMemoryPollStore {
   private readonly sessions = new Map<string, PollSession>();
   // Map<pollId, Map<voterId, VotePair[]>> — one ADR-0021 ballot per voter per poll.
   private readonly votes = new Map<string, Map<string, VotePair[]>>();
+  private readonly comments = new Map<string, PollComment[]>();
 
   constructor(initialPolls: Poll[] = SEEDED_POLLS) {
     for (const poll of initialPolls) {
@@ -354,6 +361,12 @@ export class InMemoryPollStore {
         })),
       });
       this.votes.set(poll.id, new Map());
+      this.comments.set(
+        poll.id,
+        SEEDED_COMMENTS.filter((c) => c.pollId === poll.id).map((c) => ({
+          ...c,
+        })),
+      );
     }
   }
 
@@ -531,6 +544,48 @@ export class InMemoryPollStore {
 
   recordVote(sessionId: string, optionId: string): PollSession {
     return this.recordBallot(sessionId, [{ optionId, value: 1 }]);
+  }
+
+  listComments(
+    pollId: string,
+    sort: CommentSort = "balanced",
+  ): PollComment[] | undefined {
+    if (!this.polls.has(pollId)) return undefined;
+    return sortComments(this.comments.get(pollId) ?? [], sort);
+  }
+
+  addComment(
+    pollId: string,
+    input: {
+      content: string;
+      optionId?: string | null;
+      anonymous: boolean;
+      authorLabel?: string;
+    },
+  ): PollComment | undefined {
+    const poll = this.polls.get(pollId);
+    if (!poll) return undefined;
+    const optionId = input.optionId?.trim() || null;
+    if (optionId && !poll.options.some((opt) => opt.id === optionId)) {
+      throw new Error(`Invalid option "${optionId}" for poll "${poll.id}"`);
+    }
+    const cleanAuthor = input.anonymous
+      ? "Anonymous"
+      : input.authorLabel?.trim() || "Neighbor";
+    const comment: PollComment = {
+      id: randomUUID(),
+      pollId: poll.id,
+      optionId,
+      authorLabel: cleanAuthor,
+      anonymous: input.anonymous,
+      content: input.content.trim(),
+      endorsements: 0,
+      createdAt: new Date().toISOString(),
+    };
+    const list = this.comments.get(poll.id) ?? [];
+    list.push(comment);
+    this.comments.set(poll.id, list);
+    return { ...comment };
   }
 
   getResults(pollId: string): PollResults | undefined {

@@ -14,6 +14,12 @@ const EmptyArgsSchema = z.object({}).strict();
 const PollIdArgsSchema = z
   .object({ pollId: z.string().trim().min(1).max(80) })
   .strict();
+const GetCommentsArgsSchema = z
+  .object({
+    pollId: z.string().trim().min(1).max(80),
+    sort: z.enum(["balanced", "trending", "random"]).optional(),
+  })
+  .strict();
 const AddOptionArgsSchema = z
   .object({
     pollId: z.string().trim().min(1).max(80),
@@ -58,6 +64,20 @@ const MCP_TOOLS = [
     inputSchema: {
       type: "object",
       properties: { pollId: { type: "string" } },
+      required: ["pollId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_comments",
+    description:
+      "Fetch moderated community comments for a poll using balanced, trending, or random ordering.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        pollId: { type: "string" },
+        sort: { type: "string", enum: ["balanced", "trending", "random"] },
+      },
       required: ["pollId"],
       additionalProperties: false,
     },
@@ -204,6 +224,23 @@ export function handleMcpRequest(
       );
     }
     return toolResult(rpcId, { results });
+  }
+
+  if (toolName === "get_comments") {
+    const args = GetCommentsArgsSchema.safeParse(rawArgs);
+    if (!args.success) {
+      return errRpc(rpcId, -32602, "Valid pollId (and optional sort) required");
+    }
+    const sort = args.data.sort ?? "balanced";
+    const comments = store.listComments(args.data.pollId, sort);
+    if (!comments) {
+      return toolResult(
+        rpcId,
+        { error: "not_found", message: "Poll not found" },
+        true,
+      );
+    }
+    return toolResult(rpcId, { pollId: args.data.pollId, sort, comments });
   }
 
   if (toolName === "add_option") {
