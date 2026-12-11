@@ -302,6 +302,19 @@ describe("Comments HTTP API and MCP get_comments", () => {
         1,
       );
 
+      // GET /comments hydrates endorsedCommentIds for the caller's voter cookie.
+      const hydratedRes = await app.inject({
+        method: "GET",
+        url: "/api/polls/park-upgrade/comments",
+        headers: { cookie },
+      });
+      assert.equal(hydratedRes.statusCode, 200);
+      assert.deepEqual(
+        (hydratedRes.json() as { endorsedCommentIds: string[] })
+          .endorsedCommentIds,
+        [anonComment.id],
+      );
+
       const endorse2 = await app.inject({
         method: "POST",
         url: `/api/polls/park-upgrade/comments/${anonComment.id}/endorse`,
@@ -313,11 +326,17 @@ describe("Comments HTTP API and MCP get_comments", () => {
         (endorse2.json() as { comment: PollComment }).comment.endorsements,
         0,
       );
+      const missingComment = await app.inject({
+        method: "POST",
+        url: "/api/polls/park-upgrade/comments/missing/endorse",
+      });
+      assert.equal(missingComment.statusCode, 404);
+      assert.equal(missingComment.headers["set-cookie"], undefined);
       assert.equal(
         (
           await app.inject({
             method: "POST",
-            url: "/api/polls/park-upgrade/comments/missing/endorse",
+            url: "/api/polls/unknown-poll/comments/c-1/endorse",
           })
         ).statusCode,
         404,

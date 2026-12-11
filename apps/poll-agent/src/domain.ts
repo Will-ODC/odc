@@ -676,6 +676,23 @@ export class InMemoryPollStore {
     return { ...comment };
   }
 
+  hasComment(pollId: string, commentId: string): boolean {
+    const list = this.comments.get(pollId);
+    return Boolean(list?.some((c) => c.id === commentId));
+  }
+
+  getEndorsedCommentIds(pollId: string, voterId: string): string[] {
+    const list = this.comments.get(pollId);
+    if (!list) return [];
+    const ids: string[] = [];
+    for (const c of list) {
+      if (this.commentEndorsers.get(`${pollId}:${c.id}`)?.has(voterId)) {
+        ids.push(c.id);
+      }
+    }
+    return ids;
+  }
+
   endorseComment(
     pollId: string,
     commentId: string,

@@ -78,6 +78,10 @@ export function App() {
   const [endorsedCommentIds, setEndorsedCommentIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [endorsingCommentIds, setEndorsingCommentIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const endorsingRef = useRef<Set<string>>(new Set());
   const [commentFraming, setCommentFraming] = useState<string | undefined>();
   const [commentsLoading, setCommentsLoading] = useState(false);
   const [commentsError, setCommentsError] = useState<string | null>(null);
@@ -123,6 +127,7 @@ export function App() {
         if (commentsReqRef.current !== reqId) return;
         setComments(res.comments);
         setCommentFraming(res.framing);
+        setEndorsedCommentIds(new Set(res.endorsedCommentIds ?? []));
       } catch (err) {
         if (commentsReqRef.current !== reqId) return;
         setComments([]);
@@ -437,17 +442,10 @@ export function App() {
     return { ok: true };
   };
 
-  const handleBridgeCastConfirmedBallot = async (
-    pairs: VotePair[],
-  ): Promise<{ ok: boolean; error?: string }> => {
-    if (!session) return { ok: false, error: "No active poll session" };
-    if (busy) return { ok: false, error: "Another action is in progress" };
-    const ok = await handleSubmitBallot(pairs);
-    return ok ? { ok: true } : { ok: false, error: "Could not record vote" };
-  };
-
   const handleEndorseComment = async (commentId: string) => {
-    if (!activePollId) return;
+    if (!activePollId || endorsingRef.current.has(commentId)) return;
+    endorsingRef.current.add(commentId);
+    setEndorsingCommentIds(new Set(endorsingRef.current));
     try {
       const { comment, endorsed } = await endorseComment(
         activePollId,
@@ -462,8 +460,11 @@ export function App() {
         else next.delete(comment.id);
         return next;
       });
-    } catch {
-      // Non-fatal: keep existing upvote count if request fails.
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update upvote.");
+    } finally {
+      endorsingRef.current.delete(commentId);
+      setEndorsingCommentIds(new Set(endorsingRef.current));
     }
   };
 
@@ -802,7 +803,6 @@ export function App() {
                   appOrigin={embedInfo.appOrigin}
                   onSelectOption={handleSelectTrending}
                   onProposeBallot={handleBridgeProposeBallot}
-                  onCastConfirmedBallot={handleBridgeCastConfirmedBallot}
                   onGetResults={handleGetResults}
                   onGetComments={handleBridgeGetComments}
                   onProposeComment={handleBridgeProposeComment}
@@ -915,6 +915,7 @@ export function App() {
                   loading={commentsLoading}
                   error={commentsError}
                   endorsedIds={endorsedCommentIds}
+                  endorsingIds={endorsingCommentIds}
                   onRetry={() => void loadComments(activePoll.id, "balanced")}
                   onSelectPoll={(pollId) => {
                     setFeedDrawerOpen(false);

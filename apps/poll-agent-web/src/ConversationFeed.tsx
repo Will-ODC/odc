@@ -20,6 +20,7 @@ export interface ConversationFeedProps {
   loading: boolean;
   error?: string | null | undefined;
   endorsedIds?: ReadonlySet<string> | undefined;
+  endorsingIds?: ReadonlySet<string> | undefined;
   onRetry?: (() => void) | undefined;
   onSelectPoll?: ((pollId: string) => void) | undefined;
   onOpenVote?: (() => void) | undefined;
@@ -52,6 +53,7 @@ export function ConversationFeed({
   loading,
   error,
   endorsedIds,
+  endorsingIds,
   onRetry,
   onSelectPoll,
   onOpenVote,
@@ -212,6 +214,7 @@ export function ConversationFeed({
       ? optionLabelById.get(c.optionId)
       : undefined;
     const endorsed = endorsedIds?.has(c.id) ?? false;
+    const pendingEndorse = endorsingIds?.has(c.id) ?? false;
     return (
       <li key={`comment-${c.id}`} className="comment-item">
         <div className="comment-meta">
@@ -224,6 +227,7 @@ export function ConversationFeed({
               className={`comment-endorse-btn${endorsed ? " active" : ""}`}
               aria-pressed={endorsed}
               aria-label={`Upvote comment by ${c.authorLabel} (${c.endorsements})`}
+              disabled={pendingEndorse}
               onClick={() => void onEndorseComment(c.id)}
             >
               <span aria-hidden="true">▲</span>

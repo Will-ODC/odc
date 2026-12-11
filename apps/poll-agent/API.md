@@ -19,7 +19,7 @@ Liveness check for `@odc/poll-agent`.
 Lists available polls with `method`, optional `methodParams`, `totalVotes`, and
 trending themes ranked by popularity (`Q-002`, `Q-037`, ADR-0021).
 
-- **200 OK:** `{ "polls": [{ "id", "title", "prompt", "method", "methodParams"?, "optionCount", "totalVotes", "themes": [{ "optionId", "label", "summary", "rank" }] }] }`
+- **200 OK:** `{ "polls": [{ "id", "title", "prompt", "category": "community" | "site" | "governance", "method", "methodParams"?, "optionCount", "totalVotes", "themes": [{ "optionId", "label", "summary", "rank" }] }] }`
 
 Supported `method` values (stored as `(optionId, value)` integer pairs per ADR-0021):
 `single`, `approval`, `ranked`, `score`.
@@ -152,7 +152,7 @@ avoid echo chambers (`sort=balanced|trending|random`, default `balanced`).
 `balanced` interleaves perspectives across distinct options and mixes in a
 random pick so no viewpoint is cut off.
 
-- **200 OK:** `{ "pollId", "sort", "framing", "comments": [{ "id", "pollId", "optionId", "authorLabel", "anonymous", "content", "endorsements", "createdAt" }] }`
+- **200 OK:** `{ "pollId", "sort", "framing", "comments": [{ "id", "pollId", "optionId", "authorLabel", "anonymous", "content", "endorsements", "createdAt" }], "endorsedCommentIds": string[] }` (`Cache-Control: no-store`)
 - **400 Bad Request:** Invalid `sort` parameter.
 - **404 Not Found:** Unknown `pollId`.
 

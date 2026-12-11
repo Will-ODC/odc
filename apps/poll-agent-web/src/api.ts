@@ -234,6 +234,7 @@ export function fetchComments(
   sort: CommentSort;
   framing: string;
   comments: PollComment[];
+  endorsedCommentIds?: string[];
 }> {
   return requestJson(
     `/api/polls/${encodeURIComponent(pollId)}/comments?sort=${encodeURIComponent(sort)}`,
