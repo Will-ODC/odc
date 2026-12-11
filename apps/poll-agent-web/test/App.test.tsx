@@ -206,12 +206,13 @@ describe("Poll Agent Web UI", () => {
       (await screen.findAllByText(SAMPLE_POLL.prompt)).length,
     ).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/token|cost|\$/i)).toBeNull();
-    // Left Trending sidebar rail is removed.
+    // Left panel is pure feed; Vote opens the native selector popup.
     expect(
       screen.queryByRole("region", { name: "Trending options" }),
     ).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Vote" }));
 
-    // Click an option directly in the native Vote panel.
+    // Click an option directly in the native Vote popup.
     await user.click(
       screen.getByRole("button", { name: "Night trail lighting" }),
     );
@@ -286,14 +287,12 @@ describe("Poll Agent Web UI", () => {
     expect(
       await screen.findByRole("region", { name: "LL-Lamb embedded poll chat" }),
     ).toBeTruthy();
-    expect(
-      screen.getByRole("complementary", { name: "Vote and live results" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Vote" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "LL-Lamb Chat" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Built-in Chat" })).toBeTruthy();
   });
 
-  it("casts an approval ballot from the native side-by-side Vote panel in Embed mode", async () => {
+  it("casts an approval ballot from the native Vote selector popup in Embed mode", async () => {
     const approvalPoll = {
       ...SAMPLE_POLL,
       id: "meeting-format",
@@ -362,7 +361,8 @@ describe("Poll Agent Web UI", () => {
       }),
     );
 
-    // Select both options in the native side VotePanel and cast vote.
+    // Open the native Vote selector popup and select both options.
+    await user.click(await screen.findByRole("button", { name: "Vote" }));
     const panel = await screen.findByRole("complementary", {
       name: "Vote and live results",
     });
@@ -458,6 +458,7 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       await screen.findByRole("button", { name: /Local Transit Priority/i }),
     );
+    await user.click(await screen.findByRole("button", { name: "Vote" }));
     await user.click(
       await screen.findByRole("button", { name: "Fenced dog park" }),
     );

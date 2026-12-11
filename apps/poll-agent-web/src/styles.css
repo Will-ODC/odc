@@ -877,6 +877,53 @@ body {
   outline-offset: 2px;
 }
 
+/* ── Native Vote Selector Popup Modal ─────────────────────────────── */
+
+.vote-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--backdrop);
+}
+
+.vote-modal {
+  width: 100%;
+  max-width: 460px;
+  max-height: 85dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-elevated);
+}
+
+.vote-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vote-modal-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.vote-modal .vote-panel {
+  border: 0;
+  padding: 0;
+  border-radius: 0;
+}
+
 .embed-shell {
   min-height: 360px;
   display: flex;
