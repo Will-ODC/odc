@@ -45,8 +45,10 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
             allowed_models?: string[];
             ui?: {
               model_picker?: boolean;
+              file_upload?: boolean;
               voice?: boolean;
               session_history?: boolean;
+              welcome?: { tagline?: string; suggestions?: string[] };
             };
           };
         };
@@ -58,8 +60,13 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
         // Without a pinned model, model_picker must not be false (LL-Lamb rejects with 422).
         assert.equal(body.config?.allowed_models, undefined);
         assert.equal(body.config?.ui?.model_picker, undefined);
+        assert.equal(body.config?.ui?.file_upload, false);
         assert.equal(body.config?.ui?.voice, false);
         assert.equal(body.config?.ui?.session_history, false);
+        assert.deepEqual(body.config?.ui?.welcome, {
+          tagline: "",
+          suggestions: [],
+        });
         return new Response(
           JSON.stringify({
             embed_token: `tok_${tokenMints}`,
@@ -167,8 +174,13 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
     assert.deepEqual(capturedConfig?.allowed_models, ["gemini-2.5-flash"]);
     assert.deepEqual(capturedConfig?.ui, {
       model_picker: false,
+      file_upload: false,
       voice: false,
       session_history: false,
+      welcome: {
+        tagline: "",
+        suggestions: [],
+      },
     });
   });
 

@@ -82,8 +82,13 @@ export class LlLambEmbedService implements EmbedService {
       allowed_origins: [input.allowedOrigin],
       ui: {
         ...(pinnedModel ? { model_picker: false } : {}),
+        file_upload: false,
         voice: false,
         session_history: false,
+        welcome: {
+          tagline: "",
+          suggestions: [],
+        },
       },
       ...(pinnedModel ? { allowed_models: [pinnedModel] } : {}),
     };

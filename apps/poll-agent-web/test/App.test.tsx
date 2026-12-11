@@ -558,6 +558,12 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       await screen.findByRole("button", { name: /Riverside Park Upgrade/i }),
     );
+    // Feed drawer starts closed for chat-first layout; open it via Feed button.
+    expect(
+      screen.queryByRole("complementary", { name: "Community feed" }),
+    ).toBeNull();
+    const feedBtn = await screen.findByRole("button", { name: "Feed" });
+    await user.click(feedBtn);
     expect(
       await screen.findByText("Solar LEDs help everyone after dusk."),
     ).toBeTruthy();
@@ -577,6 +583,13 @@ describe("Poll Agent Web UI", () => {
 
     await user.click(screen.getByRole("button", { name: "Post" }));
     expect(await screen.findByText("Anonymous")).toBeTruthy();
+
+    // Pressing Escape dismisses the Feed drawer and restores focus to Feed button.
+    await user.keyboard("{Escape}");
+    expect(
+      screen.queryByRole("complementary", { name: "Community feed" }),
+    ).toBeNull();
+    expect(document.activeElement).toBe(feedBtn);
   });
 
   it("manages vote modal lifecycle, Escape/backdrop/Close dismiss, focus restoration, and add-option reset", async () => {
@@ -787,11 +800,14 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       await screen.findByRole("button", { name: /Riverside Park Upgrade/i }),
     );
-    // Switch immediately to the second poll via the Polls feed tab while first comments are pending.
+    // Open Feed drawer and switch immediately to the second poll while first comments are pending.
+    await user.click(await screen.findByRole("button", { name: "Feed" }));
     await user.click(screen.getByRole("button", { name: "Polls" }));
     await user.click(
       screen.getByRole("button", { name: /Local Transit Priority/i }),
     );
+    // Selecting a poll closes the drawer; reopen Feed to inspect the newer poll's comments.
+    await user.click(await screen.findByRole("button", { name: "Feed" }));
     await user.click(screen.getByRole("button", { name: "Comments" }));
     expect(
       await screen.findByText("Bus signal priority helps commuters."),

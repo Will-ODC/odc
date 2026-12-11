@@ -40,6 +40,7 @@ export function App() {
   const [results, setResults] = useState<PollResults | null>(null);
   const [draftBallot, setDraftBallot] = useState<VotePair[] | null>(null);
   const [voteModalOpen, setVoteModalOpen] = useState(false);
+  const [feedDrawerOpen, setFeedDrawerOpen] = useState(false);
   const [comments, setComments] = useState<PollComment[]>([]);
   const [commentSort, setCommentSort] = useState<CommentSort>("balanced");
   const [commentFraming, setCommentFraming] = useState<string | undefined>();
@@ -60,7 +61,9 @@ export function App() {
   const [chatMode, setChatMode] = useState<"builtin" | "embed">("builtin");
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const voteModalRef = useRef<HTMLDivElement | null>(null);
+  const feedDrawerRef = useRef<HTMLElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const feedPreviousFocusRef = useRef<HTMLElement | null>(null);
   const commentsReqRef = useRef(0);
 
   const closeVoteModal = useCallback(() => {
@@ -118,6 +121,7 @@ export function App() {
       setResults(null);
       setDraftBallot(null);
       setVoteModalOpen(false);
+      setFeedDrawerOpen(false);
       setCommentDraftFromAgent(null);
       setCommentSort("balanced");
       setDraft("");
@@ -218,6 +222,31 @@ export function App() {
       }
     };
   }, [voteModalOpen, closeVoteModal]);
+
+  useEffect(() => {
+    if (!feedDrawerOpen) return;
+    feedPreviousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    feedDrawerRef.current?.focus();
+
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape" && !voteModalOpen) {
+        e.preventDefault();
+        setFeedDrawerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      const prev = feedPreviousFocusRef.current;
+      feedPreviousFocusRef.current = null;
+      if (prev && prev.isConnected) {
+        prev.focus();
+      }
+    };
+  }, [feedDrawerOpen, voteModalOpen]);
 
   useEffect(() => {
     const el = messagesEndRef.current;
@@ -434,6 +463,7 @@ export function App() {
     anonymous?: boolean;
   }) => {
     setCommentDraftFromAgent(input);
+    setFeedDrawerOpen(true);
     return { ok: true };
   };
 
@@ -615,6 +645,7 @@ export function App() {
               onClick={() => {
                 setDraftBallot(null);
                 setVoteModalOpen(false);
+                setFeedDrawerOpen(false);
                 setCommentDraftFromAgent(null);
                 setView("home");
               }}
@@ -622,6 +653,17 @@ export function App() {
               <span aria-hidden="true">←</span>
               <span>All polls</span>
             </button>
+            {activePoll && (
+              <button
+                type="button"
+                className="ghost-btn btn-sm"
+                aria-expanded={feedDrawerOpen}
+                aria-controls="community-feed-drawer"
+                onClick={() => setFeedDrawerOpen((open) => !open)}
+              >
+                Feed
+              </button>
+            )}
             <h1 className="chat-title">{activePoll?.title ?? "Poll"}</h1>
           </div>
           <div className="header-actions">
@@ -706,24 +748,6 @@ export function App() {
 
         {activePoll && (
           <div className="poll-workspace">
-            <div className="main-column">
-              <ConversationFeed
-                poll={activePoll}
-                polls={polls}
-                comments={comments}
-                sort={commentSort}
-                framing={commentFraming}
-                loading={commentsLoading}
-                error={commentsError}
-                onRetry={() => void loadComments(activePoll.id, commentSort)}
-                onSelectPoll={(pollId) => void openPollSession(pollId)}
-                onOpenVote={() => setVoteModalOpen(true)}
-                draftFromAgent={commentDraftFromAgent}
-                onChangeSort={handleChangeCommentSort}
-                onPostComment={handlePostComment}
-              />
-            </div>
-
             <div className="ai-column">
               {chatMode === "embed" &&
               embedInfo?.enabled &&
@@ -808,6 +832,58 @@ export function App() {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {activePoll && feedDrawerOpen && (
+          <div
+            className="feed-drawer-backdrop"
+            role="presentation"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setFeedDrawerOpen(false);
+            }}
+          >
+            <aside
+              id="community-feed-drawer"
+              ref={feedDrawerRef}
+              className="feed-drawer"
+              aria-label="Community feed"
+              tabIndex={-1}
+            >
+              <div className="feed-drawer-head">
+                <h2 className="vote-modal-title">Community feed</h2>
+                <button
+                  type="button"
+                  className="ghost-btn btn-sm"
+                  onClick={() => setFeedDrawerOpen(false)}
+                >
+                  Close
+                </button>
+              </div>
+              <div className="feed-drawer-body">
+                <ConversationFeed
+                  poll={activePoll}
+                  polls={polls}
+                  comments={comments}
+                  sort={commentSort}
+                  framing={commentFraming}
+                  loading={commentsLoading}
+                  error={commentsError}
+                  onRetry={() => void loadComments(activePoll.id, commentSort)}
+                  onSelectPoll={(pollId) => {
+                    setFeedDrawerOpen(false);
+                    void openPollSession(pollId);
+                  }}
+                  onOpenVote={() => {
+                    setFeedDrawerOpen(false);
+                    setVoteModalOpen(true);
+                  }}
+                  draftFromAgent={commentDraftFromAgent}
+                  onChangeSort={handleChangeCommentSort}
+                  onPostComment={handlePostComment}
+                />
+              </div>
+            </aside>
           </div>
         )}
 
