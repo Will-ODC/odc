@@ -206,6 +206,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           id: p.id,
           title: p.title,
           prompt: p.prompt,
+          category: p.category ?? "community",
           method: p.method,
           ...(p.methodParams ? { methodParams: p.methodParams } : {}),
           optionCount: p.options.length,
@@ -614,11 +615,17 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     if (!comments) {
       return reply.code(404).send({ error: "Poll not found" });
     }
+    const voterId = readCallerVoterId(req, allowHeaderVoterId);
+    const endorsedCommentIds = voterId
+      ? store.getEndorsedCommentIds(req.params.pollId, voterId)
+      : [];
+    reply.header("Cache-Control", "no-store");
     return {
       pollId: req.params.pollId,
       sort,
       framing: COLLECTIVE_ACTION_FRAMING,
       comments,
+      endorsedCommentIds,
     };
   });
 
@@ -670,6 +677,28 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           : {}),
       });
       return reply.code(201).send({ comment });
+    },
+  );
+
+  app.post<{ Params: { pollId: string; commentId: string } }>(
+    "/api/polls/:pollId/comments/:commentId/endorse",
+    async (req, reply) => {
+      if (!store.getPoll(req.params.pollId)) {
+        return reply.code(404).send({ error: "Poll not found" });
+      }
+      if (!store.hasComment(req.params.pollId, req.params.commentId)) {
+        return reply.code(404).send({ error: "Comment not found" });
+      }
+      const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
+      const updated = store.endorseComment(
+        req.params.pollId,
+        req.params.commentId,
+        voterId,
+      );
+      if (!updated) {
+        return reply.code(404).send({ error: "Comment not found" });
+      }
+      return updated;
     },
   );
 

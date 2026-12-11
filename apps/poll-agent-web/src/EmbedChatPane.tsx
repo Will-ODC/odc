@@ -18,11 +18,13 @@ interface OnStepToolDef {
   handler: (args: Record<string, unknown>) => Promise<unknown> | unknown;
 }
 
+type OnStepAgentTool = OnStepToolDef | { name: string; target: "server" };
+
 interface OnStepBridgeInstance {
   setContext(fn: () => Record<string, unknown>): OnStepBridgeInstance;
   defineAgent(def: {
     system_prompt: string;
-    tools: OnStepToolDef[];
+    tools: OnStepAgentTool[];
   }): OnStepBridgeInstance;
   setAppearance?(appearance: {
     mode?: "light" | "dark" | "system";
@@ -236,11 +238,15 @@ export function EmbedChatPane({
         const proposeVote = OnStep.defineTool({
           name: "propose_vote",
           description:
-            "Pre-fill a proposed vote in the native Vote panel for the voter to confirm. Pass optionId for single-choice polls, or pairs ([{optionId, value}]) for approval, ranked, or score polls.",
+            "Pre-fill a proposed vote in the host Vote confirmation dialog for the voter to explicitly confirm. Pass optionId or optionLabels (e.g. from create_form) for single/approval polls, or pairs ([{optionId, value}]) for approval, ranked, or score polls.",
           parameters: {
             type: "object",
             properties: {
               optionId: { type: "string" },
+              optionLabels: {
+                type: "array",
+                items: { type: "string" },
+              },
               pairs: {
                 type: "array",
                 items: {
@@ -258,31 +264,53 @@ export function EmbedChatPane({
             const currentPoll = pollRef.current;
             const method = currentPoll.method ?? "single";
             const validIds = new Set(currentPoll.themes.map((t) => t.optionId));
+            const idByLabel = new Map(
+              currentPoll.themes.map((t) => [
+                t.label.trim().toLowerCase(),
+                t.optionId,
+              ]),
+            );
+            const resolveId = (raw: string): string => {
+              const trimmed = raw.trim();
+              if (validIds.has(trimmed)) return trimmed;
+              return idByLabel.get(trimmed.toLowerCase()) ?? "";
+            };
 
             const parsedPairs: VotePair[] = [];
             if (Array.isArray(args.pairs)) {
               for (const raw of args.pairs) {
                 if (raw && typeof raw === "object") {
                   const r = raw as Record<string, unknown>;
-                  const oid = String(r.optionId ?? "").trim();
+                  const oid = resolveId(String(r.optionId ?? ""));
                   const val = Number(r.value);
-                  if (!oid || !validIds.has(oid) || !Number.isInteger(val)) {
+                  if (!oid || !Number.isInteger(val)) {
                     return {
                       ok: false,
-                      error: `Invalid option or value: ${oid}`,
+                      error: `Invalid option or value: ${String(r.optionId ?? "")}`,
                     };
                   }
                   parsedPairs.push({ optionId: oid, value: val });
                 }
               }
+            } else if (Array.isArray(args.optionLabels)) {
+              for (const raw of args.optionLabels) {
+                const oid = resolveId(String(raw ?? ""));
+                if (!oid) {
+                  return {
+                    ok: false,
+                    error: `Unknown option: ${String(raw)}`,
+                  };
+                }
+                parsedPairs.push({ optionId: oid, value: 1 });
+              }
             }
 
             if (method === "single") {
               const optionId =
-                String(args.optionId ?? "").trim() ||
+                resolveId(String(args.optionId ?? "")) ||
                 parsedPairs[0]?.optionId ||
                 "";
-              if (!optionId || !validIds.has(optionId)) {
+              if (!optionId) {
                 return { ok: false, error: "Unknown optionId for this poll" };
               }
               const res = await selectRef.current(optionId);
@@ -293,12 +321,8 @@ export function EmbedChatPane({
 
             let pairsToPropose = parsedPairs;
             if (pairsToPropose.length === 0) {
-              const optionId = String(args.optionId ?? "").trim();
-              if (
-                optionId &&
-                validIds.has(optionId) &&
-                (method === "approval" || method === "ranked")
-              ) {
+              const optionId = resolveId(String(args.optionId ?? ""));
+              if (optionId && (method === "approval" || method === "ranked")) {
                 pairsToPropose = [{ optionId, value: 1 }];
               }
             }
@@ -356,6 +380,7 @@ export function EmbedChatPane({
             pollId: pollRef.current.id,
             pollTitle: pollRef.current.title,
             pollPrompt: pollRef.current.prompt,
+            category: pollRef.current.category ?? "community",
             method: pollRef.current.method ?? "single",
             methodParams: pollRef.current.methodParams ?? null,
             options: pollRef.current.themes.map((t) => ({
@@ -365,18 +390,20 @@ export function EmbedChatPane({
           }))
           .defineAgent({
             system_prompt: [
-              `You are a calm, neutral community moderator and vote assistant for "${pollRef.current.title}".`,
+              `You are a calm, neutral civic-engagement guide and vote moderator for "${pollRef.current.title}".`,
               `Question: ${pollRef.current.prompt}`,
               `Voting method: ${pollRef.current.method ?? "single"}.`,
-              "Framing: collective action — help people agree to disagree and explore parallel solutions rather than either/or.",
-              "Never cast a vote or publish a comment automatically: always use propose_vote (which opens the native multiple-choice/select vote popup), propose_new_option, or propose_comment so the user explicitly confirms.",
-              "Refuse to draft abusive, harassing, harmful, or illegal content.",
-              "Whenever you call get_results, always display a standardized visual bar graph directly in chat using ONLY the exact numbers returned:",
-              "- For single/approval: one line per option with label, 12-char bar using █ and ░, count, and % (plus total votes).",
-              "- For ranked: first-choice bars + IRV winner and round count.",
-              "- For score: label, 12-char bar scaled to maxScore, and average / maxScore (plus rating count).",
+              "Style: simple, visual, and educational — offer short, consumable bites (1–3 sentences) of civic context (tradeoffs, how voting methods find consensus, how parallel solutions work) without lecturing.",
+              "Voting flow:",
+              "- For single-choice or approval polls, use LL-Lamb's built-in create_form tool (type 'radio' for single, 'checkbox' for approval) with the exact option labels so the user selects directly inside chat.",
+              "- After create_form returns the user's selection (or for ranked/score polls), call propose_vote with the selected optionLabels/pairs so the host confirmation popup opens for one-click ballot recording.",
+              "- Never claim a vote is recorded before the user confirms in the host Vote dialog. Refuse abusive, harassing, harmful, or illegal drafts.",
+              "Graphical & community context:",
+              "- Proactively show standardized visual bar graphs from get_results using ONLY exact returned numbers (12-char █/░ bars, counts, %, IRV rounds, or score averages).",
+              "- Highlight top-upvoted neighbor perspectives from get_comments (use the default balanced blend — never mention sorting algorithms to the user).",
             ].join("\n"),
             tools: [
+              { name: "create_form", target: "server" },
               getPollContext,
               getResultsTool,
               getCommentsTool,

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import type { CommentSort, PollComment, PollSummary } from "./api.js";
+import type { PollComment, PollSummary } from "./api.js";
 import { getArticlesForPoll, type FeedArticle } from "./feedArticles.js";
 
 const DEFAULT_FRAMING =
@@ -16,15 +16,16 @@ export interface ConversationFeedProps {
   poll: PollSummary;
   polls?: PollSummary[] | undefined;
   comments: PollComment[];
-  sort: CommentSort;
   framing?: string | undefined;
   loading: boolean;
   error?: string | null | undefined;
+  endorsedIds?: ReadonlySet<string> | undefined;
+  endorsingIds?: ReadonlySet<string> | undefined;
   onRetry?: (() => void) | undefined;
   onSelectPoll?: ((pollId: string) => void) | undefined;
   onOpenVote?: (() => void) | undefined;
+  onEndorseComment?: ((commentId: string) => Promise<void> | void) | undefined;
   draftFromAgent?: { content: string; anonymous?: boolean } | null;
-  onChangeSort: (sort: CommentSort) => void;
   onPostComment: (input: {
     content: string;
     optionId?: string | null;
@@ -33,19 +34,31 @@ export interface ConversationFeedProps {
   }) => Promise<{ ok: boolean; error?: string }>;
 }
 
+function pollBadgeLabel(category: PollSummary["category"], active: boolean) {
+  if (active) {
+    if (category === "site") return "Active · Site poll";
+    if (category === "governance") return "Active · Governance";
+    return "Active poll";
+  }
+  if (category === "site") return "Site poll";
+  if (category === "governance") return "Governance";
+  return "Poll";
+}
+
 export function ConversationFeed({
   poll,
   polls = [],
   comments,
-  sort,
   framing,
   loading,
   error,
+  endorsedIds,
+  endorsingIds,
   onRetry,
   onSelectPoll,
   onOpenVote,
+  onEndorseComment,
   draftFromAgent,
-  onChangeSort,
   onPostComment,
 }: ConversationFeedProps) {
   const [filter, setFilter] = useState<FeedFilter>("all");
@@ -149,7 +162,9 @@ export function ConversationFeed({
     return (
       <article className="feed-card feed-poll-card active">
         <div className="feed-card-meta">
-          <span className="feed-type-badge badge-poll">Active poll</span>
+          <span className="feed-type-badge badge-poll">
+            {pollBadgeLabel(poll.category, true)}
+          </span>
           <span className="feed-meta-muted">
             {votes} {votes === 1 ? "vote" : "votes"}
           </span>
@@ -180,7 +195,9 @@ export function ConversationFeed({
           onClick={() => onSelectPoll?.(item.id)}
         >
           <span className="feed-card-meta">
-            <span className="feed-type-badge badge-poll">Poll</span>
+            <span className="feed-type-badge badge-poll">
+              {pollBadgeLabel(item.category, false)}
+            </span>
             <span className="feed-meta-muted">
               {votes} {votes === 1 ? "vote" : "votes"}
             </span>
@@ -196,12 +213,34 @@ export function ConversationFeed({
     const perspective = c.optionId
       ? optionLabelById.get(c.optionId)
       : undefined;
+    const endorsed = endorsedIds?.has(c.id) ?? false;
+    const pendingEndorse = endorsingIds?.has(c.id) ?? false;
     return (
       <li key={`comment-${c.id}`} className="comment-item">
         <div className="comment-meta">
           <span className="feed-type-badge badge-comment">Comment</span>
           <span className="comment-author">{c.authorLabel}</span>
           {perspective && <span className="comment-tag">{perspective}</span>}
+          {onEndorseComment ? (
+            <button
+              type="button"
+              className={`comment-endorse-btn${endorsed ? " active" : ""}`}
+              aria-pressed={endorsed}
+              aria-label={`Upvote comment by ${c.authorLabel} (${c.endorsements})`}
+              disabled={pendingEndorse}
+              onClick={() => void onEndorseComment(c.id)}
+            >
+              <span aria-hidden="true">▲</span>
+              <span>{c.endorsements}</span>
+            </button>
+          ) : (
+            <span
+              className="comment-endorse-count"
+              aria-label={`${c.endorsements} upvotes`}
+            >
+              ▲ {c.endorsements}
+            </span>
+          )}
         </div>
         <p className="comment-body">{c.content}</p>
       </li>
@@ -269,27 +308,6 @@ export function ConversationFeed({
           <span className="card-eyebrow">
             {filter === "all" ? "Community feed" : "Comments"}
           </span>
-          <div
-            className="sort-group"
-            role="group"
-            aria-label="Order conversation"
-          >
-            {(["balanced", "trending", "random"] as const).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                className={`sort-pill${sort === mode ? " active" : ""}`}
-                aria-pressed={sort === mode}
-                onClick={() => onChangeSort(mode)}
-              >
-                {mode === "balanced"
-                  ? "Balanced"
-                  : mode === "trending"
-                    ? "Trending"
-                    : "Random"}
-              </button>
-            ))}
-          </div>
         </div>
       )}
 

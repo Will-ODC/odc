@@ -501,6 +501,24 @@ describe("Poll Agent Web UI", () => {
           return jsonResponse({ session: makeSession() }, 201);
         }
         if (url === "/api/embed/token") return jsonResponse({ enabled: false });
+        if (
+          url === "/api/polls/park-upgrade/comments/c-1/endorse" &&
+          init?.method === "POST"
+        ) {
+          return jsonResponse({
+            endorsed: true,
+            comment: {
+              id: "c-1",
+              pollId: "park-upgrade",
+              optionId: "lighting",
+              authorLabel: "Maya R.",
+              anonymous: false,
+              content: "Solar LEDs help everyone after dusk.",
+              endorsements: 6,
+              createdAt: "2026-12-10T01:00:00Z",
+            },
+          });
+        }
         if (url.startsWith("/api/polls/park-upgrade/comments")) {
           if (init?.method === "POST") {
             postAttempt += 1;
@@ -570,9 +588,17 @@ describe("Poll Agent Web UI", () => {
     expect(
       await screen.findByText("Solar LEDs help everyone after dusk."),
     ).toBeTruthy();
+    expect(lastSort).toBe("balanced");
 
-    await user.click(screen.getByRole("button", { name: "Random" }));
-    await waitFor(() => expect(lastSort).toBe("random"));
+    // Upvote comment via endorse endpoint.
+    const upvoteBtn = screen.getByRole("button", {
+      name: /Upvote comment by Maya R./i,
+    });
+    await user.click(upvoteBtn);
+    await waitFor(() =>
+      expect(upvoteBtn.getAttribute("aria-pressed")).toBe("true"),
+    );
+    expect(upvoteBtn.textContent).toContain("6");
 
     const input = screen.getByLabelText("Add your perspective");
     await user.type(input, "Blocked draft text");

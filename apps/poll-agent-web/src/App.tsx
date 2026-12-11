@@ -9,6 +9,7 @@ import {
 import {
   addPollOption,
   confirmProposal,
+  endorseComment,
   fetchComments,
   fetchEmbedToken,
   fetchPolls,
@@ -74,7 +75,13 @@ export function App() {
   const [voteModalOpen, setVoteModalOpen] = useState(false);
   const [feedDrawerOpen, setFeedDrawerOpen] = useState(false);
   const [comments, setComments] = useState<PollComment[]>([]);
-  const [commentSort, setCommentSort] = useState<CommentSort>("balanced");
+  const [endorsedCommentIds, setEndorsedCommentIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [endorsingCommentIds, setEndorsingCommentIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const endorsingRef = useRef<Set<string>>(new Set());
   const [commentFraming, setCommentFraming] = useState<string | undefined>();
   const [commentsLoading, setCommentsLoading] = useState(false);
   const [commentsError, setCommentsError] = useState<string | null>(null);
@@ -120,6 +127,7 @@ export function App() {
         if (commentsReqRef.current !== reqId) return;
         setComments(res.comments);
         setCommentFraming(res.framing);
+        setEndorsedCommentIds(new Set(res.endorsedCommentIds ?? []));
       } catch (err) {
         if (commentsReqRef.current !== reqId) return;
         setComments([]);
@@ -162,7 +170,6 @@ export function App() {
       setVoteModalOpen(false);
       setFeedDrawerOpen(false);
       setCommentDraftFromAgent(null);
-      setCommentSort("balanced");
       setDraft("");
       setShowAddOption(false);
       setActivePollId(pollId);
@@ -435,9 +442,30 @@ export function App() {
     return { ok: true };
   };
 
-  const handleChangeCommentSort = (nextSort: CommentSort) => {
-    setCommentSort(nextSort);
-    if (activePollId) void loadComments(activePollId, nextSort);
+  const handleEndorseComment = async (commentId: string) => {
+    if (!activePollId || endorsingRef.current.has(commentId)) return;
+    endorsingRef.current.add(commentId);
+    setEndorsingCommentIds(new Set(endorsingRef.current));
+    try {
+      const { comment, endorsed } = await endorseComment(
+        activePollId,
+        commentId,
+      );
+      setComments((prev) =>
+        prev.map((c) => (c.id === comment.id ? comment : c)),
+      );
+      setEndorsedCommentIds((prev) => {
+        const next = new Set(prev);
+        if (endorsed) next.add(comment.id);
+        else next.delete(comment.id);
+        return next;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update upvote.");
+    } finally {
+      endorsingRef.current.delete(commentId);
+      setEndorsingCommentIds(new Set(endorsingRef.current));
+    }
   };
 
   const handlePostComment = async (input: {
@@ -883,18 +911,19 @@ export function App() {
                   poll={activePoll}
                   polls={polls}
                   comments={comments}
-                  sort={commentSort}
                   framing={commentFraming}
                   loading={commentsLoading}
                   error={commentsError}
-                  onRetry={() => void loadComments(activePoll.id, commentSort)}
+                  endorsedIds={endorsedCommentIds}
+                  endorsingIds={endorsingCommentIds}
+                  onRetry={() => void loadComments(activePoll.id, "balanced")}
                   onSelectPoll={(pollId) => {
                     setFeedDrawerOpen(false);
                     void openPollSession(pollId);
                   }}
                   onOpenVote={openVoteModal}
+                  onEndorseComment={handleEndorseComment}
                   draftFromAgent={commentDraftFromAgent}
-                  onChangeSort={handleChangeCommentSort}
                   onPostComment={handlePostComment}
                 />
               </div>
