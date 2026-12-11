@@ -61,6 +61,7 @@ export function App() {
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const voteModalRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const commentsReqRef = useRef(0);
 
   const closeVoteModal = useCallback(() => {
     setVoteModalOpen(false);
@@ -69,19 +70,24 @@ export function App() {
 
   const loadComments = useCallback(
     async (pollId: string, sort: CommentSort) => {
+      const reqId = (commentsReqRef.current += 1);
       setCommentsLoading(true);
       setCommentsError(null);
       try {
         const res = await fetchComments(pollId, sort);
+        if (commentsReqRef.current !== reqId) return;
         setComments(res.comments);
         setCommentFraming(res.framing);
       } catch (err) {
+        if (commentsReqRef.current !== reqId) return;
         setComments([]);
         setCommentsError(
           err instanceof Error ? err.message : "Could not load conversation.",
         );
       } finally {
-        setCommentsLoading(false);
+        if (commentsReqRef.current === reqId) {
+          setCommentsLoading(false);
+        }
       }
     },
     [],
@@ -701,15 +707,17 @@ export function App() {
         {activePoll && (
           <div className="poll-workspace">
             <div className="main-column">
-              <p className="poll-question-lead">{activePoll.prompt}</p>
               <ConversationFeed
                 poll={activePoll}
+                polls={polls}
                 comments={comments}
                 sort={commentSort}
                 framing={commentFraming}
                 loading={commentsLoading}
                 error={commentsError}
                 onRetry={() => void loadComments(activePoll.id, commentSort)}
+                onSelectPoll={(pollId) => void openPollSession(pollId)}
+                onOpenVote={() => setVoteModalOpen(true)}
                 draftFromAgent={commentDraftFromAgent}
                 onChangeSort={handleChangeCommentSort}
                 onPostComment={handlePostComment}

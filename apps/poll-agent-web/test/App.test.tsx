@@ -726,4 +726,104 @@ describe("Poll Agent Web UI", () => {
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(screen.getByRole("button", { name: "Vote / Results" })).toBeTruthy();
   });
+
+  it("ignores stale comment responses when switching polls rapidly from the feed", async () => {
+    const secondPoll = {
+      ...SAMPLE_POLL,
+      id: "transit-priority",
+      title: "Local Transit Priority",
+      prompt: "Which transit upgrade should come first?",
+    };
+    let resolveFirstComments!: (res: Response) => void;
+    const firstCommentsPromise = new Promise<Response>((resolve) => {
+      resolveFirstComments = resolve;
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/polls") {
+          return jsonResponse({ polls: [SAMPLE_POLL, secondPoll] });
+        }
+        if (url === "/api/polls/park-upgrade/sessions") {
+          return jsonResponse({ session: makeSession() }, 201);
+        }
+        if (url === "/api/polls/transit-priority/sessions") {
+          return jsonResponse(
+            { session: makeSession({ pollId: "transit-priority" }) },
+            201,
+          );
+        }
+        if (url === "/api/embed/token") return jsonResponse({ enabled: false });
+        if (url.startsWith("/api/polls/park-upgrade/comments")) {
+          return firstCommentsPromise;
+        }
+        if (url.startsWith("/api/polls/transit-priority/comments")) {
+          return jsonResponse({
+            pollId: "transit-priority",
+            sort: "balanced",
+            framing: "",
+            comments: [
+              {
+                id: "c-transit",
+                pollId: "transit-priority",
+                optionId: null,
+                authorLabel: "Alex T.",
+                anonymous: false,
+                content: "Bus signal priority helps commuters.",
+                endorsements: 4,
+                createdAt: "2026-12-10T01:00:00Z",
+              },
+            ],
+          });
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(
+      await screen.findByRole("button", { name: /Riverside Park Upgrade/i }),
+    );
+    // Switch immediately to the second poll via the Polls feed tab while first comments are pending.
+    await user.click(screen.getByRole("button", { name: "Polls" }));
+    await user.click(
+      screen.getByRole("button", { name: /Local Transit Priority/i }),
+    );
+    await user.click(screen.getByRole("button", { name: "Comments" }));
+    expect(
+      await screen.findByText("Bus signal priority helps commuters."),
+    ).toBeTruthy();
+
+    // Now resolve the stale first poll's comments: they must NOT overwrite the newer poll's feed.
+    resolveFirstComments(
+      jsonResponse({
+        pollId: "park-upgrade",
+        sort: "balanced",
+        framing: "",
+        comments: [
+          {
+            id: "c-stale",
+            pollId: "park-upgrade",
+            optionId: null,
+            authorLabel: "Stale User",
+            anonymous: false,
+            content: "Stale park comment should not appear.",
+            endorsements: 1,
+            createdAt: "2026-12-10T00:00:00Z",
+          },
+        ],
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Stale park comment should not appear."),
+      ).toBeNull(),
+    );
+    expect(
+      screen.getByText("Bus signal priority helps commuters."),
+    ).toBeTruthy();
+  });
 });
