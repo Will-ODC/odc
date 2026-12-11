@@ -10,6 +10,8 @@ export interface ConversationFeedProps {
   sort: CommentSort;
   framing?: string | undefined;
   loading: boolean;
+  error?: string | null | undefined;
+  onRetry?: (() => void) | undefined;
   draftFromAgent?: { content: string; anonymous?: boolean } | null;
   onChangeSort: (sort: CommentSort) => void;
   onPostComment: (input: {
@@ -26,6 +28,8 @@ export function ConversationFeed({
   sort,
   framing,
   loading,
+  error,
+  onRetry,
   draftFromAgent,
   onChangeSort,
   onPostComment,
@@ -74,6 +78,10 @@ export function ConversationFeed({
       } else {
         setFeedback(res.error ?? "Could not post comment.");
       }
+    } catch (err) {
+      setFeedback(
+        err instanceof Error ? err.message : "Could not post comment.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -113,6 +121,19 @@ export function ConversationFeed({
 
       {loading ? (
         <p className="card-summary">Loading conversation…</p>
+      ) : error ? (
+        <div className="error-banner" role="alert">
+          <span>{error}</span>
+          {onRetry && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={onRetry}
+            >
+              Retry
+            </button>
+          )}
+        </div>
       ) : comments.length === 0 ? (
         <p className="card-summary">
           No perspectives shared yet — start the conversation below.
