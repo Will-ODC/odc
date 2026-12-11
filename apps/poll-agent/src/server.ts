@@ -595,9 +595,14 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
 
   app.get<{
     Params: { pollId: string };
-    Querystring: { sort?: string };
+    Querystring: { sort?: unknown };
   }>("/api/polls/:pollId/comments", async (req, reply) => {
-    const rawSort = req.query.sort?.trim() || "balanced";
+    const rawSort =
+      req.query.sort === undefined
+        ? "balanced"
+        : typeof req.query.sort === "string"
+          ? req.query.sort.trim() || "balanced"
+          : null;
     const parsedSort = CommentSortSchema.safeParse(rawSort);
     if (!parsedSort.success) {
       return reply
@@ -626,9 +631,10 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       }
       const parsed = CreateCommentBodySchema.safeParse(req.body);
       if (!parsed.success) {
-        return reply
-          .code(400)
-          .send({ error: "Comment must be 3 to 600 characters" });
+        return reply.code(400).send({
+          error:
+            "Invalid comment payload (comment must be 3 to 600 characters)",
+        });
       }
       if (
         parsed.data.optionId &&
@@ -636,7 +642,19 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       ) {
         return reply.code(400).send({ error: "Option not found on this poll" });
       }
-      const decision = await moderation.screenComment(parsed.data.content);
+      const anonymous = parsed.data.anonymous ?? false;
+      const textToScreen =
+        !anonymous && parsed.data.authorLabel
+          ? `${parsed.data.authorLabel}\n${parsed.data.content}`
+          : parsed.data.content;
+      let decision;
+      try {
+        decision = await moderation.screenComment(textToScreen);
+      } catch {
+        return reply.code(503).send({
+          error: "Moderation service temporarily unavailable; please retry",
+        });
+      }
       if (!decision.allowed) {
         return reply.code(422).send({
           error: decision.reason,
@@ -646,7 +664,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       const comment = store.addComment(poll.id, {
         content: parsed.data.content,
         optionId: parsed.data.optionId ?? null,
-        anonymous: parsed.data.anonymous ?? false,
+        anonymous,
         ...(parsed.data.authorLabel !== undefined
           ? { authorLabel: parsed.data.authorLabel }
           : {}),

@@ -226,6 +226,64 @@ describe("Comments HTTP API and MCP get_comments", () => {
         }
       ).result.structuredContent.comments;
       assert.ok(mcpComments.some((c) => c.authorLabel === "Alex M."));
+
+      // MCP get_comments error cases: unknown poll -> isError: true, bad sort -> -32602.
+      const mcpMissing = await app.inject({
+        method: "POST",
+        url: "/api/mcp",
+        payload: {
+          jsonrpc: "2.0",
+          id: 10,
+          method: "tools/call",
+          params: { name: "get_comments", arguments: { pollId: "nope" } },
+        },
+      });
+      assert.equal(
+        (mcpMissing.json() as { result: { isError?: boolean } }).result.isError,
+        true,
+      );
+      const mcpBadSort = await app.inject({
+        method: "POST",
+        url: "/api/mcp",
+        payload: {
+          jsonrpc: "2.0",
+          id: 11,
+          method: "tools/call",
+          params: {
+            name: "get_comments",
+            arguments: { pollId: "park-upgrade", sort: "bogus" },
+          },
+        },
+      });
+      assert.equal(
+        (mcpBadSort.json() as { error: { code: number } }).error.code,
+        -32602,
+      );
+
+      // Repeated sort query param -> 400; abusive authorLabel -> 422.
+      assert.equal(
+        (
+          await app.inject({
+            method: "GET",
+            url: "/api/polls/park-upgrade/comments?sort=balanced&sort=random",
+          })
+        ).statusCode,
+        400,
+      );
+      assert.equal(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/api/polls/park-upgrade/comments",
+            payload: {
+              content: "Normal comment body here.",
+              anonymous: false,
+              authorLabel: "go die",
+            },
+          })
+        ).statusCode,
+        422,
+      );
     } finally {
       await app.close();
     }
