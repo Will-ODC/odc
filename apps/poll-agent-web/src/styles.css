@@ -663,25 +663,6 @@ body {
   cursor: not-allowed;
 }
 
-/* ── LL-Lamb Embedded Chat Workspace (retained until PR 6b switches App.tsx) ── */
-
-.embed-workspace {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 16px;
-  padding: 14px 20px 20px;
-  background: var(--bg);
-}
-
-@media (max-width: 960px) {
-  .embed-workspace {
-    grid-template-columns: 1fr;
-    overflow-y: auto;
-  }
-}
-
 /* ── Two-Panel Poll Workspace (Conversation + Vote | AI Moderator) ── */
 
 .poll-workspace {
