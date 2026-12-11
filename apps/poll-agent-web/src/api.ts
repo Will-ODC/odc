@@ -209,3 +209,45 @@ export function fetchResults(
 ): Promise<{ results: PollResults }> {
   return requestJson(`/api/polls/${encodeURIComponent(pollId)}/results`);
 }
+
+export type CommentSort = "balanced" | "trending" | "random";
+
+export interface PollComment {
+  id: string;
+  pollId: string;
+  optionId: string | null;
+  authorLabel: string;
+  anonymous: boolean;
+  content: string;
+  endorsements: number;
+  createdAt: string;
+}
+
+export function fetchComments(
+  pollId: string,
+  sort: CommentSort = "balanced",
+): Promise<{
+  pollId: string;
+  sort: CommentSort;
+  framing: string;
+  comments: PollComment[];
+}> {
+  return requestJson(
+    `/api/polls/${encodeURIComponent(pollId)}/comments?sort=${encodeURIComponent(sort)}`,
+  );
+}
+
+export function postComment(
+  pollId: string,
+  input: {
+    content: string;
+    optionId?: string | null;
+    anonymous: boolean;
+    authorLabel?: string;
+  },
+): Promise<{ comment: PollComment }> {
+  return requestJson(`/api/polls/${encodeURIComponent(pollId)}/comments`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}

@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { PollResults, PollSummary, VotePair } from "./api.js";
+import type {
+  CommentSort,
+  PollComment,
+  PollResults,
+  PollSummary,
+  VotePair,
+} from "./api.js";
 
 const EMBED_SDK_VERSION = "1.7.0";
 const EMBED_SDK_SRI =
@@ -86,6 +92,11 @@ export interface EmbedChatPaneProps {
   onSelectOption: (optionId: string) => Promise<BridgeActionResult>;
   onProposeBallot?: (pairs: VotePair[]) => BridgeActionResult;
   onGetResults?: () => Promise<PollResults | null>;
+  onGetComments?: (sort?: CommentSort) => Promise<PollComment[] | null>;
+  onProposeComment?: (input: {
+    content: string;
+    anonymous?: boolean;
+  }) => BridgeActionResult;
   onAddAndSelectOption: (
     label: string,
     summary?: string,
@@ -99,6 +110,8 @@ export function EmbedChatPane({
   onSelectOption,
   onProposeBallot,
   onGetResults,
+  onGetComments,
+  onProposeComment,
   onAddAndSelectOption,
 }: EmbedChatPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -110,6 +123,10 @@ export function EmbedChatPane({
   proposeBallotRef.current = onProposeBallot;
   const getResultsRef = useRef(onGetResults);
   getResultsRef.current = onGetResults;
+  const getCommentsRef = useRef(onGetComments);
+  getCommentsRef.current = onGetComments;
+  const proposeCommentRef = useRef(onProposeComment);
+  proposeCommentRef.current = onProposeComment;
   const addRef = useRef(onAddAndSelectOption);
   addRef.current = onAddAndSelectOption;
 
@@ -155,6 +172,64 @@ export function EmbedChatPane({
             return live
               ? { ok: true, results: live }
               : { ok: false, error: "Results unavailable" };
+          },
+        });
+
+        const getCommentsTool = OnStep.defineTool({
+          name: "get_comments",
+          description:
+            "Fetch moderated community comments for this poll (sort: balanced, trending, or random).",
+          parameters: {
+            type: "object",
+            properties: {
+              sort: {
+                type: "string",
+                enum: ["balanced", "trending", "random"],
+              },
+            },
+          },
+          handler: async (args) => {
+            const rawSort = String(args.sort ?? "balanced");
+            const sort: CommentSort =
+              rawSort === "trending" || rawSort === "random"
+                ? rawSort
+                : "balanced";
+            const items = await getCommentsRef.current?.(sort);
+            return items
+              ? { ok: true, sort, comments: items }
+              : { ok: false, error: "Comments unavailable" };
+          },
+        });
+
+        const proposeCommentTool = OnStep.defineTool({
+          name: "propose_comment",
+          description:
+            "Pre-fill a draft comment in the Conversation box for the user to review, toggle anonymity, and explicitly click Post.",
+          parameters: {
+            type: "object",
+            properties: {
+              content: { type: "string" },
+              anonymous: { type: "boolean" },
+            },
+            required: ["content"],
+          },
+          handler: (args) => {
+            const content = String(args.content ?? "").trim();
+            if (content.length < 3 || content.length > 600) {
+              return {
+                ok: false,
+                error: "Comment must be 3 to 600 characters",
+              };
+            }
+            if (!proposeCommentRef.current) {
+              return { ok: false, error: "Comment draft not wired" };
+            }
+            return proposeCommentRef.current({
+              content,
+              ...(typeof args.anonymous === "boolean"
+                ? { anonymous: args.anonymous }
+                : {}),
+            });
           },
         });
 
@@ -290,15 +365,23 @@ export function EmbedChatPane({
           }))
           .defineAgent({
             system_prompt: [
-              `You are a neutral, concise poll assistant for "${pollRef.current.title}".`,
+              `You are a calm, neutral community moderator and vote assistant for "${pollRef.current.title}".`,
               `Question: ${pollRef.current.prompt}`,
               `Voting method: ${pollRef.current.method ?? "single"}.`,
-              "Help the voter clarify their view, call get_results when they ask how voting is going, and call propose_vote or propose_new_option so they can confirm their vote in the native Vote panel beside the chat.",
+              "Framing: collective action — help people agree to disagree and explore parallel solutions rather than either/or.",
+              "Never cast a vote or publish a comment automatically: always use propose_vote, propose_new_option, or propose_comment so the user explicitly confirms in the main panel.",
+              "Refuse to draft abusive, harassing, harmful, or illegal content.",
+              "Whenever you call get_results, always display a standardized visual bar graph directly in chat using ONLY the exact numbers returned:",
+              "- For single/approval: one line per option with label, 12-char bar using █ and ░, count, and % (plus total votes).",
+              "- For ranked: first-choice bars + IRV winner and round count.",
+              "- For score: label, 12-char bar scaled to maxScore, and average / maxScore (plus rating count).",
             ].join("\n"),
             tools: [
               getPollContext,
               getResultsTool,
+              getCommentsTool,
               proposeVote,
+              proposeCommentTool,
               proposeNewOption,
             ],
           })
