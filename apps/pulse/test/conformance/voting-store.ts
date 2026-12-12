@@ -404,10 +404,8 @@ export function votingStoreConformance(
       });
 
       test("a_ballot_counts_against_its_own_polls_choices_when_another_poll_was_written_first", async (t) => {
-        // Nothing in the schema ties a vote's choices to the vote's own poll
-        // (see `vote_choice` in 001_initial.sql), so the store is the only
-        // guard. A store that finds a choice by its position alone picks up the
-        // poll written first — this puts one there, with the same positions.
+        // Positions repeat across polls. Put a poll with the same positions
+        // first to catch a store that looks up choices by position alone.
         const store = await storeAt(t);
         await store.createPoll({
           id: "first",

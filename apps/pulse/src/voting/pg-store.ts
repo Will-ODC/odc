@@ -44,12 +44,8 @@ import {
  * `poll_choice`, `vote`, `vote_choice`) — held to the same conformance suite as
  * the in-memory store (`test/conformance/voting-store.ts`).
  *
- * Two rules the schema cannot keep, so this file does:
- *
- * - **A vote's choices belong to the vote's own poll.** Nothing ties
- *   `vote_choice`'s two foreign keys to one poll (see `001_initial.sql`), so
- *   every statement that writes or reads a pair names the poll on both sides.
- * - **Time comes from the injected clock, never the database** (ADR-0021).
+ * Migration 022 keeps each stored choice in its vote's poll.
+ * Time comes from the injected clock (ADR-0021).
  *
  * The wire still carries `ballot: number[]` — choice positions, value 1 each —
  * and this is the edge where positions become choice ids.
@@ -273,14 +269,7 @@ export class PostgresVotingStore implements VotingStore {
       await client.query("delete from vote_choice where vote_id = $1", [
         vote.id,
       ]);
-      // Positions become ids inside THIS poll, in the statement that writes
-      // them — the guard 001_initial.sql leaves to the store.
-      await client.query(
-        "insert into vote_choice (vote_id, choice_id)" +
-          " select $1, id from poll_choice" +
-          " where poll_id = $2 and position = any($3::int[])",
-        [vote.id, pollId, choices],
-      );
+      await insertVoteChoices(client, vote.id, pollId, choices);
       return vote.inserted;
     });
 
@@ -527,12 +516,7 @@ export class PostgresVotingStore implements VotingStore {
           [held.id, pollId, held.voter_id, accountId, randomUUID()],
         );
       }
-      await client.query(
-        "insert into vote_choice (vote_id, choice_id)" +
-          " select $1, id from poll_choice" +
-          " where poll_id = $2 and position = any($3::int[])",
-        [held.id, pollId, choices],
-      );
+      await insertVoteChoices(client, held.id, pollId, choices);
       const vote: Vote = {
         pollId,
         voterId: held.voter_id,
@@ -617,7 +601,7 @@ export class PostgresVotingStore implements VotingStore {
     }>(
       "select m.display_name as name, pv.list_key," +
         " array(select pc.position from vote_choice vc" +
-        "   join poll_choice pc on pc.id = vc.choice_id" +
+        "   join poll_choice pc on pc.id = vc.choice_id and pc.poll_id = pv.poll_id" +
         "   where vc.vote_id = pv.vote_id order by pc.position) as choices" +
         " from public_vote pv" +
         " join polls p on p.id = pv.poll_id and not p.hidden" +
@@ -789,6 +773,21 @@ function publicationOf(row: PollRow): Publication | undefined {
 interface ChoiceRow {
   label: string;
   next_poll_id: string | null;
+}
+
+/** Resolve positions to stable choice IDs within this ballot's poll. */
+async function insertVoteChoices(
+  client: PoolClient,
+  voteId: string,
+  pollId: string,
+  choices: readonly number[],
+): Promise<void> {
+  await client.query(
+    "insert into vote_choice (vote_id, choice_id, poll_id)" +
+      " select $1, id, poll_id from poll_choice" +
+      " where poll_id = $2 and position = any($3::int[])",
+    [voteId, pollId, choices],
+  );
 }
 
 /**

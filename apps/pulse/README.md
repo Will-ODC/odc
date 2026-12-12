@@ -227,6 +227,37 @@ zero-width joiner, or "verified-voter"). It refuses to run while any
 profile uses such a spelling; rename or delete those rows by hand, then
 start again.
 
+### Migration 022 upgrades
+
+Migration 022 enforces that every stored ballot choice belongs to that
+ballot's poll. Before the upgrade, run this read-only preflight in the Pulse
+schema. Expect zero.
+
+```sql
+select count(*) as cross_poll_choices
+from vote_choice vc
+join vote v on v.id = vc.vote_id
+join poll_choice c on c.id = vc.choice_id
+where v.poll_id <> c.poll_id;
+```
+
+If the count is positive, stop and investigate the affected ballots using a
+trusted source. The migration checks again under lock and rolls back if it
+finds a mismatch, leaving every ballot untouched.
+
+Take a backup and stop all old API instances before upgrading. The migration
+holds exclusive locks on `vote`, `poll_choice`, and `vote_choice` while it
+scans, backfills and validates rows and builds indexes. Schedule downtime
+based on a rehearsal against a representative copy for larger databases.
+Start one new API instance to apply the migration, verify voting and the vote
+lists, then start the other new instances.
+
+After the migration commits, older API versions cannot cast votes because
+they omit the required poll ID on each choice. If rollback is needed before
+traffic resumes, restore the pre-upgrade database backup before starting the
+old API. After new writes are accepted, use a forward fix to preserve those
+writes.
+
 ## MCP
 
 `POST /api/mcp` offers three read-only tools: `get_poll`, `get_results` and
