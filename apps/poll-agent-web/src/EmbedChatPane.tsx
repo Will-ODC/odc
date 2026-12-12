@@ -6,10 +6,12 @@ import type {
   PollSummary,
   VotePair,
 } from "./api.js";
+import { getPollReference } from "./pollReferences.js";
 
 const EMBED_SDK_VERSION = "1.7.0";
 const EMBED_SDK_SRI =
   "sha384-b4flDQNO9eT1B9E1tS4caq2lQ5BUaXgFUpi95xK5fxtYJMr13MdsjUPC2FPrPGId";
+const PRELOADED_KEYS_STORAGE = "odc_poll_agent_preloaded_keys_v1";
 
 interface OnStepToolDef {
   name: string;
@@ -34,6 +36,8 @@ interface OnStepBridgeInstance {
     handler: (...args: unknown[]) => void,
   ): OnStepBridgeInstance;
   openSession(session: string | { key: string } | null): OnStepBridgeInstance;
+  sendMessage?(text: string): OnStepBridgeInstance;
+  send?(text: string): Promise<unknown>;
   destroy?(): void;
 }
 
@@ -82,6 +86,115 @@ function loadOnStepSdk(appOrigin: string): Promise<OnStepGlobal> {
   });
 }
 
+export function preloadOnStepSdk(appOrigin: string): void {
+  if (!appOrigin || typeof document === "undefined") return;
+  void loadOnStepSdk(appOrigin).catch(() => {
+    // Preload is best-effort; EmbedChatPane surfaces errors if mount fails.
+  });
+}
+
+function readPreloadedKeys(): Set<string> {
+  try {
+    const raw = window.sessionStorage.getItem(PRELOADED_KEYS_STORAGE);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((v): v is string => typeof v === "string"));
+    }
+  } catch {
+    // Ignore storage errors (private mode / test env).
+  }
+  return new Set();
+}
+
+function writePreloadedKeys(keys: Set<string>): void {
+  try {
+    window.sessionStorage.setItem(
+      PRELOADED_KEYS_STORAGE,
+      JSON.stringify(Array.from(keys).slice(-50)),
+    );
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function formatSnapshotForPrompt(
+  poll: PollSummary,
+  results: PollResults | null,
+  comments: PollComment[],
+): string {
+  const parts: string[] = [];
+  if (results && results.counts.length > 0) {
+    const total = results.totalVotes;
+    const rows = results.counts.map((c) => {
+      const pct = total > 0 ? Math.round((c.count / total) * 100) : 0;
+      return `${c.label}: ${c.count} (${pct}%)`;
+    });
+    parts.push(`Live votes (${total} total): ${rows.join(" | ")}`);
+  } else {
+    parts.push(
+      `Options: ${poll.themes.map((t) => t.label).join(" | ")} (${poll.totalVotes ?? 0} total votes)`,
+    );
+  }
+  if (comments.length > 0) {
+    const top = comments
+      .slice(0, 2)
+      .map((c) => `"${c.content.slice(0, 100)}" — ${c.authorLabel}`)
+      .join("; ");
+    parts.push(`Top neighbor views: ${top}`);
+  }
+  return parts.join("\n");
+}
+
+function buildSystemPrompt(
+  poll: PollSummary,
+  isFirstVisit: boolean,
+  results: PollResults | null = null,
+  comments: PollComment[] = [],
+): string {
+  const ref = getPollReference(poll);
+  const lines = [
+    `You are a friendly, neutral guide for Online Democracy Commons helping people explore "${poll.title}".`,
+    `Question: ${poll.prompt}`,
+    `Voting method: ${poll.method ?? "single"}.`,
+    `Relevant website: ${ref.label} — ${ref.url} (${ref.note})`,
+    formatSnapshotForPrompt(poll, results, comments),
+    "Language & speed rule (most important): Use very simple, everyday words and short sentences (keep opening reply under 70 words). No jargon, no long paragraphs.",
+    "FAST OPENING RULE: Do NOT call get_poll_context, get_results, or get_comments on your opening reply — the live numbers and neighbor views are ALREADY given above. Reply in ONE fast turn using those numbers plus create_form.",
+  ];
+  if (isFirstVisit) {
+    lines.push(
+      "First-time visitor: Start with 2 very short, simple sentences explaining what Online Democracy Commons is (neighbors discuss ideas and vote together) and how voting works. Right after, show a compact 12-char █/░ vote bar using the live numbers above, include the website link, and open create_form.",
+    );
+  } else {
+    lines.push(
+      "Returning visitor: Jump straight in — 1 short sentence on what this poll is about, a compact 12-char █/░ vote bar using the live numbers above, the website link, and create_form so they can vote right away.",
+    );
+  }
+  lines.push(
+    "Voting flow:",
+    "- For single-choice or approval polls, use LL-Lamb's built-in create_form tool (type 'radio' for single, 'checkbox' for approval) with the exact option labels so the person can pick right inside chat.",
+    "- After create_form returns their choice (or for ranked/score polls), call propose_vote with the selected optionLabels/pairs so the host confirmation popup opens for one-click voting.",
+    "- Never say a vote is saved before the person confirms in the host Vote popup. Refuse abusive, harassing, harmful, or illegal drafts.",
+    "Visuals & relevant link (required on every poll load):",
+    "- ALWAYS include a clean visual bar graph (12-char █/░ bars, counts, and %) using ONLY exact provided/returned numbers.",
+    `- ALWAYS include a markdown link to the relevant website ([${ref.label}](${ref.url})).`,
+    "- Only call get_results or get_comments later if the user asks for fresh updates.",
+  );
+  return lines.join("\n");
+}
+
+function buildKickoffMessage(poll: PollSummary, isFirstVisit: boolean): string {
+  if (isFirstVisit) {
+    return `Hi! I'm new here. In simple words, what is this site and how does voting work? Then show me today's trending poll ("${poll.title}") with a visual chart of current votes, a helpful link to learn more, and the voting choices.`;
+  }
+  return `In simple words, what is "${poll.title}" about? Show a visual chart of how people are voting so far, share a helpful link to learn more, and show the choices so I can vote.`;
+}
+
+function sessionKeyFor(pollId: string, isFirstVisit: boolean): string {
+  return isFirstVisit ? `welcome:${pollId}` : `poll:${pollId}`;
+}
+
 export interface BridgeActionResult {
   ok: boolean;
   error?: string;
@@ -91,6 +204,11 @@ export interface EmbedChatPaneProps {
   poll: PollSummary;
   embedToken: string;
   appOrigin: string;
+  results?: PollResults | null;
+  comments?: PollComment[];
+  isFirstVisit?: boolean;
+  hidden?: boolean;
+  onAuthError?: () => void;
   onSelectOption: (optionId: string) => Promise<BridgeActionResult>;
   onProposeBallot?: (pairs: VotePair[]) => BridgeActionResult;
   onGetResults?: () => Promise<PollResults | null>;
@@ -109,6 +227,11 @@ export function EmbedChatPane({
   poll,
   embedToken,
   appOrigin,
+  results = null,
+  comments = [],
+  isFirstVisit = false,
+  hidden = false,
+  onAuthError,
   onSelectOption,
   onProposeBallot,
   onGetResults,
@@ -119,6 +242,14 @@ export function EmbedChatPane({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pollRef = useRef(poll);
   pollRef.current = poll;
+  const resultsRef = useRef(results);
+  resultsRef.current = results;
+  const commentsRef = useRef(comments);
+  commentsRef.current = comments;
+  const firstVisitRef = useRef(isFirstVisit);
+  firstVisitRef.current = isFirstVisit;
+  const onAuthErrorRef = useRef(onAuthError);
+  onAuthErrorRef.current = onAuthError;
   const selectRef = useRef(onSelectOption);
   selectRef.current = onSelectOption;
   const proposeBallotRef = useRef(onProposeBallot);
@@ -132,12 +263,62 @@ export function EmbedChatPane({
   const addRef = useRef(onAddAndSelectOption);
   addRef.current = onAddAndSelectOption;
 
+  const instanceRef = useRef<OnStepBridgeInstance | null>(null);
+  const toolsRef = useRef<OnStepAgentTool[]>([]);
+  const activeKeyRef = useRef<string>("");
+  const readyRef = useRef(false);
+  const preloadedKeysRef = useRef<Set<string>>(readPreloadedKeys());
+  const kickoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const [embedError, setEmbedError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+
+  const clearKickoffTimer = () => {
+    if (kickoffTimerRef.current !== null) {
+      clearTimeout(kickoffTimerRef.current);
+      kickoffTimerRef.current = null;
+    }
+  };
+
+  const kickoffIfFresh = (
+    embedded: OnStepBridgeInstance,
+    key: string,
+    currentPoll: PollSummary,
+    firstVisit: boolean,
+  ) => {
+    if (!key || preloadedKeysRef.current.has(key)) return;
+    preloadedKeysRef.current.add(key);
+    writePreloadedKeys(preloadedKeysRef.current);
+    const prompt = buildKickoffMessage(currentPoll, firstVisit);
+    if (typeof embedded.sendMessage === "function") {
+      embedded.sendMessage(prompt);
+    } else if (typeof embedded.send === "function") {
+      void embedded.send(prompt).catch(() => {
+        // Ignore delivery errors on fallback kickoff.
+      });
+    }
+  };
+
+  const scheduleFallbackKickoff = (
+    embedded: OnStepBridgeInstance,
+    key: string,
+    currentPoll: PollSummary,
+    firstVisit: boolean,
+  ) => {
+    clearKickoffTimer();
+    if (preloadedKeysRef.current.has(key)) return;
+    kickoffTimerRef.current = setTimeout(() => {
+      kickoffTimerRef.current = null;
+      if (instanceRef.current === embedded && activeKeyRef.current === key) {
+        kickoffIfFresh(embedded, key, currentPoll, firstVisit);
+      }
+    }, 250);
+  };
 
   useEffect(() => {
     let cancelled = false;
     let instance: OnStepBridgeInstance | null = null;
+    readyRef.current = false;
     setEmbedError(null);
     setReady(false);
 
@@ -370,53 +551,105 @@ export function EmbedChatPane({
           },
         });
 
+        const tools: OnStepAgentTool[] = [
+          { name: "create_form", target: "server" },
+          getPollContext,
+          getResultsTool,
+          getCommentsTool,
+          proposeVote,
+          proposeCommentTool,
+          proposeNewOption,
+        ];
+        toolsRef.current = tools;
+
         const embedded = OnStep.embed({
           el: containerRef.current,
           token: embedToken,
         });
         instance = embedded;
+        instanceRef.current = embedded;
+
+        const initialPoll = pollRef.current;
+        const initialFirstVisit = firstVisitRef.current;
+        const initialKey = sessionKeyFor(initialPoll.id, initialFirstVisit);
+        activeKeyRef.current = initialKey;
+
         embedded
-          .setContext(() => ({
-            pollId: pollRef.current.id,
-            pollTitle: pollRef.current.title,
-            pollPrompt: pollRef.current.prompt,
-            category: pollRef.current.category ?? "community",
-            method: pollRef.current.method ?? "single",
-            methodParams: pollRef.current.methodParams ?? null,
-            options: pollRef.current.themes.map((t) => ({
-              optionId: t.optionId,
-              label: t.label,
-            })),
-          }))
+          .setContext(() => {
+            const ref = getPollReference(pollRef.current);
+            return {
+              pollId: pollRef.current.id,
+              pollTitle: pollRef.current.title,
+              pollPrompt: pollRef.current.prompt,
+              category: pollRef.current.category ?? "community",
+              method: pollRef.current.method ?? "single",
+              methodParams: pollRef.current.methodParams ?? null,
+              isFirstVisit: firstVisitRef.current,
+              referenceLabel: ref.label,
+              referenceUrl: ref.url,
+              liveResults: resultsRef.current,
+              topComments: commentsRef.current.slice(0, 2).map((c) => ({
+                authorLabel: c.authorLabel,
+                content: c.content,
+                endorsements: c.endorsements,
+              })),
+              options: pollRef.current.themes.map((t) => ({
+                optionId: t.optionId,
+                label: t.label,
+              })),
+            };
+          })
           .defineAgent({
-            system_prompt: [
-              `You are a calm, neutral civic-engagement guide and vote moderator for "${pollRef.current.title}".`,
-              `Question: ${pollRef.current.prompt}`,
-              `Voting method: ${pollRef.current.method ?? "single"}.`,
-              "Style: simple, visual, and educational — offer short, consumable bites (1–3 sentences) of civic context (tradeoffs, how voting methods find consensus, how parallel solutions work) without lecturing.",
-              "Voting flow:",
-              "- For single-choice or approval polls, use LL-Lamb's built-in create_form tool (type 'radio' for single, 'checkbox' for approval) with the exact option labels so the user selects directly inside chat.",
-              "- After create_form returns the user's selection (or for ranked/score polls), call propose_vote with the selected optionLabels/pairs so the host confirmation popup opens for one-click ballot recording.",
-              "- Never claim a vote is recorded before the user confirms in the host Vote dialog. Refuse abusive, harassing, harmful, or illegal drafts.",
-              "Graphical & community context:",
-              "- Proactively show standardized visual bar graphs from get_results using ONLY exact returned numbers (12-char █/░ bars, counts, %, IRV rounds, or score averages).",
-              "- Highlight top-upvoted neighbor perspectives from get_comments (use the default balanced blend — never mention sorting algorithms to the user).",
-            ].join("\n"),
-            tools: [
-              { name: "create_form", target: "server" },
-              getPollContext,
-              getResultsTool,
-              getCommentsTool,
-              proposeVote,
-              proposeCommentTool,
-              proposeNewOption,
-            ],
+            system_prompt: buildSystemPrompt(
+              initialPoll,
+              initialFirstVisit,
+              resultsRef.current,
+              commentsRef.current,
+            ),
+            tools,
           })
           .on("ready", () => {
             if (!cancelled) {
+              readyRef.current = true;
               setReady(true);
               embedded.setAppearance?.({ mode: "light" });
+              scheduleFallbackKickoff(
+                embedded,
+                activeKeyRef.current,
+                pollRef.current,
+                firstVisitRef.current,
+              );
             }
+          })
+          .on("sessionOpened", (payload) => {
+            if (cancelled) return;
+            clearKickoffTimer();
+            const key = activeKeyRef.current;
+            const info =
+              payload && typeof payload === "object"
+                ? (payload as {
+                    created?: boolean;
+                    isNew?: boolean;
+                    messageCount?: number;
+                  })
+                : null;
+            const hasExistingMessages =
+              info?.created === false ||
+              info?.isNew === false ||
+              (typeof info?.messageCount === "number" && info.messageCount > 0);
+            if (hasExistingMessages) {
+              if (key) {
+                preloadedKeysRef.current.add(key);
+                writePreloadedKeys(preloadedKeysRef.current);
+              }
+              return;
+            }
+            kickoffIfFresh(
+              embedded,
+              key,
+              pollRef.current,
+              firstVisitRef.current,
+            );
           })
           .on("error", (err) => {
             if (!cancelled) {
@@ -425,9 +658,10 @@ export function EmbedChatPane({
                   ? String((err as { message: unknown }).message)
                   : "Embedded LL-Lamb chat encountered an error.";
               setEmbedError(msg);
+              onAuthErrorRef.current?.();
             }
           })
-          .openSession({ key: `poll:${poll.id}` });
+          .openSession({ key: initialKey });
       })
       .catch((err) => {
         if (!cancelled) {
@@ -441,13 +675,40 @@ export function EmbedChatPane({
 
     return () => {
       cancelled = true;
+      clearKickoffTimer();
+      readyRef.current = false;
+      instanceRef.current = null;
       instance?.destroy?.();
     };
-  }, [appOrigin, embedToken, poll.id]);
+  }, [appOrigin, embedToken]);
+
+  // Switch poll sessions inside the existing mounted iframe without reloading it.
+  useEffect(() => {
+    const embedded = instanceRef.current;
+    if (!embedded) return;
+    const nextKey = sessionKeyFor(poll.id, isFirstVisit);
+    if (nextKey === activeKeyRef.current) return;
+    activeKeyRef.current = nextKey;
+    embedded
+      .defineAgent({
+        system_prompt: buildSystemPrompt(
+          poll,
+          isFirstVisit,
+          resultsRef.current,
+          commentsRef.current,
+        ),
+        tools: toolsRef.current,
+      })
+      .openSession({ key: nextKey });
+    if (readyRef.current) {
+      scheduleFallbackKickoff(embedded, nextKey, poll, isFirstVisit);
+    }
+  }, [poll, isFirstVisit]);
 
   return (
     <div
       className="embed-shell"
+      hidden={hidden}
       role="region"
       aria-label="LL-Lamb embedded poll chat"
     >
@@ -457,7 +718,7 @@ export function EmbedChatPane({
         </div>
       )}
       {!ready && !embedError && (
-        <p className="embed-loading">Connecting to LL-Lamb chat…</p>
+        <p className="embed-loading">Opening poll chat…</p>
       )}
       <div ref={containerRef} className="embed-frame-host" />
     </div>
