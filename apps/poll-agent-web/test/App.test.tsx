@@ -211,15 +211,14 @@ describe("Poll Agent Web UI", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Auto-opens directly into the trending poll with first-time welcome + reference link.
+    // Auto-opens directly into the trending poll with the first-time welcome.
     expect(
       await screen.findByText(/Welcome to Online Democracy Commons/i),
     ).toBeTruthy();
+    // The results-and-reference strip above the chat was removed (operator, 2026-12-12).
     expect(
-      screen.getByRole("link", {
-        name: /Learn more: Parks for People \(Trust for Public Land\)/i,
-      }),
-    ).toBeTruthy();
+      screen.queryByRole("region", { name: "Poll snapshot and reference" }),
+    ).toBeNull();
 
     expect(
       (await screen.findAllByText(SAMPLE_POLL.prompt)).length,
@@ -1117,9 +1116,11 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       screen.getByRole("button", { name: /Local Transit Priority/i }),
     );
-    expect(await screen.findByText("Dedicated bus lanes")).toBeTruthy();
+    expect(
+      (await screen.findAllByText(/Local Transit Priority/i)).length,
+    ).toBeGreaterThanOrEqual(1);
 
-    // Resolve stale park-upgrade results: must NOT overwrite transit-priority snapshot strip.
+    // Resolve stale park-upgrade results: they must not show for transit-priority.
     resolveParkResults(
       jsonResponse({
         results: {
@@ -1139,7 +1140,9 @@ describe("Poll Agent Web UI", () => {
     await waitFor(() =>
       expect(screen.queryByText("Stale Park Option")).toBeNull(),
     );
-    expect(screen.getByText("Dedicated bus lanes")).toBeTruthy();
+    expect(
+      screen.getAllByText(/Local Transit Priority/i).length,
+    ).toBeGreaterThanOrEqual(1);
 
     // Emit an auth error from the embed: clears state/cache and fetches tok_fresh_2.
     for (const fn of handlers.error ?? []) {
