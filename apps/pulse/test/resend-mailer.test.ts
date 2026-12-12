@@ -103,7 +103,8 @@ test("every_claim_email_has_the_same_subject_and_opening_line_on_the_console_and
   const link = "https://pulse.test/sign-in?token=abc";
   for (const kind of [undefined, "new", "existing", "reset"] as const) {
     const h = setup();
-    const console = new ConsoleMailer(() => {});
+    const log: string[] = [];
+    const console = new ConsoleMailer((line) => log.push(line));
     await h.mailer.sendClaimLink("ada@pulse.test", link, kind);
     await console.sendClaimLink("ada@pulse.test", link, kind);
     const sent = console.lastTo("ada@pulse.test");
@@ -112,6 +113,7 @@ test("every_claim_email_has_the_same_subject_and_opening_line_on_the_console_and
     assert.equal(sent?.subject, text.subject);
     assert.equal(sent?.intro, text.intro);
     assert.equal(sent?.body, link);
+    assert.ok(log[0]?.includes(`\n  ${text.intro}\n  ${link}\n`));
     assert.ok(String(h.only().body["text"]).startsWith(text.intro));
     assert.ok(String(h.only().body["html"]).includes(`>${text.action}</a>`));
     for (const words of [text.subject, text.intro])

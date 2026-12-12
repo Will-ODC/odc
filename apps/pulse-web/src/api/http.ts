@@ -5,6 +5,7 @@ import type {
   CastOutcome,
   CreationContext,
   Me,
+  AccountSession,
   MyVotesPage,
   MemberProfile,
   NewPollRequest,
@@ -51,6 +52,7 @@ export class HttpPulseApi implements PulseApi {
     email: string,
     proofEmailsOptIn: boolean,
     community?: string,
+    intent?: "reset",
   ): Promise<RequestLinkResult> {
     // Anyone with a valid address gets a link (ADR-0030). The one refusal that
     // is really a question — "which community?" (P2) — comes back as an answer;
@@ -62,6 +64,7 @@ export class HttpPulseApi implements PulseApi {
         email,
         proofEmailsOptIn,
         ...(community === undefined ? {} : { community }),
+        ...(intent === undefined ? {} : { intent }),
       },
       chooseCommunity,
     );
@@ -153,14 +156,52 @@ export class HttpPulseApi implements PulseApi {
   }
 
   async me(): Promise<Me | null> {
+    const body = await this.#readAccount();
+    return body?.voter ?? null;
+  }
+
+  async account(): Promise<AccountSession | null> {
+    const body = await this.#readAccount();
+    if (!body) return null;
+    if (
+      !body.voter ||
+      typeof body.hasPassword !== "boolean" ||
+      typeof body.owner !== "boolean"
+    )
+      throw new ApiError(200, "pulse sent a response the app couldn't read.");
+    return { ...body.voter, hasPassword: body.hasPassword, owner: body.owner };
+  }
+
+  async #readAccount(): Promise<{
+    voter: Me;
+    hasPassword?: boolean;
+    owner?: boolean;
+  } | null> {
     try {
-      const body = await this.#send<{ voter: Me }>("GET", "/me");
-      return body.voter;
+      return await this.#send<{
+        voter: Me;
+        hasPassword?: boolean;
+        owner?: boolean;
+      }>("GET", "/me");
     } catch (err) {
       // Not signed in is an ordinary answer here, not a failure to report.
       if (err instanceof ApiError && err.status === 401) return null;
       throw err;
     }
+  }
+
+  async savePassword(password: string): Promise<void> {
+    const body = await this.#send<unknown>("POST", "/me/password", {
+      password,
+    });
+    if (stringField(body, "status") !== "saved")
+      throw new ApiError(200, "pulse sent a response the app couldn't read.");
+  }
+
+  async removePassword(): Promise<void> {
+    const body = await this.#send<unknown>("POST", "/me/password/remove");
+    if (stringField(body, "status") !== "removed")
+      throw new ApiError(200, "pulse sent a response the app couldn't read.");
   }
 
   async signOut(): Promise<void> {

@@ -1,4 +1,4 @@
-import type { ReturnTo } from "./route.js";
+import { pathOf, routeFrom, type ReturnTo } from "./route.js";
 
 /**
  * Where to come back to after signing in (#353): a question, or the posting
@@ -53,7 +53,14 @@ export function rememberReturn(
 ): void {
   if (!store) return;
   try {
-    if (to?.kind === "newPoll") {
+    if (to?.kind === "account" || to?.kind === "choosePassword") {
+      const path = pathOf(to);
+      if (path.length <= MAX_ID_LENGTH * 12) {
+        store.setItem(KEY, JSON.stringify({ passwordReturn: path, at: now }));
+      } else {
+        store.removeItem(KEY);
+      }
+    } else if (to?.kind === "newPoll") {
       store.setItem(KEY, JSON.stringify({ newPoll: true, at: now }));
     } else if (to?.kind === "newContribution") {
       store.setItem(KEY, JSON.stringify({ newContribution: true, at: now }));
@@ -90,6 +97,14 @@ export function takeReturn(
     const { at } = kept;
     if (typeof at !== "number" || now - at > RETURN_LIFETIME_MS || at > now)
       return null;
+    if (
+      "passwordReturn" in kept &&
+      typeof kept.passwordReturn === "string" &&
+      kept.passwordReturn.length <= MAX_ID_LENGTH * 12
+    ) {
+      const to = routeFrom(kept.passwordReturn);
+      return to.kind === "account" || to.kind === "choosePassword" ? to : null;
+    }
     if ("newPoll" in kept && kept.newPoll === true) return { kind: "newPoll" };
     if ("newContribution" in kept && kept.newContribution === true)
       return { kind: "newContribution" };

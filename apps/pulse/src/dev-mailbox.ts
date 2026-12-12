@@ -58,7 +58,8 @@ function renderMessage(message: SentMessage, webOrigin: string): string {
       // Unexpected captured content is text, never an executable URL.
     }
   }
-  return `<article><h2>${escapeHtml(message.subject ?? "Sign in to Pulse")}</h2><p>To: ${escapeHtml(message.to)}</p>${content}</article>`;
+  const intro = message.intro ? `<p>${escapeHtml(message.intro)}</p>` : "";
+  return `<article><h2>${escapeHtml(message.subject ?? "Sign in to Pulse")}</h2><p>To: ${escapeHtml(message.to)}</p>${intro}${content}</article>`;
 }
 
 function escapeHtml(value: string): string {

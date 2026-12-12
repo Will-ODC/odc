@@ -1,0 +1,90 @@
+.account {
+  display: grid;
+  align-content: start;
+  gap: calc(var(--step) * 2);
+  box-sizing: border-box;
+  width: 100%;
+  min-inline-size: 0;
+  max-inline-size: var(--prose-measure);
+  padding: var(--gutter);
+}
+
+.account__row {
+  display: grid;
+  gap: var(--step);
+  padding: calc(var(--step) * 2);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--r-control);
+  overflow-wrap: anywhere;
+}
+
+.account__row h2,
+.account__row p {
+  margin: 0;
+}
+
+.account__row h2 {
+  font-size: var(--t-body);
+}
+
+.account__row p {
+  color: var(--ink-soft);
+}
+
+.account__row > .btn {
+  justify-self: start;
+}
+
+.account__actions,
+.account__row .two-press--secondary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: var(--step);
+}
+
+.account__row .two-press__question,
+.account__row .two-press__error {
+  text-align: start;
+}
+
+.account__row .two-press__error {
+  color: var(--red);
+}
+
+.account__actions:empty {
+  display: none;
+}
+
+@media (min-width: 700px) {
+  .account__row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .account__row > * {
+    grid-column: 1 / -1;
+  }
+
+  .account__row > h2,
+  .account__row > h2 + p {
+    grid-column: 1;
+  }
+
+  .account__row > .btn,
+  .account__actions:not(:has(.two-press)) {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: start;
+  }
+}
+
+@media (max-width: 699px) {
+  .account__actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .account__row > .btn {
+    justify-self: stretch;
+  }
+}

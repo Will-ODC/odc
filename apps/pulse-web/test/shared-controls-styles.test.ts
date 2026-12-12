@@ -164,7 +164,7 @@ it("defines the focus ring once, including choice wrappers and saved-answer focu
   const allowed = new Set([
     "components/IntroPage.css: .welcome h1:focus",
     "components/VoteCard.css: .vote-card__note:focus",
-    "screens/SignIn.css: .signin__title:focus",
+    "components/SignIn.css: .signin__title:focus",
     "screens/NewPoll.css: .post__title:focus",
     "screens/Conversation.css: .conversation__hero h1:focus",
     // Focused by script when the posted notice closes before the question loads.

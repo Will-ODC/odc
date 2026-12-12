@@ -1,0 +1,19 @@
+.auth__alert {
+  display: flex;
+  align-items: baseline;
+  gap: var(--step);
+  margin: 0;
+  padding: calc(var(--step) * 1.5);
+  border: var(--hairline) solid var(--red);
+  border-radius: var(--r-control);
+  background: var(--red-wash);
+  color: var(--red);
+  font-size: var(--t-small);
+  line-height: 1.5;
+}
+
+.auth__alert svg {
+  align-self: flex-start;
+  flex: 0 0 1em;
+  margin-block-start: 0.25em;
+}

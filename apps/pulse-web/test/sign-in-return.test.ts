@@ -107,3 +107,13 @@ describe("the question to come back to after signing in (#353)", () => {
     expect(takeReturn(refusing)).toBeNull();
   });
 });
+
+it.each([
+  { kind: "account" },
+  { kind: "choosePassword", destination: { kind: "newPoll" } },
+] as const)("remembers the %s password return once", (route) => {
+  const store = memory();
+  rememberReturn(route, store, 0);
+  expect(takeReturn(store, 1)).toEqual(route);
+  expect(takeReturn(store, 1)).toBeNull();
+});

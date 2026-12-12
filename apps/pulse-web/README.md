@@ -27,21 +27,23 @@ In production, nginx serves the page on port 8080 over IPv4 and IPv6 and sends
 
 ## Pages
 
-| Path                   | What it shows                                                          |
-| ---------------------- | ---------------------------------------------------------------------- |
-| `/`                    | Home: public poll browser, newest first.                               |
-| `/about`               | About: the former welcome content and Start voting.                    |
-| `/start`               | What has been done so far, and what ODC is for.                        |
-| `/browse?community=ID` | Community questions, newest first; General by default.                 |
-| `/questions`           | The four starting questions.                                           |
-| `/?poll=ID`            | The live vote page for one poll. Old `/conversation` links still work. |
-| `/new`                 | Post a question after signing in, then open its vote page.             |
-| `/profile`             | Create, update, hide or share the signed-in member's public profile.   |
-| `/u/<publicId>`        | A public member profile, or unavailable if it is absent or hidden.     |
-| `/trust`               | "How votes count": a short guide to counting and its limits.           |
-| `/sign-in`             | Sign in by email link or, when enabled, with a password.               |
-| `/sign-in?token=…`     | Confirm the email address to sign in, then return to where you were.   |
-| `/preview/chat`        | A prototype with sample data only.                                     |
+| Path                   | What it shows                                                                |
+| ---------------------- | ---------------------------------------------------------------------------- |
+| `/`                    | Home: public poll browser, newest first.                                     |
+| `/about`               | About: the former welcome content and Start voting.                          |
+| `/start`               | What has been done so far, and what ODC is for.                              |
+| `/browse?community=ID` | Community questions, newest first; General by default.                       |
+| `/questions`           | The four starting questions.                                                 |
+| `/?poll=ID`            | The live vote page for one poll. Old `/conversation` links still work.       |
+| `/new`                 | Post a question after signing in, then open its vote page.                   |
+| `/account`             | View your email, manage your password, edit your public profile or sign out. |
+| `/choose-password`     | Choose a password after signing in with a password-reset link.               |
+| `/profile`             | Create, update, hide or share the signed-in member's public profile.         |
+| `/u/<publicId>`        | A public member profile, or unavailable if it is absent or hidden.           |
+| `/trust`               | "How votes count": a short guide to counting and its limits.                 |
+| `/sign-in`             | Sign in by email link or, when enabled, with a password.                     |
+| `/sign-in?token=…`     | Confirm the email address to sign in, then return to where you were.         |
+| `/preview/chat`        | A prototype with sample data only.                                           |
 
 On a question page, the signed-in poster can open **Manage picture** to
 choose a replacement or confirm removal. The browser checks permission
@@ -70,6 +72,14 @@ a separate browser profile before confirming to see the same-browser recovery
 page. The owner account continues to sign in by email link. If the switch is
 off, `/sign-in` opens the email-link form. If the provider check fails,
 `/sign-in` shows an error with **Try again**.
+
+To test the reset flow, choose **Forgot your password, or never set one?**,
+send a link, then open it from the local mailbox and press **Continue as**.
+On **Choose a password**, save a new password or select **Not now** to go back
+to your previous destination. The **Account** menu opens **Manage account**,
+where you can set, change or remove a password. If Pulse asks you to sign in
+again, return to Account and repeat the action. The owner can remove an older
+saved password. Removal also works with password sign-in switched off.
 
 The vote page, sign-in and question creation call the API. Each question opens
 with its voting popout expanded at the bottom right, on phone and desktop.

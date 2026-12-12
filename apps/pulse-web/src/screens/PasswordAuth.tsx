@@ -4,11 +4,14 @@ import type { PulseApi } from "../api/types.js";
 import { Button } from "../components/Button.js";
 import { ChooseCommunity } from "../components/ChooseCommunity.js";
 import { Field } from "../components/Field.js";
+import { PasswordField } from "../components/PasswordField.js";
+import { AuthHeading } from "../components/AuthHeading.js";
+import { AuthAlert } from "../components/AuthAlert.js";
 import { ScreenFrame } from "../components/ScreenFrame.js";
 import { looksLikeEmail } from "../flow/email.js";
 import { usePasswordAuth } from "../hooks/use-password-auth.js";
 import type { PasswordMode } from "../hooks/use-password-auth.js";
-import "./SignIn.css";
+import "../components/SignIn.css";
 import "./PasswordAuth.css";
 
 const BAD_EMAIL = "That does not look like an email address.";
@@ -18,6 +21,8 @@ export function PasswordAuth({
   api,
   mode,
   fromPoll,
+  email,
+  onEmailChange,
   onSwitch,
   onFallback,
   onSignedIn,
@@ -26,7 +31,9 @@ export function PasswordAuth({
   mode: PasswordMode;
   fromPoll: boolean;
   onSwitch: (mode: PasswordMode) => void;
-  onFallback: (email: string) => void;
+  email: string;
+  onEmailChange: (value: string) => void;
+  onFallback: () => void;
   onSignedIn: () => void;
 }) {
   const signingUp = mode === "signUp";
@@ -35,7 +42,6 @@ export function PasswordAuth({
     mode,
     onSignedIn,
   );
-  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [optIn, setOptIn] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -108,7 +114,7 @@ export function PasswordAuth({
           variant="secondary"
           type="button"
           onClick={() => {
-            setEmail("");
+            onEmailChange("");
             reset();
           }}
         >
@@ -126,11 +132,7 @@ export function PasswordAuth({
           Too many sign-up links are still active for this email. You can
           request a sign-in link now, or wait up to 15 minutes to sign up again.
         </p>
-        <Button
-          variant="primary"
-          type="button"
-          onClick={() => onFallback(address)}
-        >
+        <Button variant="primary" type="button" onClick={() => onFallback()}>
           Get a sign-in link
         </Button>
         <Button variant="secondary" type="button" onClick={reset}>
@@ -158,7 +160,7 @@ export function PasswordAuth({
         type="button"
         className="auth__link"
         disabled={pending}
-        onClick={() => onFallback(address)}
+        onClick={() => onFallback()}
       >
         {FALLBACK}
       </button>
@@ -215,7 +217,7 @@ export function PasswordAuth({
               aria-invalid={emailProblem !== undefined}
               {...described}
               onChange={(event) => {
-                setEmail(event.target.value);
+                onEmailChange(event.target.value);
                 setInvalidEmail(false);
                 reset();
               }}
@@ -226,44 +228,21 @@ export function PasswordAuth({
           )}
         </Field>
 
-        <Field
+        <PasswordField
           id={passwordId}
           label="Password"
+          inputRef={passwordField}
+          value={password}
+          visible={visible}
+          onToggle={() => setVisible(!visible)}
+          onChange={(value) => {
+            setPassword(value);
+            reset();
+          }}
+          pending={pending}
           problem={passwordProblem}
-          announceProblem
-          {...(signingUp ? { hint: "At least 8 characters." } : {})}
-        >
-          {(described) => (
-            <div className="auth__password">
-              <input
-                id={passwordId}
-                ref={passwordField}
-                className="field__control"
-                type={visible ? "text" : "password"}
-                name="password"
-                autoComplete={signingUp ? "new-password" : "current-password"}
-                autoCapitalize="none"
-                spellCheck={false}
-                value={password}
-                readOnly={pending}
-                aria-invalid={passwordProblem !== undefined}
-                {...described}
-                onChange={(event) => {
-                  setPassword(event.target.value);
-                  reset();
-                }}
-              />
-              <button
-                type="button"
-                className="auth__toggle"
-                onClick={() => setVisible(!visible)}
-              >
-                {visible ? "Hide" : "Show"}
-                <span className="visually-hidden"> password</span>
-              </button>
-            </div>
-          )}
-        </Field>
+          newPassword={signingUp}
+        />
 
         {signingUp && fromPoll ? (
           <label className="signin__optin">
@@ -279,9 +258,7 @@ export function PasswordAuth({
         ) : null}
 
         {problem?.field === "form" ? (
-          <p className="auth__alert" role="alert">
-            {problem.message}
-          </p>
+          <AuthAlert>{problem.message}</AuthAlert>
         ) : null}
         {paused ? fallback(true) : null}
         <Button
@@ -327,15 +304,5 @@ export function PasswordAuth({
         </>
       )}
     </ScreenFrame>
-  );
-}
-
-function AuthHeading({ children }: { children: string }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), [children]);
-  return (
-    <h1 ref={heading} className="signin__title" tabIndex={-1}>
-      {children}
-    </h1>
   );
 }

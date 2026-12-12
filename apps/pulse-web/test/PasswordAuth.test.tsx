@@ -76,7 +76,7 @@ describe("finding the enabled sign-in options", () => {
     entry(stubApi({ requestLink }));
     await heading("Sign in with your email");
     expect(document.activeElement).toBe(document.body);
-    expect(screen.getByText(EMAIL_ONLY)).toBeTruthy();
+    expect(screen.queryByText(EMAIL_ONLY)).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Back to sign in" }),
     ).toBeNull();
@@ -232,20 +232,21 @@ describe("password sign-in", () => {
       if (code === "too_many_attempts") {
         expect(screen.getByText(/get an emailed link right now/)).toBeTruthy();
         await user.click(button(FALLBACK));
-        expect(await heading("Sign in with your email")).toBe(
+        expect(await heading("Get a sign-in link")).toBe(
           document.activeElement,
         );
-        expect(email("Your email").value).toBe(ADDRESS);
+        expect(email().value).toBe(ADDRESS);
         expect(screen.queryByText(EMAIL_ONLY)).toBeNull();
         await user.click(button("Back to sign in"));
         expect(await heading("Sign in to Pulse")).toBe(document.activeElement);
+        expect(email().value).toBe(ADDRESS);
       } else {
         expect(button(FALLBACK)).toBeTruthy();
       }
     },
   );
 
-  it("opens the existing email-link form from the default sign-in page", async () => {
+  it("opens the reset link form from the default sign-in page", async () => {
     const requestLink = vi.fn(async () => ({ status: "sent" }) as const);
     entry(enabled({ requestLink }), true);
     const user = userEvent.setup();
@@ -254,8 +255,13 @@ describe("password sign-in", () => {
     await user.click(button(FALLBACK));
     expect(screen.queryByText(EMAIL_ONLY)).toBeNull();
     await user.click(screen.getByRole("checkbox", { name: OPT_IN }));
-    await user.click(button("Continue"));
-    expect(requestLink).toHaveBeenCalledExactlyOnceWith(ADDRESS, true);
+    await user.click(button("Send sign-in link"));
+    expect(requestLink).toHaveBeenCalledExactlyOnceWith(
+      ADDRESS,
+      true,
+      undefined,
+      "reset",
+    );
   });
 
   it("refreshes the session and returns to the poll after sign-in", async () => {
@@ -457,7 +463,7 @@ describe("password sign-up", () => {
     await user.type(password(), PASSWORD);
     await user.click(button("Create an account"));
     await user.click(button("Get a sign-in link"));
-    expect(email("Your email").value).toBe(ADDRESS);
+    expect(email().value).toBe(ADDRESS);
     expect(screen.queryByText(EMAIL_ONLY)).toBeNull();
     await user.click(button("Back to sign in"));
     expect(await heading("Sign in to Pulse")).toBe(document.activeElement);
