@@ -19,7 +19,7 @@ model, and keep this handoff current for a fresh Sol session. Start here after
 `memory/INDEX.md`, then load `odc-orchestration`. This is a separate backend
 workstream from the password screens and held public-poll creation PRs.
 
-1. **Vote-choice integrity — PR #852, fixing legacy-writer CI regression.** Base `31d309f`, branch
+1. **Vote-choice integrity — PR #852, compatibility fix in CI.** Base `31d309f`, branch
    `codex/pulse-vote-choice-integrity`, checkout
    `~/.codex/worktrees/pulse-vote-choice-integrity/odc`. Sol schema agent owns
    migration 022, Postgres cast/read paths, regression tests and upgrade notes.
@@ -39,17 +39,14 @@ workstream from the password screens and held public-poll creation PRs.
    writes, case-normalized retries, caps, owner authorization and rollback.
    Keep this a separate unit after the voting change.
 
-Last verified: remote master and clean main checkout matched at `31d309f`.
-Two independent Sol assessments completed. Migration 022, the shared cast
-writer, public-read guard and proposed ADR-0054 are in the feature worktree.
-The original regression failed as expected. Focused real-Postgres checks
-passed 89/89. Web build, 59 integration tests, Pulse lint, typecheck and repo
-formatting passed. Full server suite passed 1,323/1,323 with zero skips. CI at PR #852 head `fa233e8` found a legitimate two-column SQL writer
-in the public-proxy smoke test. Schema agent is preserving legacy inserts
-with a conditional trigger deriving the poll from the vote; composite FKs
-still validate both parents. Architecture agent is updating ADR-0054. Retain
-the original smoke fixture, check both writer generations, rerun CI, then
-obtain fresh Sol review of the new SHA before merging.
+Latest checkpoint: PR #852 head `21f1144`, base `31d309f`. The initial
+1,323 server tests passed on PostgreSQL 16 and 59 integration tests passed.
+Container CI identified an additional legacy SQL writer. The compatibility fix
+now supports its two-column insert and still rejects a cross-poll pair. All 90
+focused database tests passed at the new head. Full suite rerun and GitHub CI
+in progress. After green CI, dispatch a fresh Sol reviewer in
+`~/.codex/worktrees/pulse-integrity-review/odc`. Record verdict and exact head.
+The pushed handoff branch is `codex/pulse-sol-handoff`.
 
 ## What pulse is
 
