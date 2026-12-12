@@ -19,7 +19,7 @@ interface PollReference {
 // List each poll's articles in order of relevance.
 const POLL_CARD_CONTENT: Record<
   string,
-  { articles: readonly ArticleCard[]; reference: PollReference }
+  { articles: readonly ArticleCard[]; reference: PollReference | null }
 > = {
   "park-upgrade": {
     articles: [
@@ -29,8 +29,8 @@ const POLL_CARD_CONTENT: Record<
         source: "Parks & Rec Brief",
         readTime: "2 min read",
         summary:
-          "See what trail lights, splash pad repairs, and a fenced dog park could cost before next month's budget vote.",
-        body: "Solar-powered LED lights along the 1.2 km main trail loop would cost about $68k and need little work each year. A fenced dog park would cost $55k–$75k, depending on how well water drains. A new surface and water pipes for the splash pad would cost about $110k or more. The same budget could cover the lights and smaller fixes to grassy areas.",
+          "See what trail lights, splash pad repairs, and a fenced dog park could cost before the budget is decided.",
+        body: "Solar-powered LED lights along the 1.2 km main trail loop would cost about $68,000 and need little work each year. A fenced dog park would cost $55k–$75k, depending on how well water drains. A new surface and water pipes for the splash pad would cost at least $110,000. The same budget could cover the lights and smaller fixes to grassy areas.",
       },
     ],
     reference: {
@@ -47,8 +47,8 @@ const POLL_CARD_CONTENT: Record<
         source: "Civic Participation Notes",
         readTime: "2 min read",
         summary:
-          "People could leave comments before live votes, and 43% of those who joined took part for the first time.",
-        body: "At four neighborhood meetings, people could leave comments before live votes. Of those who joined, 43% took part for the first time. Evening meetings people could join online or in person drew twice as many parents and shift workers as weekday-only meetings. With captions and a summary within 48 hours, people asked fewer repeat questions.",
+          "Evening meetings that people could join online or in person drew twice as many parents and shift workers as daytime meetings.",
+        body: "At four neighborhood meetings, people could leave comments before live votes. Of those who joined, 43% took part for the first time. Evening meetings that people could join online or in person drew twice as many parents and shift workers as daytime meetings. With captions and a summary within 48 hours, people asked fewer repeat questions.",
       },
     ],
     reference: {
@@ -123,35 +123,31 @@ const POLL_CARD_CONTENT: Record<
         body: "A community can vote on rule changes or ask volunteers to review hard cases. A short public rulebook helps everyone see what is allowed. When a tool flags a post, a person can review the decision if someone asks.",
       },
     ],
-    reference: {
-      label: "FairVote — Voting Methods",
-      url: "https://fairvote.org/",
-      note: "Plain-language guides to different ways of voting.",
-    },
+    reference: null,
   },
 };
 
 export const CARD_COPY = {
   hello: [
-    "Hi. Answer quick polls about your neighborhood, then see what others picked.",
-    "This site has short polls about local issues. Pick an answer to see the results.",
-    "These polls ask about your community. Vote to see how others answered.",
-    "Take a quick poll about a local issue, then see how others voted.",
-    "Welcome to the community polls. Answer a question to see the results.",
+    "Hi. Answer a few quick polls, then see what others picked.",
+    "Here are a few short polls. Pick an answer to see the results.",
+    "Vote to see how others answered.",
+    "Take a quick poll, then see how others voted.",
+    "Welcome. Answer a question to see the results.",
   ],
   reveal: [
     "You're with {share} of voters on {option}.",
     "{share} of voters also chose {option}.",
     "You picked {option}. So did {share} of voters.",
     "Like you, {share} of voters picked {option}.",
-    "{share} of voters share your pick, {option}.",
+    "{share} of voters picked {option} too.",
   ],
   thanks: [
     "Thanks for voting.",
     "Thanks for taking part.",
     "Your vote is in.",
     "Thanks for answering the poll.",
-    "Your vote counts.",
+    "Your answer is saved.",
   ],
   next: [
     "Ready for the next poll?",
@@ -164,7 +160,7 @@ export const CARD_COPY = {
 
 function pickCopy(
   voterId: string,
-  pollId: string,
+  pollId: string | null,
   slot: keyof typeof CARD_COPY,
 ) {
   const hash = createHash("sha256")
@@ -183,7 +179,9 @@ export function getPollCards(pollId: string, voterId: string) {
     articles: content?.articles.slice(0, 2) ?? [],
     reference: content?.reference ?? null,
     copy: {
-      hello: pickCopy(voterId, pollId, "hello"),
+      hello: pickCopy(voterId, null, "hello"),
+      // Clients use reveal for single and approval picks other than "other".
+      // Ranked, score, and "other" ballots use thanks.
       reveal: pickCopy(voterId, pollId, "reveal"),
       thanks: pickCopy(voterId, pollId, "thanks"),
       next: pickCopy(voterId, pollId, "next"),

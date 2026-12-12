@@ -26,22 +26,20 @@ Supported `method` values (stored as `(optionId, value)` integer pairs per ADR-0
 
 ### `GET /api/polls/:pollId/cards`
 
-Returns up to two relevant articles in order of relevance, a reference link,
-and one short line of copy for each card slot. Copy stays stable for the same
-poll and `poll_voter_id` cookie. Requests without a voter ID share the same
-copy for a given poll and leave the cookie unset.
+Returns up to two relevant articles in order of relevance, an optional reference
+link, and one short line of copy for each card slot. `copy.hello` stays the
+same across polls for a given `poll_voter_id` cookie. The reveal, thanks,
+and next lines are selected per voter and poll. Requests without a voter ID
+share a welcome across polls and leave the cookie unset.
 
-In `copy.reveal`, the client fills `{option}` with the label of the voter's
-single choice, first selected option on an approval ballot, or first-ranked
-option on a ranked ballot. For `{share}`, the client takes the matching
-option's `counts[].share` from the results and formats it as a whole
-percentage, such as `40%`. For ranked polls, the share counts first choices.
+Use `copy.reveal` only after a single or approval ballot whose pick is
+something other than `other` ("Other / Unsure"). Fill `{option}` with the
+label of the voter's single choice or first selected approval option. Fill
+`{share}` with the matching option's `counts[].share` from the results,
+formatted as a whole percentage, such as `40%`.
 
-The client uses `copy.thanks` in place of `copy.reveal` for score polls, when
-the voter chose `other` ("Other / Unsure"), or when the voter is the first to
-vote. This line has no placeholders. In the UI, `other` is an exclusive
-"not sure" choice that the voter selects on its own, outside the ranking or
-scoring controls.
+Use `copy.thanks` after ranked or score ballots and after an `other` ballot.
+This line has no placeholders.
 
 All responses set `Cache-Control: no-store`.
 
@@ -147,9 +145,12 @@ Records a voter-confirmed ballot as ADR-0021 `(optionId, value)` integer pairs
 (`{ "pairs": [{ "optionId": string, "value": integer }] }`). Validated against
 the poll's `method` and `methodParams` (`single`, `approval`, `ranked`, `score`).
 Replaces any prior ballot from the same voter and discards raw chat text (`Q-015`).
+An `other` ("Other / Unsure") ballot contains exactly one pair. Its value is
+`1` for single, approval, and ranked polls, or the poll's `minScore` for score
+polls (default `1`).
 
 - **200 OK:** `{ "session": { ... }, "results": { ... }, "themes": [...] }`
-- **400 Bad Request:** Invalid pairs for the poll's voting method or unknown `optionId`.
+- **400 Bad Request:** Invalid pairs for the poll's voting method or unknown `optionId`. A mixed `other` ballot returns `{ "error": "Other / Unsure can't be combined with other answers." }`.
 - **403 Forbidden:** Caller does not own the session.
 - **404 Not Found:** Unknown `sessionId` or `pollId`.
 - **409 Conflict:** Another message is currently in flight.
@@ -164,10 +165,12 @@ using the `poll_voter_id` cookie (never exposes other voters' ballots).
 
 ### `GET /api/polls/:pollId/results`
 
-Returns categorized vote tallies and method-specific results (`method`, optional
-`methodParams`, `totalVotes`, `counts`, and optional `methodResults` such as IRV
-`rounds`/`winnerOptionId` for `ranked` or `averages`/`distributions` for `score`;
-no voter IDs or transcripts).
+Returns categorized vote tallies and method-specific results without voter IDs or
+transcripts. Ranked polls include IRV `rounds` and `winnerOptionId` in
+`methodResults`. Score polls include
+`minScore` and `maxScore` in `methodResults` and report `average` and
+`distribution` on each scored option in `counts`. The `other` row contains
+only `optionId`, `label`, and `count` and is excluded from rankings by average.
 
 - **200 OK:** `{ "results": { "pollId", "method", "methodParams"?, "totalVotes", "counts": [{ "optionId", "label", "count", "share"?, "average"?, "distribution"? }], "methodResults"?: { ... } } }`
 - **404 Not Found:** Unknown `pollId`.

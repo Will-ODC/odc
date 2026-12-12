@@ -19,42 +19,80 @@ describe("InMemoryPollStore", () => {
     }
   });
 
-  it("accepts Other / Unsure in ranked, score, and capped approval ballots", () => {
+  it("accepts an exclusive Other / Unsure answer for all four methods", () => {
     const store = new InMemoryPollStore();
-    const transit = store.createSession("transit-priority", "voter-1");
-    const amenities = store.createSession("park-satisfaction", "voter-1");
-    const roadmap = store.createSession("site-roadmap", "voter-1");
-    assert.ok(transit && amenities && roadmap);
-
-    store.recordBallot(transit.id, [
-      { optionId: "bus-freq", value: 1 },
-      { optionId: "bike-lanes", value: 2 },
-      { optionId: "parking", value: 3 },
-      { optionId: "other", value: 4 },
+    const scorePoll = store.getPoll("park-satisfaction");
+    assert.ok(scorePoll);
+    const customScoreStore = new InMemoryPollStore([
+      { ...scorePoll, methodParams: { minScore: 2, maxScore: 5 } },
     ]);
-    store.recordBallot(amenities.id, [
-      { optionId: "trails", value: 1 },
-      { optionId: "parks", value: 3 },
-      { optionId: "library", value: 4 },
-      { optionId: "other", value: 5 },
-    ]);
-    assert.throws(
-      () => store.recordBallot(amenities.id, [{ optionId: "other", value: 6 }]),
-      /between 1 and 5/,
-    );
-
-    const roadmapBallot = [
-      { optionId: "in-chat-charts", value: 1 },
-      { optionId: "other", value: 1 },
-    ];
-    store.recordBallot(roadmap.id, roadmapBallot);
-    assert.throws(
-      () =>
-        store.recordBallot(roadmap.id, [
-          ...roadmapBallot,
-          { optionId: "civic-briefs", value: 1 },
+    const cases = [
+      [store, "park-upgrade", 1],
+      [store, "site-roadmap", 1],
+      [store, "transit-priority", 1],
+      [customScoreStore, scorePoll.id, 2],
+    ] as const;
+    for (const [pollStore, pollId, value] of cases) {
+      const session = pollStore.createSession(pollId, "voter-1");
+      assert.ok(session);
+      const pairs = [{ optionId: "other", value }];
+      assert.deepEqual(
+        pollStore.recordBallot(session.id, pairs).recordedBallot,
+        pairs,
+      );
+      assert.throws(() =>
+        pollStore.recordBallot(session.id, [
+          { optionId: "other", value: value + 1 },
         ]),
-      /at most 2 selections/,
+      );
+      assert.deepEqual(pollStore.getVoterBallot(pollId, "voter-1"), pairs);
+    }
+    const directSession = customScoreStore.createSession(
+      scorePoll.id,
+      "voter-2",
+    );
+    assert.ok(directSession);
+    assert.deepEqual(
+      customScoreStore.recordVote(directSession.id, "other").recordedBallot,
+      [{ optionId: "other", value: 2 }],
+    );
+  });
+
+  it("rejects a mixed Other / Unsure answer for all four methods", () => {
+    const store = new InMemoryPollStore();
+    const cases = [
+      ["park-upgrade", "lighting", 1],
+      ["site-roadmap", "in-chat-charts", 1],
+      ["transit-priority", "bus-freq", 2],
+      ["park-satisfaction", "trails", 3],
+    ] as const;
+    for (const [pollId, optionId, value] of cases) {
+      const session = store.createSession(pollId, "voter-1");
+      assert.ok(session);
+      assert.throws(
+        () =>
+          store.recordBallot(session.id, [
+            { optionId: "other", value: 1 },
+            { optionId, value },
+          ]),
+        { message: "Other / Unsure can't be combined with other answers." },
+      );
+      assert.equal(store.getVoterBallot(pollId, "voter-1"), null);
+    }
+  });
+
+  it("keeps Other / Unsure below scored options even with negative scores", () => {
+    const scorePoll = new InMemoryPollStore().getPoll("park-satisfaction");
+    assert.ok(scorePoll);
+    const store = new InMemoryPollStore([
+      { ...scorePoll, methodParams: { minScore: -2, maxScore: 2 } },
+    ]);
+    const session = store.createSession(scorePoll.id, "voter-1");
+    assert.ok(session);
+    store.recordBallot(session.id, [{ optionId: "trails", value: -2 }]);
+    assert.equal(
+      store.getTrendingThemes(scorePoll.id)?.themes.at(-1)?.optionId,
+      "other",
     );
   });
 
@@ -83,7 +121,7 @@ describe("InMemoryPollStore", () => {
     assert.equal(recorded.state, "recorded");
     assert.equal(recorded.recordedOptionId, "playground");
     assert.equal(recorded.messages.length, 1);
-    assert.ok(!recorded.messages[0]?.content.includes("swings"));
+    assert.equal(recorded.messages[0]?.content, "Saved: New kids playground.");
 
     // Same voter starts a new chat and changes vote to lighting.
     const second = store.createSession("park-upgrade", "voter-1");
@@ -160,8 +198,31 @@ describe("MockLlmAdapter", () => {
     });
 
     assert.equal(result.proposal?.optionId, "lighting");
+    assert.ok(
+      result.reply.endsWith(
+        "Tap Lock it in on the card above if that's right.",
+      ),
+    );
     assert.ok(result.usage.inputTokens > 0);
     assert.ok(result.usage.outputTokens > 0);
+  });
+
+  it("directs the voter to lock in a proposed new option on the card", async () => {
+    const store = new InMemoryPollStore();
+    const poll = store.getPoll("park-upgrade");
+    assert.ok(poll);
+    const result = await new MockLlmAdapter().categorizeTurn({
+      poll,
+      messages: [
+        { role: "user", content: "Add pickleball courts.", createdAt: "" },
+      ],
+    });
+    assert.equal(result.proposal?.newOptionLabel, "Pickleball courts");
+    assert.ok(
+      result.reply.endsWith(
+        "Tap Lock it in on the card above to add it and vote.",
+      ),
+    );
   });
 
   it("asks a follow-up instead of guessing on unclear input", async () => {

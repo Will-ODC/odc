@@ -170,8 +170,9 @@ describe("ADR-0021 VoteMethod registry", () => {
           { optionId: "a", value: 3 },
           { optionId: "b", value: 4 },
         ],
+        [{ optionId: "other", value: 1 }],
       ],
-      options,
+      [...options, { id: "other", label: "Other / Unsure" }],
       params,
     );
     const aRow = tally.counts.find((c) => c.optionId === "a");
@@ -179,6 +180,15 @@ describe("ADR-0021 VoteMethod registry", () => {
     assert.equal(aRow?.average, 4);
     assert.equal(aRow?.distribution?.[5], 1);
     assert.equal(aRow?.distribution?.[3], 1);
+    assert.deepEqual(
+      tally.counts.find((c) => c.optionId === "other"),
+      {
+        optionId: "other",
+        label: "Other / Unsure",
+        count: 1,
+      },
+    );
+    assert.equal(tally.rankWeights.has("other"), false);
     assert.equal(tally.methodResults.minScore, 1);
     assert.equal(tally.methodResults.maxScore, 5);
   });
@@ -319,6 +329,29 @@ describe("Multi-method HTTP routes (/ballot and /my-vote)", () => {
           (c) => c.optionId === "trails",
         )?.average,
         5,
+      );
+      const mixedOther = await postBallot(app, sScore.id, cookieScore, [
+        { optionId: "trails", value: 5 },
+        { optionId: "other", value: 1 },
+      ]);
+      assert.equal(mixedOther.statusCode, 400);
+      assert.deepEqual(mixedOther.json(), {
+        error: "Other / Unsure can't be combined with other answers.",
+      });
+      const exclusiveOther = await postBallot(app, sScore.id, cookieScore, [
+        { optionId: "other", value: 1 },
+      ]);
+      assert.equal(exclusiveOther.statusCode, 200);
+      const scoreResults = await app.inject({
+        method: "GET",
+        url: "/api/polls/park-satisfaction/results",
+      });
+      assert.equal(scoreResults.statusCode, 200);
+      assert.deepEqual(
+        (scoreResults.json() as { results: PollResults }).results.counts.find(
+          (c) => c.optionId === "other",
+        ),
+        { optionId: "other", label: "Other / Unsure", count: 1 },
       );
       assert.equal(
         (

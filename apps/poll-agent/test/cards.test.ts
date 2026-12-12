@@ -72,7 +72,7 @@ describe("Poll cards HTTP API", () => {
     return CardsSchema.parse(await res.json());
   }
 
-  it("returns relevant article content and a reference for every seeded poll", async () => {
+  it("returns relevant articles and references where available for seeded polls", async () => {
     const articleIds = new Map([
       ["park-upgrade", "art-park-budget"],
       ["meeting-format", "art-meeting-turnout"],
@@ -86,10 +86,34 @@ describe("Poll cards HTTP API", () => {
       assert.equal(cards.pollId, id);
       assert.ok(cards.articles.length >= 1, id);
       assert.equal(cards.articles[0]?.id, articleIds.get(id));
-      assert.ok(cards.reference, id);
+      if (id === "app-governance") {
+        assert.equal(cards.reference, null);
+      } else {
+        assert.ok(cards.reference, id);
+      }
       assert.ok(cards.copy.reveal.includes("{share}"));
       assert.ok(cards.copy.reveal.includes("{option}"));
     }
+  });
+
+  it("uses plain-language budget figures and describes meeting turnout consistently", async () => {
+    const {
+      articles: [budget],
+    } = await readCards("park-upgrade");
+    assert.ok(budget);
+    assert.match(budget.summary, /before the budget is decided/);
+    assert.match(budget.body, /\$68,000/);
+    assert.match(budget.body, /at least \$110,000/);
+
+    const {
+      articles: [meetings],
+    } = await readCards("meeting-format");
+    assert.ok(meetings);
+    assert.equal(
+      meetings.summary,
+      "Evening meetings that people could join online or in person drew twice as many parents and shift workers as daytime meetings.",
+    );
+    assert.ok(meetings.body.includes(meetings.summary));
   });
 
   it("returns empty articles and a null reference for an unseeded poll", async () => {
@@ -113,9 +137,35 @@ describe("Poll cards HTTP API", () => {
     const anonymous = await readCards(pollId);
     assert.deepEqual((await readCards(pollId)).copy, anonymous.copy);
   });
+
+  it("shares a welcome across polls while selecting other copy per poll", async () => {
+    const { copy: parkCopy } = await readCards("park-upgrade", "voter-1");
+    const { copy: satisfactionCopy } = await readCards(
+      "park-satisfaction",
+      "voter-1",
+    );
+    assert.equal(parkCopy.hello, satisfactionCopy.hello);
+    for (const slot of ["reveal", "thanks", "next"] as const) {
+      assert.notEqual(parkCopy[slot], satisfactionCopy[slot], slot);
+    }
+  });
 });
 
 describe("Card copy bank", () => {
+  it("uses welcomes for any poll and plain language for saved answers", () => {
+    for (const hello of CARD_COPY.hello) {
+      assert.doesNotMatch(hello, /neighborhood|local issue|community/i);
+    }
+    assert.ok(
+      CARD_COPY.thanks.some((line: string) => line === "Your answer is saved."),
+    );
+    assert.ok(
+      CARD_COPY.reveal.some(
+        (line: string) => line === "{share} of voters picked {option} too.",
+      ),
+    );
+  });
+
   it("has at least five distinct variants under 20 words, counting each placeholder as six", () => {
     for (const [slot, variants] of Object.entries(CARD_COPY)) {
       assert.ok(new Set(variants).size >= 5, slot);
