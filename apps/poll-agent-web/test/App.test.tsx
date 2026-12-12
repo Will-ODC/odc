@@ -61,6 +61,9 @@ function makeSession(overrides: Record<string, unknown> = {}) {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+  delete window.OnStep;
 });
 
 describe("Poll Agent Web UI", () => {
@@ -72,7 +75,12 @@ describe("Poll Agent Web UI", () => {
 
     vi.stubGlobal(
       "fetch",
-      vi.fn(() => pendingPolls),
+      vi.fn((input: RequestInfo | URL) => {
+        if (String(input) === "/api/embed/token") {
+          return Promise.resolve(jsonResponse({ enabled: false }));
+        }
+        return pendingPolls;
+      }),
     );
 
     render(<App />);
@@ -109,10 +117,11 @@ describe("Poll Agent Web UI", () => {
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Riverside Park Upgrade")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /All polls/i }));
     expect(screen.getByLabelText("Search open polls")).toBeTruthy();
   });
 
-  it("browses Home page, selects a trending option directly, adds a new option, and confirms inline results", async () => {
+  it("auto-lands on the trending poll with welcome intro, visual snapshot, reference link, and confirms inline results", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -202,11 +211,15 @@ describe("Poll Agent Web UI", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Home page renders open poll cards.
-    const card = await screen.findByRole("button", {
-      name: /Riverside Park Upgrade/i,
-    });
-    await user.click(card);
+    // Auto-opens directly into the trending poll with first-time welcome + reference link.
+    expect(
+      await screen.findByText(/Welcome to Online Democracy Commons/i),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", {
+        name: /Learn more: Parks for People \(Trust for Public Land\)/i,
+      }),
+    ).toBeTruthy();
 
     expect(
       (await screen.findAllByText(SAMPLE_POLL.prompt)).length,
@@ -284,18 +297,117 @@ describe("Poll Agent Web UI", () => {
       }),
     );
 
-    const user = userEvent.setup();
     render(<App />);
 
-    await user.click(
-      await screen.findByRole("button", { name: /Riverside Park Upgrade/i }),
-    );
     expect(
       await screen.findByRole("region", { name: "LL-Lamb embedded poll chat" }),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Vote" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "LL-Lamb Chat" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Built-in Chat" })).toBeTruthy();
+  });
+
+  it("reuses one persistent LL-Lamb iframe across poll switches, caches the token, and preloads chat", async () => {
+    const secondPoll = {
+      ...SAMPLE_POLL,
+      id: "transit-priority",
+      title: "Local Transit Priority",
+      prompt: "Which transit upgrade should come first?",
+      totalVotes: 1,
+    };
+    const openSessions: Array<unknown> = [];
+    const sentMessages: string[] = [];
+    const handlers: Record<string, Array<(...args: unknown[]) => void>> = {};
+    const embedMock = vi.fn(() => {
+      const ctrl = {
+        setContext: vi.fn(() => ctrl),
+        defineAgent: vi.fn(() => ctrl),
+        setAppearance: vi.fn(() => ctrl),
+        on: vi.fn((ev: string, fn: (...args: unknown[]) => void) => {
+          handlers[ev] = handlers[ev] ?? [];
+          handlers[ev]!.push(fn);
+          return ctrl;
+        }),
+        openSession: vi.fn((target: unknown) => {
+          openSessions.push(target);
+          for (const fn of handlers.sessionOpened ?? []) {
+            fn({ created: true, messageCount: 0 });
+          }
+          return ctrl;
+        }),
+        sendMessage: vi.fn((text: string) => {
+          sentMessages.push(text);
+          return ctrl;
+        }),
+        destroy: vi.fn(),
+      };
+      return ctrl;
+    });
+    window.OnStep = {
+      defineTool: (def) => def,
+      embed: embedMock as unknown as NonNullable<typeof window.OnStep>["embed"],
+    };
+
+    let tokenFetches = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/polls") {
+          return jsonResponse({ polls: [secondPoll, SAMPLE_POLL] });
+        }
+        if (url === "/api/polls/park-upgrade/sessions") {
+          return jsonResponse({ session: makeSession() }, 201);
+        }
+        if (url === "/api/polls/transit-priority/sessions") {
+          return jsonResponse(
+            { session: makeSession({ pollId: "transit-priority" }) },
+            201,
+          );
+        }
+        if (url === "/api/embed/token" && init?.method === "POST") {
+          tokenFetches += 1;
+          return jsonResponse({
+            enabled: true,
+            embedToken: "tok_cached",
+            appOrigin: "https://ll-lamb.com",
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+            mode: "bridge",
+          });
+        }
+        if (url.endsWith("/comments?sort=balanced")) {
+          return jsonResponse({
+            pollId: "park-upgrade",
+            sort: "balanced",
+            framing: "",
+            comments: [],
+          });
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Auto-selects highest-vote poll (SAMPLE_POLL, 3 votes > secondPoll, 1 vote) and preloads first-visit intro.
+    await waitFor(() => expect(embedMock).toHaveBeenCalledTimes(1));
+    expect(openSessions[0]).toEqual({ key: "welcome:park-upgrade" });
+    expect(sentMessages[0]).toContain("new here");
+    expect(sentMessages[0]).toContain("visual chart");
+
+    // Switch to second poll via Feed drawer: iframe is NOT remounted and token is NOT re-fetched.
+    await user.click(await screen.findByRole("button", { name: "Feed" }));
+    await user.click(screen.getByRole("button", { name: "Polls" }));
+    await user.click(
+      screen.getByRole("button", { name: /Local Transit Priority/i }),
+    );
+
+    await waitFor(() => expect(openSessions.length).toBe(2));
+    expect(openSessions[1]).toEqual({ key: "poll:transit-priority" });
+    expect(embedMock).toHaveBeenCalledTimes(1);
+    expect(tokenFetches).toBe(1);
+    expect(sentMessages[1]).toContain("Local Transit Priority");
   });
 
   it("casts an approval ballot from the native Vote selector popup in Embed mode", async () => {
@@ -361,11 +473,6 @@ describe("Poll Agent Web UI", () => {
 
     const user = userEvent.setup();
     render(<App />);
-    await user.click(
-      await screen.findByRole("button", {
-        name: /Monthly Community Meetings/i,
-      }),
-    );
 
     // Open the native Vote selector popup and select both options.
     await user.click(await screen.findByRole("button", { name: "Vote" }));
@@ -461,9 +568,6 @@ describe("Poll Agent Web UI", () => {
 
     const user = userEvent.setup();
     render(<App />);
-    await user.click(
-      await screen.findByRole("button", { name: /Local Transit Priority/i }),
-    );
     await user.click(await screen.findByRole("button", { name: "Vote" }));
     await user.click(
       await screen.findByRole("button", { name: "Fenced dog park" }),
@@ -573,9 +677,6 @@ describe("Poll Agent Web UI", () => {
 
     const user = userEvent.setup();
     render(<App />);
-    await user.click(
-      await screen.findByRole("button", { name: /Riverside Park Upgrade/i }),
-    );
     // Feed drawer starts closed for chat-first layout; open it via Feed button.
     expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
     const feedBtn = await screen.findByRole("button", { name: "Feed" });
@@ -673,9 +774,6 @@ describe("Poll Agent Web UI", () => {
 
     const user = userEvent.setup();
     render(<App />);
-    await user.click(
-      await screen.findByRole("button", { name: /Riverside Park Upgrade/i }),
-    );
     const voteBtn = await screen.findByRole("button", { name: "Vote" });
     expect(screen.queryByRole("dialog")).toBeNull();
 
@@ -772,14 +870,10 @@ describe("Poll Agent Web UI", () => {
 
     const user = userEvent.setup();
     render(<App />);
-    await user.click(
-      await screen.findByRole("button", { name: /Riverside Park Upgrade/i }),
-    );
-    expect(screen.queryByRole("dialog")).toBeNull();
-
     const composer = await screen.findByLabelText(
       "Share your view in your own words",
     );
+    expect(screen.queryByRole("dialog")).toBeNull();
     await user.type(composer, "I want night trail lighting for safety");
     await user.click(screen.getByRole("button", { name: "Send" }));
 
@@ -854,9 +948,6 @@ describe("Poll Agent Web UI", () => {
 
     const user = userEvent.setup();
     render(<App />);
-    await user.click(
-      await screen.findByRole("button", { name: /Riverside Park Upgrade/i }),
-    );
     // Open Feed drawer and switch immediately to the second poll while first comments are pending.
     await user.click(await screen.findByRole("button", { name: "Feed" }));
     await user.click(screen.getByRole("button", { name: "Polls" }));
@@ -898,5 +989,163 @@ describe("Poll Agent Web UI", () => {
     expect(
       screen.getByText("Bus signal priority helps commuters."),
     ).toBeTruthy();
+  });
+
+  it("ignores stale fetchResults across poll switches and refreshes expired/rejected embed tokens", async () => {
+    const secondPoll = {
+      ...SAMPLE_POLL,
+      id: "transit-priority",
+      title: "Local Transit Priority",
+      prompt: "Which transit upgrade should come first?",
+      totalVotes: 1,
+      themes: [
+        {
+          optionId: "bus-lanes",
+          label: "Dedicated bus lanes",
+          summary: "Faster buses",
+          rank: 1,
+        },
+      ],
+    };
+    let resolveParkResults!: (res: Response) => void;
+    const parkResultsPromise = new Promise<Response>((resolve) => {
+      resolveParkResults = resolve;
+    });
+
+    // Seed an expired token in sessionStorage so ensureEmbedToken must refresh immediately.
+    window.sessionStorage.setItem(
+      "odc_poll_agent_embed_token_v1",
+      JSON.stringify({
+        enabled: true,
+        embedToken: "tok_expired",
+        appOrigin: "https://ll-lamb.com",
+        expiresAt: new Date(Date.now() - 60_000).toISOString(),
+        mode: "bridge",
+      }),
+    );
+
+    const handlers: Record<string, Array<(...args: unknown[]) => void>> = {};
+    const seenTokens: string[] = [];
+    window.OnStep = {
+      defineTool: (def) => def,
+      embed: vi.fn(({ token }: { token: string }) => {
+        seenTokens.push(token);
+        const ctrl = {
+          setContext: vi.fn(() => ctrl),
+          defineAgent: vi.fn(() => ctrl),
+          setAppearance: vi.fn(() => ctrl),
+          on: vi.fn((ev: string, fn: (...args: unknown[]) => void) => {
+            handlers[ev] = handlers[ev] ?? [];
+            handlers[ev]!.push(fn);
+            return ctrl;
+          }),
+          openSession: vi.fn(() => ctrl),
+          sendMessage: vi.fn(() => ctrl),
+          destroy: vi.fn(),
+        };
+        return ctrl;
+      }) as unknown as NonNullable<typeof window.OnStep>["embed"],
+    };
+
+    let tokenCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/polls") {
+          return jsonResponse({ polls: [SAMPLE_POLL, secondPoll] });
+        }
+        if (url === "/api/polls/park-upgrade/sessions") {
+          return jsonResponse({ session: makeSession() }, 201);
+        }
+        if (url === "/api/polls/transit-priority/sessions") {
+          return jsonResponse(
+            { session: makeSession({ pollId: "transit-priority" }) },
+            201,
+          );
+        }
+        if (url === "/api/polls/park-upgrade/results") {
+          return parkResultsPromise;
+        }
+        if (url === "/api/polls/transit-priority/results") {
+          return jsonResponse({
+            results: {
+              pollId: "transit-priority",
+              method: "single",
+              totalVotes: 2,
+              counts: [
+                {
+                  optionId: "bus-lanes",
+                  label: "Dedicated bus lanes",
+                  count: 2,
+                },
+              ],
+            },
+          });
+        }
+        if (url === "/api/embed/token" && init?.method === "POST") {
+          tokenCalls += 1;
+          return jsonResponse({
+            enabled: true,
+            embedToken: `tok_fresh_${tokenCalls}`,
+            appOrigin: "https://ll-lamb.com",
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+            mode: "bridge",
+          });
+        }
+        if (url.includes("/comments")) {
+          return jsonResponse({
+            pollId: "transit-priority",
+            sort: "balanced",
+            framing: "",
+            comments: [],
+          });
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Expired cached token was discarded and refreshed to tok_fresh_1.
+    await waitFor(() => expect(seenTokens).toEqual(["tok_fresh_1"]));
+
+    // Switch immediately to transit-priority while park-upgrade results are still pending.
+    await user.click(await screen.findByRole("button", { name: "Feed" }));
+    await user.click(screen.getByRole("button", { name: "Polls" }));
+    await user.click(
+      screen.getByRole("button", { name: /Local Transit Priority/i }),
+    );
+    expect(await screen.findByText("Dedicated bus lanes")).toBeTruthy();
+
+    // Resolve stale park-upgrade results: must NOT overwrite transit-priority snapshot strip.
+    resolveParkResults(
+      jsonResponse({
+        results: {
+          pollId: "park-upgrade",
+          method: "single",
+          totalVotes: 5,
+          counts: [
+            {
+              optionId: "lighting",
+              label: "Stale Park Option",
+              count: 5,
+            },
+          ],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Stale Park Option")).toBeNull(),
+    );
+    expect(screen.getByText("Dedicated bus lanes")).toBeTruthy();
+
+    // Emit an auth error from the embed: clears state/cache and fetches tok_fresh_2.
+    for (const fn of handlers.error ?? []) {
+      fn({ message: "Embed token expired (401)" });
+    }
+    await waitFor(() => expect(tokenCalls).toBe(2));
+    await waitFor(() => expect(seenTokens).toContain("tok_fresh_2"));
   });
 });

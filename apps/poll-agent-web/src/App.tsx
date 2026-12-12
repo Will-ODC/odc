@@ -29,8 +29,86 @@ import {
   type VotePair,
 } from "./api.js";
 import { ConversationFeed } from "./ConversationFeed.js";
-import { EmbedChatPane } from "./EmbedChatPane.js";
+import { EmbedChatPane, preloadOnStepSdk } from "./EmbedChatPane.js";
+import { getPollReference } from "./pollReferences.js";
 import { VotePanel } from "./VotePanel.js";
+
+const EMBED_TOKEN_CACHE_KEY = "odc_poll_agent_embed_token_v1";
+const SEEN_INTRO_KEY = "odc_poll_agent_seen_intro_v1";
+const EMBED_TOKEN_REFRESH_BUFFER_MS = 5 * 60_000;
+
+function isEmbedTokenFresh(
+  token: EmbedTokenResponse | null | undefined,
+): token is EmbedTokenResponse & {
+  enabled: true;
+  embedToken: string;
+  appOrigin: string;
+} {
+  if (!token?.enabled || !token.embedToken || !token.appOrigin) {
+    return false;
+  }
+  if (!token.expiresAt) return true;
+  const expiresAtMs = Date.parse(token.expiresAt);
+  return (
+    Number.isFinite(expiresAtMs) &&
+    expiresAtMs - Date.now() > EMBED_TOKEN_REFRESH_BUFFER_MS
+  );
+}
+
+function readCachedEmbedToken(): EmbedTokenResponse | null {
+  try {
+    const raw = window.sessionStorage.getItem(EMBED_TOKEN_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as EmbedTokenResponse;
+    if (!parsed.expiresAt || !isEmbedTokenFresh(parsed)) {
+      window.sessionStorage.removeItem(EMBED_TOKEN_CACHE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedEmbedToken(token: EmbedTokenResponse): void {
+  if (!token.enabled || !token.embedToken || !token.appOrigin) return;
+  try {
+    window.sessionStorage.setItem(EMBED_TOKEN_CACHE_KEY, JSON.stringify(token));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function clearCachedEmbedToken(): void {
+  try {
+    window.sessionStorage.removeItem(EMBED_TOKEN_CACHE_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function hasSeenIntro(): boolean {
+  try {
+    return window.localStorage.getItem(SEEN_INTRO_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markSeenIntro(): void {
+  try {
+    window.localStorage.setItem(SEEN_INTRO_KEY, "1");
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function pickTrendingPoll(polls: PollSummary[]): PollSummary | null {
+  if (polls.length === 0) return null;
+  return polls.reduce((best, item) =>
+    (item.totalVotes ?? 0) > (best.totalVotes ?? 0) ? item : best,
+  );
+}
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -96,8 +174,29 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [embedInfo, setEmbedInfo] = useState<EmbedTokenResponse | null>(null);
-  const [chatMode, setChatMode] = useState<"builtin" | "embed">("builtin");
+  const [embedInfo, setEmbedInfo] = useState<EmbedTokenResponse | null>(() =>
+    readCachedEmbedToken(),
+  );
+  const [chatMode, setChatMode] = useState<"builtin" | "embed">(() =>
+    readCachedEmbedToken()?.enabled ? "embed" : "builtin",
+  );
+  const [isFirstVisit, setIsFirstVisit] = useState(false);
+  const embedInfoRef = useRef<EmbedTokenResponse | null>(embedInfo);
+  embedInfoRef.current = embedInfo;
+  const embedFetchRef = useRef<Promise<EmbedTokenResponse> | null>(null);
+  const resultsCacheRef = useRef<Map<string, PollResults>>(new Map());
+  const commentsCacheRef = useRef<
+    Map<
+      string,
+      { comments: PollComment[]; framing?: string; endorsedIds: string[] }
+    >
+  >(new Map());
+  const initialFirstVisitRef = useRef<boolean | null>(null);
+  if (initialFirstVisitRef.current === null) {
+    initialFirstVisitRef.current = !hasSeenIntro();
+  }
+  const resultsReqRef = useRef(0);
+  const sessionReqRef = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const voteModalRef = useRef<HTMLDivElement | null>(null);
   const feedDrawerRef = useRef<HTMLElement | null>(null);
@@ -120,7 +219,16 @@ export function App() {
   const loadComments = useCallback(
     async (pollId: string, sort: CommentSort) => {
       const reqId = (commentsReqRef.current += 1);
-      setCommentsLoading(true);
+      const cached =
+        sort === "balanced" ? commentsCacheRef.current.get(pollId) : undefined;
+      if (cached) {
+        setComments(cached.comments);
+        setCommentFraming(cached.framing);
+        setEndorsedCommentIds(new Set(cached.endorsedIds));
+        setCommentsLoading(false);
+      } else {
+        setCommentsLoading(true);
+      }
       setCommentsError(null);
       try {
         const res = await fetchComments(pollId, sort);
@@ -128,9 +236,16 @@ export function App() {
         setComments(res.comments);
         setCommentFraming(res.framing);
         setEndorsedCommentIds(new Set(res.endorsedCommentIds ?? []));
+        if (sort === "balanced") {
+          commentsCacheRef.current.set(pollId, {
+            comments: res.comments,
+            framing: res.framing,
+            endorsedIds: res.endorsedCommentIds ?? [],
+          });
+        }
       } catch (err) {
         if (commentsReqRef.current !== reqId) return;
-        setComments([]);
+        if (!cached) setComments([]);
         setCommentsError(
           err instanceof Error ? err.message : "Could not load conversation.",
         );
@@ -161,56 +276,125 @@ export function App() {
     [],
   );
 
+  const ensureEmbedToken =
+    useCallback(async (): Promise<EmbedTokenResponse> => {
+      const existing = embedInfoRef.current;
+      if (isEmbedTokenFresh(existing)) {
+        preloadOnStepSdk(existing.appOrigin);
+        return existing;
+      }
+      const cached = readCachedEmbedToken();
+      if (isEmbedTokenFresh(cached)) {
+        preloadOnStepSdk(cached.appOrigin);
+        embedInfoRef.current = cached;
+        setEmbedInfo(cached);
+        return cached;
+      }
+      if (!embedFetchRef.current) {
+        embedFetchRef.current = fetchEmbedToken()
+          .then((res) => {
+            embedInfoRef.current = res;
+            setEmbedInfo(res);
+            if (isEmbedTokenFresh(res)) {
+              writeCachedEmbedToken(res);
+              preloadOnStepSdk(res.appOrigin);
+            }
+            return res;
+          })
+          .catch((): EmbedTokenResponse => {
+            const fallback: EmbedTokenResponse = { enabled: false };
+            embedInfoRef.current = fallback;
+            setEmbedInfo(fallback);
+            return fallback;
+          })
+          .finally(() => {
+            embedFetchRef.current = null;
+          });
+      }
+      return embedFetchRef.current;
+    }, []);
+
   const openPollSession = useCallback(
-    async (pollId: string) => {
+    async (pollId: string, opts?: { firstVisit?: boolean }) => {
+      const sessionReqId = (sessionReqRef.current += 1);
+      const resultsReqId = (resultsReqRef.current += 1);
       setBusy(true);
       setError(null);
-      setResults(null);
+      setResults(resultsCacheRef.current.get(pollId) ?? null);
       setDraftBallot(null);
       setVoteModalOpen(false);
       setFeedDrawerOpen(false);
       setCommentDraftFromAgent(null);
       setDraft("");
       setShowAddOption(false);
+      setIsFirstVisit(Boolean(opts?.firstVisit));
       setActivePollId(pollId);
       setView("poll");
       void loadComments(pollId, "balanced");
+      void fetchResults(pollId)
+        .then((res) => {
+          resultsCacheRef.current.set(pollId, res.results);
+          if (resultsReqRef.current === resultsReqId) {
+            setResults(res.results);
+          }
+        })
+        .catch(() => {
+          // Results graphic is best-effort on load.
+        });
       try {
-        const { session: created } = await startSession(pollId);
+        const [{ session: created }, tokenRes] = await Promise.all([
+          startSession(pollId),
+          ensureEmbedToken(),
+        ]);
+        if (sessionReqRef.current !== sessionReqId) return;
         setSession(created);
-        const tokenRes = await fetchEmbedToken().catch(
-          (): EmbedTokenResponse => ({ enabled: false }),
-        );
-        setEmbedInfo(tokenRes);
-        if (tokenRes.enabled && tokenRes.embedToken && tokenRes.appOrigin) {
+        if (isEmbedTokenFresh(tokenRes)) {
           setChatMode("embed");
         } else {
           setChatMode("builtin");
         }
       } catch (err) {
+        if (sessionReqRef.current !== sessionReqId) return;
         setSession(null);
         setError(
           err instanceof Error ? err.message : "Could not start poll chat.",
         );
       } finally {
-        setBusy(false);
+        if (sessionReqRef.current === sessionReqId) {
+          setBusy(false);
+        }
       }
     },
-    [loadComments],
+    [ensureEmbedToken, loadComments],
   );
 
   const loadInitialPolls = useCallback(async () => {
     setLoading(true);
     setError(null);
+    const tokenPromise = ensureEmbedToken();
     try {
-      const { polls: loaded } = await fetchPolls();
+      const data = await fetchPolls();
+      const loaded = Array.isArray(data?.polls) ? data.polls : [];
       setPolls(loaded);
+      const trending = pickTrendingPoll(loaded);
+      if (trending) {
+        const firstVisit = Boolean(initialFirstVisitRef.current);
+        if (firstVisit) markSeenIntro();
+        await tokenPromise;
+        void openPollSession(trending.id, { firstVisit });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load polls.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [ensureEmbedToken, openPollSession]);
+
+  useEffect(() => {
+    if (embedInfo?.enabled && embedInfo.appOrigin) {
+      preloadOnStepSdk(embedInfo.appOrigin);
+    }
+  }, [embedInfo?.enabled, embedInfo?.appOrigin]);
 
   useEffect(() => {
     void loadInitialPolls();
@@ -334,6 +518,9 @@ export function App() {
       const res = await confirmProposal(session.id, action);
       setSession(res.session);
       setResults(res.results);
+      if (res.results && activePollId) {
+        resultsCacheRef.current.set(activePollId, res.results);
+      }
       if (res.themes && activePollId) {
         updatePollThemes(activePollId, res.themes, res.results?.totalVotes);
       }
@@ -410,6 +597,9 @@ export function App() {
       const res = await submitBallot(session.id, pairs);
       setSession(res.session);
       setResults(res.results);
+      if (activePollId) {
+        resultsCacheRef.current.set(activePollId, res.results);
+      }
       setDraftBallot(null);
       if (res.themes && activePollId) {
         updatePollThemes(activePollId, res.themes, res.results.totalVotes);
@@ -429,6 +619,7 @@ export function App() {
     if (!activePollId) return null;
     try {
       const res = await fetchResults(activePollId);
+      resultsCacheRef.current.set(activePollId, res.results);
       setResults(res.results);
       return res.results;
     } catch {
@@ -451,6 +642,7 @@ export function App() {
         activePollId,
         commentId,
       );
+      commentsCacheRef.current.delete(activePollId);
       setComments((prev) =>
         prev.map((c) => (c.id === comment.id ? comment : c)),
       );
@@ -477,6 +669,7 @@ export function App() {
     if (!activePollId) return { ok: false, error: "No active poll" };
     try {
       const { comment } = await postComment(activePollId, input);
+      commentsCacheRef.current.delete(activePollId);
       setComments((prev) => [comment, ...prev]);
       setCommentDraftFromAgent(null);
       return { ok: true };
@@ -586,77 +779,25 @@ export function App() {
     );
   }
 
-  if (view === "home") {
-    const query = searchQuery.trim().toLowerCase();
-    const filtered = query
-      ? polls.filter(
-          (p) =>
-            p.title.toLowerCase().includes(query) ||
-            p.prompt.toLowerCase().includes(query) ||
-            p.themes.some((t) => t.label.toLowerCase().includes(query)),
-        )
-      : polls;
+  const embedReady = isEmbedTokenFresh(embedInfo);
+  const pollForEmbed = activePoll ?? polls[0] ?? null;
+  const showHome = view === "home";
+  const showEmbedPane = !showHome && chatMode === "embed" && embedReady;
+  const activeReference = activePoll ? getPollReference(activePoll) : null;
+  const matchedResults =
+    results && activePoll && results.pollId === activePoll.id ? results : null;
+  const briefCounts = matchedResults?.counts?.slice(0, 3) ?? [];
+  const briefTotal = matchedResults?.totalVotes ?? 0;
 
-    return (
-      <main className="home-shell">
-        <header className="home-header">
-          <div>
-            <h1 className="brand">Poll Agent</h1>
-            <p className="home-subtitle">
-              Pick an open poll and share your view in your own words.
-            </p>
-          </div>
-          <input
-            type="search"
-            className="search-input"
-            aria-label="Search open polls"
-            placeholder="Search polls…"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-        </header>
-
-        {filtered.length === 0 ? (
-          <div className="state-panel">
-            <p>No polls match &ldquo;{searchQuery}&rdquo;.</p>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setSearchQuery("")}
-            >
-              Clear search
-            </button>
-          </div>
-        ) : (
-          <section className="poll-grid" aria-label="Open polls">
-            {filtered.map((poll) => (
-              <button
-                key={poll.id}
-                type="button"
-                className="poll-card"
-                onClick={() => void openPollSession(poll.id)}
-              >
-                <h2 className="poll-card-title">{poll.title}</h2>
-                <p className="poll-card-prompt">{poll.prompt}</p>
-                <div className="poll-card-chips">
-                  {poll.themes.slice(0, 3).map((theme) => (
-                    <span key={theme.optionId} className="theme-chip">
-                      {theme.label}
-                    </span>
-                  ))}
-                </div>
-                <span className="poll-card-meta">
-                  {poll.totalVotes ?? 0}{" "}
-                  {(poll.totalVotes ?? 0) === 1 ? "vote" : "votes"} ·{" "}
-                  {poll.optionCount} options →
-                </span>
-              </button>
-            ))}
-          </section>
-        )}
-      </main>
-    );
-  }
+  const query = searchQuery.trim().toLowerCase();
+  const filteredPolls = query
+    ? polls.filter(
+        (p) =>
+          p.title.toLowerCase().includes(query) ||
+          p.prompt.toLowerCase().includes(query) ||
+          p.themes.some((t) => t.label.toLowerCase().includes(query)),
+      )
+    : polls;
 
   const inputDisabled =
     busy ||
@@ -680,7 +821,67 @@ export function App() {
 
   return (
     <div className="layout">
-      <main className="chat-pane">
+      {showHome && (
+        <main className="home-shell">
+          <header className="home-header">
+            <div>
+              <h1 className="brand">Poll Agent</h1>
+              <p className="home-subtitle">
+                Pick an open poll and share your view in your own words.
+              </p>
+            </div>
+            <input
+              type="search"
+              className="search-input"
+              aria-label="Search open polls"
+              placeholder="Search polls…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </header>
+
+          {filteredPolls.length === 0 ? (
+            <div className="state-panel">
+              <p>No polls match &ldquo;{searchQuery}&rdquo;.</p>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setSearchQuery("")}
+              >
+                Clear search
+              </button>
+            </div>
+          ) : (
+            <section className="poll-grid" aria-label="Open polls">
+              {filteredPolls.map((poll) => (
+                <button
+                  key={poll.id}
+                  type="button"
+                  className="poll-card"
+                  onClick={() => void openPollSession(poll.id)}
+                >
+                  <h2 className="poll-card-title">{poll.title}</h2>
+                  <p className="poll-card-prompt">{poll.prompt}</p>
+                  <div className="poll-card-chips">
+                    {poll.themes.slice(0, 3).map((theme) => (
+                      <span key={theme.optionId} className="theme-chip">
+                        {theme.label}
+                      </span>
+                    ))}
+                  </div>
+                  <span className="poll-card-meta">
+                    {poll.totalVotes ?? 0}{" "}
+                    {(poll.totalVotes ?? 0) === 1 ? "vote" : "votes"} ·{" "}
+                    {poll.optionCount} options →
+                  </span>
+                </button>
+              ))}
+            </section>
+          )}
+        </main>
+      )}
+
+      <main className="chat-pane" hidden={showHome}>
         <header className="chat-header">
           <div className="header-left">
             <button
@@ -721,32 +922,30 @@ export function App() {
                 {session?.state === "recorded" ? "Vote / Results" : "Vote"}
               </button>
             )}
-            {embedInfo?.enabled &&
-              embedInfo.embedToken &&
-              embedInfo.appOrigin && (
-                <div
-                  className="mode-switch"
-                  role="group"
-                  aria-label="Chat engine mode"
+            {embedReady && (
+              <div
+                className="mode-switch"
+                role="group"
+                aria-label="Chat engine mode"
+              >
+                <button
+                  type="button"
+                  className={`mode-pill${chatMode === "embed" ? " active" : ""}`}
+                  aria-pressed={chatMode === "embed"}
+                  onClick={() => setChatMode("embed")}
                 >
-                  <button
-                    type="button"
-                    className={`mode-pill${chatMode === "embed" ? " active" : ""}`}
-                    aria-pressed={chatMode === "embed"}
-                    onClick={() => setChatMode("embed")}
-                  >
-                    LL-Lamb Chat
-                  </button>
-                  <button
-                    type="button"
-                    className={`mode-pill${chatMode === "builtin" ? " active" : ""}`}
-                    aria-pressed={chatMode === "builtin"}
-                    onClick={() => setChatMode("builtin")}
-                  >
-                    Built-in Chat
-                  </button>
-                </div>
-              )}
+                  LL-Lamb Chat
+                </button>
+                <button
+                  type="button"
+                  className={`mode-pill${chatMode === "builtin" ? " active" : ""}`}
+                  aria-pressed={chatMode === "builtin"}
+                  onClick={() => setChatMode("builtin")}
+                >
+                  Built-in Chat
+                </button>
+              </div>
+            )}
             {session && chatMode === "builtin" && (
               <span className="turn-pill">
                 {session.turnCount} / {session.maxTurns} messages
@@ -764,6 +963,54 @@ export function App() {
             )}
           </div>
         </header>
+
+        {activePoll && activeReference && (
+          <section
+            className="poll-brief-strip"
+            aria-label="Poll snapshot and reference"
+          >
+            <div className="poll-brief-bars">
+              {briefCounts.length > 0
+                ? briefCounts.map((row) => {
+                    const pct =
+                      briefTotal > 0
+                        ? Math.round((row.count / briefTotal) * 100)
+                        : 0;
+                    return (
+                      <div key={row.optionId} className="poll-brief-bar-item">
+                        <span className="poll-brief-bar-label">
+                          {row.label}
+                        </span>
+                        <span
+                          className="poll-brief-bar-track"
+                          aria-hidden="true"
+                        >
+                          <span
+                            className="poll-brief-bar-fill"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </span>
+                        <span className="poll-brief-bar-pct">{pct}%</span>
+                      </div>
+                    );
+                  })
+                : activePoll.themes.slice(0, 3).map((theme) => (
+                    <span key={theme.optionId} className="theme-chip">
+                      {theme.label}
+                    </span>
+                  ))}
+            </div>
+            <a
+              className="poll-ref-link"
+              href={activeReference.url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Learn more: {activeReference.label}{" "}
+              <span aria-hidden="true">↗</span>
+            </a>
+          </section>
+        )}
 
         {error && !voteModalOpen && (
           <div className="error-banner" role="alert">
@@ -790,31 +1037,51 @@ export function App() {
           </div>
         )}
 
-        {activePoll && (
+        {(activePoll || embedReady) && (
           <div className="poll-workspace">
             <div className="ai-column">
-              {chatMode === "embed" &&
-              embedInfo?.enabled &&
-              embedInfo.embedToken &&
-              embedInfo.appOrigin ? (
-                <EmbedChatPane
-                  poll={activePoll}
-                  embedToken={embedInfo.embedToken}
-                  appOrigin={embedInfo.appOrigin}
-                  onSelectOption={handleSelectTrending}
-                  onProposeBallot={handleBridgeProposeBallot}
-                  onGetResults={handleGetResults}
-                  onGetComments={handleBridgeGetComments}
-                  onProposeComment={handleBridgeProposeComment}
-                  onAddAndSelectOption={handleBridgeAddAndSelect}
-                />
-              ) : (
+              {embedReady &&
+                embedInfo?.embedToken &&
+                embedInfo.appOrigin &&
+                pollForEmbed && (
+                  <EmbedChatPane
+                    poll={pollForEmbed}
+                    embedToken={embedInfo.embedToken}
+                    appOrigin={embedInfo.appOrigin}
+                    results={results}
+                    comments={comments}
+                    isFirstVisit={isFirstVisit}
+                    hidden={!showEmbedPane}
+                    onAuthError={() => {
+                      clearCachedEmbedToken();
+                      embedInfoRef.current = null;
+                      setEmbedInfo(null);
+                      void ensureEmbedToken();
+                    }}
+                    onSelectOption={handleSelectTrending}
+                    onProposeBallot={handleBridgeProposeBallot}
+                    onGetResults={handleGetResults}
+                    onGetComments={handleBridgeGetComments}
+                    onProposeComment={handleBridgeProposeComment}
+                    onAddAndSelectOption={handleBridgeAddAndSelect}
+                  />
+                )}
+              {!showEmbedPane && activePoll && (
                 <div className="builtin-chat-card">
                   <section
                     className="messages"
                     aria-label="Poll conversation"
                     aria-live="polite"
                   >
+                    {isFirstVisit && (
+                      <div className="bubble assistant">
+                        <div>
+                          Welcome to Online Democracy Commons! Neighbors use
+                          this space to discuss local ideas and vote together.
+                          Share your view below or click Vote anytime.
+                        </div>
+                      </div>
+                    )}
                     {session?.messages.map((msg, idx) => (
                       <div
                         key={`${msg.role}-${idx}`}
