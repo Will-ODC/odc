@@ -271,80 +271,6 @@ body {
   font-weight: 700;
 }
 
-.add-option-box {
-  margin-top: 10px;
-  padding: 0 2px;
-}
-
-.add-option-trigger {
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-md);
-  padding: 8px 10px;
-  font: inherit;
-  font-size: 0.8rem;
-  font-weight: 500;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition:
-    background var(--ease),
-    border-color var(--ease),
-    color var(--ease);
-}
-
-.add-option-trigger:hover:not(:disabled) {
-  background: var(--surface);
-  border-color: var(--accent-border);
-  color: var(--accent);
-}
-
-.add-option-trigger:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.add-option-form {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  box-shadow: var(--shadow-xs);
-}
-
-.add-option-input {
-  width: 100%;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 7px 9px;
-  font: inherit;
-  font-size: 0.82rem;
-  background: var(--bg);
-  color: var(--text);
-  transition:
-    border-color var(--ease),
-    background var(--ease),
-    box-shadow var(--ease);
-}
-
-.add-option-input:focus {
-  background: var(--surface);
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-ring);
-  outline: none;
-}
-
-.add-option-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 2px;
-}
-
 /* ── Sidebar Footer (Poll Switcher) ───────────────────────────────── */
 
 .sidebar-footer {
@@ -747,10 +673,6 @@ body {
   overflow: hidden;
 }
 
-.add-option-inline {
-  margin-top: -4px;
-}
-
 .conversation-section {
   display: flex;
   flex-direction: column;
@@ -1056,53 +978,6 @@ body {
   outline-offset: 2px;
 }
 
-/* ── Native Vote Selector Popup Modal ─────────────────────────────── */
-
-.vote-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-  background: var(--backdrop);
-}
-
-.vote-modal {
-  width: 100%;
-  max-width: 460px;
-  max-height: 85dvh;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 18px;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-elevated);
-}
-
-.vote-modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.vote-modal-title {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
-}
-
-.vote-modal .vote-panel {
-  border: 0;
-  padding: 0;
-  border-radius: 0;
-}
-
 .chat-pane[hidden],
 .embed-shell[hidden],
 .ai-column > .embed-shell[hidden] {
@@ -1133,119 +1008,6 @@ body {
   flex: 1;
   min-height: 320px;
   width: 100%;
-}
-
-.vote-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  overflow-y: auto;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 16px;
-}
-
-.vote-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.method-tag {
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--text-muted);
-  background: var(--surface-muted);
-  padding: 2px 8px;
-  border-radius: 999px;
-}
-
-.ballot-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ballot-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  min-height: 44px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: 0.88rem;
-  text-align: left;
-  cursor: pointer;
-}
-
-.ballot-option:hover:not(:disabled) {
-  background: var(--surface-hover);
-  border-color: var(--border-strong);
-}
-
-.ballot-option.selected {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.ballot-badge {
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: var(--accent);
-}
-
-.score-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 6px 0;
-}
-
-.score-label {
-  font-size: 0.86rem;
-  font-weight: 500;
-}
-
-.score-scale {
-  display: flex;
-  gap: 6px;
-}
-
-.score-btn {
-  flex: 1;
-  min-height: 44px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.score-btn.selected {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.ballot-submit {
-  margin-top: 6px;
-  width: 100%;
-}
-
-.ballot-option:focus-visible,
-.score-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 /* ── Built-in Chat Stream & Floating Composer ─────────────────────── */
@@ -1304,31 +1066,12 @@ body {
   font-weight: 600;
 }
 
-.confirm-card,
-.results-card {
-  align-self: flex-start;
-  width: 100%;
-  max-width: 540px;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  padding: 16px 18px;
-  box-shadow: var(--shadow-card);
-}
-
 .card-eyebrow {
   font-size: 0.72rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--accent);
-  margin: 0 0 6px;
-}
-
-.card-choice {
-  font-size: 1.02rem;
-  font-weight: 650;
-  letter-spacing: -0.015em;
   margin: 0 0 6px;
 }
 
@@ -1396,89 +1139,12 @@ body {
 .back-link:focus-visible,
 .ghost-btn:focus-visible,
 .theme-item:focus-visible,
-.add-option-trigger:focus-visible,
 .poll-item:focus-visible,
 .poll-card:focus-visible,
 .mode-pill:focus-visible,
-.btn:focus-visible,
-.result-row-selectable:focus-visible {
+.btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-/* ── Live Results ─────────────────────────────────────────────────── */
-
-.your-vote-tag {
-  display: inline-block;
-  margin-left: 8px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 0.71rem;
-  font-weight: 600;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.result-row {
-  display: block;
-  width: calc(100% + 16px);
-  padding: 6px 8px;
-  margin: 0 -8px 4px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-}
-
-.result-row-selectable {
-  cursor: pointer;
-  transition:
-    background var(--ease),
-    border-color var(--ease);
-}
-
-.result-row-selectable:hover:not(:disabled) {
-  background: var(--surface-hover);
-  border-color: var(--border);
-}
-
-.result-row-selectable:disabled {
-  cursor: default;
-  opacity: 0.65;
-}
-
-.result-meta {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.85rem;
-  margin-bottom: 5px;
-}
-
-.result-meta-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
-
-.result-bar-track {
-  display: block;
-  height: 6px;
-  background: var(--surface-muted);
-  border-radius: 999px;
-  overflow: hidden;
-}
-
-.result-bar-fill {
-  display: block;
-  height: 100%;
-  background: var(--accent);
-  border-radius: 999px;
 }
 
 /* ── Floating Composer ────────────────────────────────────────────── */
@@ -1609,8 +1275,7 @@ body {
   .poll-item,
   .theme-item,
   .back-link,
-  .ghost-btn,
-  .add-option-trigger {
+  .ghost-btn {
     min-height: 44px;
   }
 
@@ -1649,15 +1314,12 @@ body {
   .ghost-btn,
   .theme-item,
   .theme-chevron,
-  .add-option-trigger,
-  .add-option-input,
   .poll-item,
   .poll-card,
   .search-input,
   .mode-pill,
   .btn,
   .feed-poll-card.switchable,
-  .result-row-selectable,
   .composer-box {
     transition: none;
   }
