@@ -28,7 +28,7 @@
   one muted slate for every other option, values always written as text, and
   "You" always carries a label and a check mark, never colour alone.
   Self-contained: no external fonts or scripts. The small script at the
-  bottom only replays animations and makes toggles clickable; the page reads
+  bottom only steps the ranked rounds, plays the celebration again and makes toggles clickable; the page reads
   fully with scripts off. All people, numbers, articles and sources are fake.
   Animation respects prefers-reduced-motion.
 -->
@@ -205,22 +205,25 @@
   .stepper { display: flex; gap: 4px; padding: 3px; background: var(--surface-muted); border-radius: var(--radius-sm); margin-bottom: 12px; }
   .stepper button { flex: 1; border: 0; background: transparent; border-radius: 6px; padding: 6px 4px; font-size: 0.8rem; font-weight: 600; color: var(--text-muted); min-height: 32px; }
   .stepper button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-xs); }
+  .bars-label { font-size: 0.75rem; font-weight: 600; color: var(--text-subtle); margin: 0 0 8px; }
+  .spread-row + .spread-row { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+  .spread-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 0.88rem; margin-bottom: 8px; }
+  .spread-head .me-txt { font-size: 0.8rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .spread-head .me-txt b { color: var(--accent); }
+  .spread { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; max-width: 320px; }
+  .spread .col { display: grid; grid-template-rows: auto 48px auto; justify-items: center; gap: 3px; }
+  .spread .n { font-size: 0.72rem; color: var(--text-muted); font-variant-numeric: tabular-nums; align-self: end; }
+  .spread .well { width: 100%; height: 48px; display: flex; align-items: flex-end; border-bottom: 1px solid var(--border-strong); }
+  .spread .bar { width: 100%; height: var(--h); background: var(--chart-other); border-radius: 4px 4px 0 0; transform-origin: bottom; }
+  .spread .k { font-size: 0.72rem; color: var(--text-subtle); }
+  .spread .mine .bar { background: var(--chart-you); }
+  .spread .mine .n, .spread .mine .k { color: var(--accent); font-weight: 700; }
+  .animate .spread .bar { animation: growy 800ms cubic-bezier(0.2, 0, 0, 1) both; }
+  @keyframes growy { from { transform: scaleY(0); } to { transform: scaleY(1); } }
   .round-note { font-size: 0.82rem; color: var(--text-muted); margin: 0 0 12px; min-height: 2.4em; }
   .out .nm { color: var(--text-subtle); text-decoration: line-through; }
   .out .fill { width: 0; }
 
-  .avg-row { display: grid; gap: 6px; }
-  .avg-row + .avg-row { margin-top: 14px; }
-  .avg-track { position: relative; height: 12px; background: var(--chart-track); border-radius: 4px; }
-  .avg-track .fill { position: absolute; inset: 0 auto 0 0; background: var(--chart-other); }
-  .avg-track .me { position: absolute; top: -4px; bottom: -4px; width: 4px; margin-left: -2px; background: var(--chart-you); border-radius: 2px; box-shadow: 0 0 0 2px var(--surface); }
-  .dist { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; align-items: end; height: 26px; max-width: 220px; }
-  .dist span { background: var(--chart-other); border-radius: 2px 2px 0 0; height: var(--h); opacity: 0.6; }
-  .dist span.mine { background: var(--chart-you); opacity: 1; }
-  .dist-axis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; max-width: 220px; font-size: 0.66rem; color: var(--text-subtle); text-align: center; }
-  .dist-axis .mine { color: var(--accent); font-weight: 700; }
-  .avg-meta > div { flex: 1 1 160px; max-width: 220px; }
-  .avg-meta { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
 
   /* Loading / empty / error */
   .skel { background: linear-gradient(90deg, var(--surface-muted) 25%, #e7ebf1 50%, var(--surface-muted) 75%); background-size: 200% 100%; border-radius: 6px; animation: shimmer 1.4s infinite; }
@@ -288,8 +291,8 @@
   @keyframes pop { from { transform: scale(0.4); opacity: 0; } to { transform: none; opacity: 1; } }
 
   /* ── Phone frames ────────────────────────────────────────────────── */
-  .phones { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
-  .phone { width: min(390px, 100%); border: 1px solid var(--border-strong); border-radius: 28px; background: var(--bg); overflow: hidden; box-shadow: var(--shadow-card); }
+  .phones { display: grid; gap: 24px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); align-items: start; }
+  .phone { width: 100%; max-width: 390px; border: 1px solid var(--border-strong); border-radius: 28px; background: var(--bg); overflow: hidden; box-shadow: var(--shadow-card); }
   .phone-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 52px; padding: 0 16px; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 0.86rem; font-weight: 600; }
   .phone-bar .dots li { width: 8px; height: 8px; }
   .phone-bar .dots li.now { width: 16px; }
@@ -360,15 +363,14 @@
         <p class="cap">Wording A</p>
         <article class="card" aria-label="Hello">
           <span class="wave"><svg width="18" height="18" aria-hidden="true"><use href="#i-wave"/></svg></span>
-          <p class="hello"><b>Hi.</b> Answer quick polls about your area, then see what others picked.</p>
+          <p class="hello">Hi. Answer a few quick polls, then see what others picked.</p>
         </article>
       </div>
       <div>
         <p class="cap">Wording B</p>
         <article class="card" aria-label="Hello">
           <span class="wave"><svg width="18" height="18" aria-hidden="true"><use href="#i-wave"/></svg></span>
-          <p class="hello"><b>Welcome.</b> Six short polls about your area.</p>
-          <p class="hello-sub">Tap an answer, then see how other voters chose.</p>
+          <p class="hello">Here are a few short polls. Pick an answer to see the results.</p>
         </article>
       </div>
       <div>
@@ -413,7 +415,7 @@
             <button class="choice" role="checkbox" aria-checked="false"><span class="mark square"></span><span class="lbl"><b>In-person only</b></span></button>
             <button class="choice" role="checkbox" aria-checked="true"><span class="mark square"><svg width="12" height="12" aria-hidden="true"><use href="#i-check"/></svg></span><span class="lbl"><b>In-person + Zoom</b></span></button>
             <button class="choice" role="checkbox" aria-checked="true"><span class="mark square"><svg width="12" height="12" aria-hidden="true"><use href="#i-check"/></svg></span><span class="lbl"><b>Async online forum</b></span></button>
-            <button class="choice other" role="checkbox" aria-checked="false"><span class="mark round"></span><span class="lbl"><b>Other / Unsure</b><span>Picking this clears the others.</span></span></button>
+            <button class="choice other" role="checkbox" aria-checked="false"><span class="mark round"></span><span class="lbl"><b>Other / Unsure</b><span>Picking this clears the others</span></span></button>
             <div class="add-open">
               <label for="add1">Your option</label>
               <input id="add1" class="field" value="Rotate between neighborhoods">
@@ -435,14 +437,14 @@
           <div class="choices" role="group" aria-labelledby="q-rank">
             <button class="choice" aria-pressed="true"><span class="mark round">1</span><span class="lbl"><b>More frequent buses</b><span>Your 1st choice</span></span></button>
             <button class="choice" aria-pressed="true"><span class="mark round">2</span><span class="lbl"><b>Protected bike lanes</b><span>Your 2nd choice</span></span></button>
-            <button class="choice" aria-pressed="false"><span class="mark num">3</span><span class="lbl"><b>Downtown parking</b></span></button>
+            <button class="choice" aria-pressed="false"><span class="mark num">3</span><span class="lbl"><b>Downtown parking</b><span>Tap to make it 3rd</span></span></button>
             <button class="choice other" aria-pressed="false"><span class="mark round"></span><span class="lbl"><b>Other / Unsure</b><span>Picking this clears your ranking.</span></span></button>
             <button class="add-row"><svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg>Add an option</button>
           </div>
           <div class="lock"><button class="btn text small">Start over</button><button class="btn primary">Lock it in</button></div>
           <div class="ask"><button class="ask-btn"><svg width="16" height="16" aria-hidden="true"><use href="#i-chat"/></svg>Ask about this</button></div>
         </article>
-        <p class="note">You don't have to rank them all. Empty numbers (dashed) show the next number a tap would give.</p>
+        <p class="note">You don't have to rank them all. Each un-ranked row says which place a tap gives it ("Tap to make it 3rd"); the number updates as you tap.</p>
       </div>
 
       <!-- score -->
@@ -490,7 +492,7 @@
           <div class="lock"><span class="status">3 of 3 rated.</span><button class="btn primary">Lock it in</button></div>
           <div class="ask"><button class="ask-btn"><svg width="16" height="16" aria-hidden="true"><use href="#i-chat"/></svg>Ask about this</button></div>
         </article>
-        <p class="note">The ends of the scale and their words come from the poll's method settings (lowest and highest score), never fixed in the card. Faces spread from frown to smile across whatever range the poll sets.</p>
+        <p class="note">The numbers (here 1 to 5) come from the poll's method settings (lowest and highest score). The end words ("needs work", "great") come from the poll's own prompt. Neither is fixed in the card.</p>
       </div>
 
       <!-- other / unsure picked -->
@@ -504,7 +506,7 @@
             <button class="choice" role="checkbox" aria-checked="false"><span class="mark square"></span><span class="lbl"><b>In-person only</b></span></button>
             <button class="choice" role="checkbox" aria-checked="false"><span class="mark square"></span><span class="lbl"><b>In-person + Zoom</b></span></button>
             <button class="choice" role="checkbox" aria-checked="false"><span class="mark square"></span><span class="lbl"><b>Async online forum</b></span></button>
-            <button class="choice other" role="checkbox" aria-checked="true"><span class="mark round"><svg width="12" height="12" aria-hidden="true"><use href="#i-check"/></svg></span><span class="lbl"><b>Other / Unsure</b><span>Picking this clears the others.</span></span></button>
+            <button class="choice other" role="checkbox" aria-checked="true"><span class="mark round"><svg width="12" height="12" aria-hidden="true"><use href="#i-check"/></svg></span><span class="lbl"><b>Other / Unsure</b><span>Picking this clears the others</span></span></button>
           </div>
           <div class="lock"><span class="status">Not sure — that's fine.</span><button class="btn primary">Lock it in</button></div>
         </article>
@@ -521,6 +523,16 @@
       <div class="card">
         <p class="cap">Saving</p>
         <div class="lock" style="margin-top:0"><span class="status" style="display:inline-flex;gap:8px;align-items:center"><span class="spin" aria-hidden="true"></span>Saving your answer…</span><button class="btn primary" disabled>Lock it in</button></div>
+      </div>
+      <div class="card">
+        <p class="cap">Approval at its limit (poll allows 2)</p>
+        <div class="choices">
+          <button class="choice" role="checkbox" aria-checked="true"><span class="mark square"><svg width="12" height="12" aria-hidden="true"><use href="#i-check"/></svg></span><span class="lbl"><b>Richer vote charts in chat</b></span></button>
+          <button class="choice" role="checkbox" aria-checked="true"><span class="mark square"><svg width="12" height="12" aria-hidden="true"><use href="#i-check"/></svg></span><span class="lbl"><b>Short civic-education briefs</b></span></button>
+          <button class="choice" role="checkbox" aria-checked="false" aria-disabled="true" style="opacity:0.55"><span class="mark square"></span><span class="lbl"><b>Exportable public tally audits</b></span></button>
+          <button class="choice other" role="checkbox" aria-checked="false"><span class="mark round"></span><span class="lbl"><b>Other / Unsure</b><span>Picking this clears the others</span></span></button>
+        </div>
+        <div class="lock"><span class="status">2 of 2 picked. Untick one to pick another.</span><button class="btn primary">Lock it in</button></div>
       </div>
       <div class="card">
         <p class="cap">Could not save</p>
@@ -580,23 +592,23 @@
             <li title="Fenced dog park: 18% (38 voters)"><div class="bar-top"><span class="nm">Fenced dog park</span><span class="val">18%</span></div><div class="track"><div class="fill" style="--w:18%"></div></div></li>
             <li title="Other / Unsure: 9% (19 voters)"><div class="bar-top"><span class="nm">Other / Unsure</span><span class="val">9%</span></div><div class="track"><div class="fill" style="--w:9%"></div></div></li>
           </ul>
-          <div class="chart-foot"><span>Share of voters who answered.</span><span><button class="linkish" data-replay>Replay</button> · <button class="linkish">Change my answer</button></span></div>
+          <div class="chart-foot"><span>Share of voters who answered.</span><span><button class="linkish">Change my answer</button></span></div>
         </article>
       </div>
       <div>
-        <p class="cap">Single choice · wording B (your pick is not on top)</p>
+        <p class="cap">Single choice · wording B</p>
         <article class="card animate" aria-label="Results for Riverside Park Upgrade">
           <div class="eyebrow">Riverside Park Upgrade <span class="dot"></span> 212 answers</div>
-          <p class="line">You chose Fenced dog park. So did <em>18%</em> of voters.</p>
+          <p class="line">You picked Fenced dog park. So did <em>18%</em> of voters.</p>
           <ul class="bars">
             <li title="Night trail lighting: 40%"><div class="bar-top"><span class="nm">Night trail lighting</span><span class="val">40%</span></div><div class="track"><div class="fill" style="--w:40%"></div></div></li>
             <li title="New kids playground: 33%"><div class="bar-top"><span class="nm">New kids playground</span><span class="val">33%</span></div><div class="track"><div class="fill" style="--w:33%"></div></div></li>
             <li class="you" title="Fenced dog park: 18%. Your pick."><div class="bar-top"><span class="nm">Fenced dog park <span class="you-pill"><svg width="10" height="10" aria-hidden="true"><use href="#i-check"/></svg>You</span></span><span class="val">18%</span></div><div class="track"><div class="fill" style="--w:18%"></div></div></li>
             <li title="Other / Unsure: 9%"><div class="bar-top"><span class="nm">Other / Unsure</span><span class="val">9%</span></div><div class="track"><div class="fill" style="--w:9%"></div></div></li>
           </ul>
-          <div class="chart-foot"><span>Options stay in the same order as the question.</span><span><button class="linkish" data-replay>Replay</button></span></div>
+          <div class="chart-foot"><span>Reveal charts sort by share, highest first. The Question card always keeps the poll's own order.</span></div>
         </article>
-        <p class="note">More line wordings for builders: "You chose New kids playground, like 33% of voters." Every line with a number uses {share} as a whole percentage and says "voters". Score polls and "Other / Unsure" get the thanks line instead (below).</p>
+        <p class="note">Line bank (server copy, verbatim). With a share, single and approval polls only: "You're with {share} of voters on {option}." · "You picked {option}. So did {share} of voters." {share} is a whole percentage. Thanks lines, used for ranked and score polls and for an "Other / Unsure" answer: "Your vote is in." · "Thanks for taking part." · "Your answer is saved."</p>
       </div>
 
       <!-- approval -->
@@ -617,56 +629,53 @@
 
       <!-- ranked -->
       <div>
-        <p class="cap">Ranked: final round plus the elimination rounds</p>
+        <p class="cap">Ranked: final round plus the elimination rounds (thanks line)</p>
         <article class="card animate" aria-label="Results for Local Transit Priority" id="ranked">
           <div class="eyebrow">Local Transit Priority <span class="dot"></span> 176 answers</div>
-          <p class="line">Your 1st choice, More frequent buses, <em>won in the last round</em>.</p>
+          <p class="line">Your answer is saved.</p>
           <div class="stepper" role="group" aria-label="Counting rounds">
             <button aria-pressed="false" data-round="0">Round 1</button>
             <button aria-pressed="false" data-round="1">Round 2</button>
             <button aria-pressed="true" data-round="2">Final</button>
           </div>
-          <p class="round-note" aria-live="polite" data-note>Downtown parking was out, so its votes went to each person's next choice.</p>
+          <p class="round-note" aria-live="polite" data-note>Final: Downtown parking was knocked out. Its 23% moved to each ballot's next choice. More frequent buses has more than half.</p>
+          <p class="bars-label">Share of ballots still counting</p>
           <ul class="bars" data-bars>
-            <li class="you" data-v="38,41,54"><div class="bar-top"><span class="nm">More frequent buses <span class="you-pill"><svg width="10" height="10" aria-hidden="true"><use href="#i-check"/></svg>You · 1st</span></span><span class="val">54%</span></div><div class="track"><div class="fill" style="--w:54%"></div></div></li>
-            <li data-v="33,35,46"><div class="bar-top"><span class="nm">Protected bike lanes</span><span class="val">46%</span></div><div class="track"><div class="fill" style="--w:46%"></div></div></li>
-            <li class="out" data-v="21,24,0"><div class="bar-top"><span class="nm">Downtown parking</span><span class="val">out in round 2</span></div><div class="track"><div class="fill" style="--w:0%"></div></div></li>
-            <li class="out" data-v="8,0,0"><div class="bar-top"><span class="nm">Other / Unsure</span><span class="val">out in round 1</span></div><div class="track"><div class="fill" style="--w:0%"></div></div></li>
+            <li class="you" data-rounds="38|38%;41|41%;54|54%"><div class="bar-top"><span class="nm">More frequent buses <span class="you-pill"><svg width="10" height="10" aria-hidden="true"><use href="#i-check"/></svg>You · 1st</span></span><span class="val">54%</span></div><div class="track"><div class="fill" style="--w:54%"></div></div></li>
+            <li data-rounds="33|33%;36|36%;46|46%"><div class="bar-top"><span class="nm">Protected bike lanes</span><span class="val">46%</span></div><div class="track"><div class="fill" style="--w:46%"></div></div></li>
+            <li class="out" data-rounds="21|21%;23|23%;0|out · its 23% moved on"><div class="bar-top"><span class="nm">Downtown parking</span><span class="val">out · its 23% moved on</span></div><div class="track"><div class="fill" style="--w:0%"></div></div></li>
+            <li class="out" data-rounds="8|8%;0|out · its 8% left the count;0|out in round 1"><div class="bar-top"><span class="nm">Other / Unsure</span><span class="val">out in round 1</span></div><div class="track"><div class="fill" style="--w:0%"></div></div></li>
           </ul>
-          <div class="chart-foot"><span>Each round, the option with the fewest votes is out.</span></div>
+          <div class="chart-foot"><span>Each round, the option with the fewest ballots is knocked out. "Other / Unsure" ballots have no next choice, so they leave the count.</span></div>
         </article>
       </div>
 
       <!-- score -->
       <div>
-        <p class="cap">Score: averages with a spread strip (thanks line, no numbers)</p>
+        <p class="cap">Score: one spread chart per option (thanks line)</p>
         <article class="card animate" aria-label="Results for Neighborhood Amenities Check-In">
           <div class="eyebrow">Neighborhood Amenities Check-In <span class="dot"></span> 131 answers</div>
-          <p class="line">Thanks — your answer is in.</p>
-          <div class="avg-row" title="Parks and green space: average 4.1 out of 5. You gave 5.">
-            <div class="bar-top"><span class="nm"><b>Parks &amp; green space</b> <span class="you-pill">You gave 5</span></span><span class="val">avg 4.1</span></div>
-            <div class="avg-track"><div class="fill" style="width:77%"></div><span class="me" style="left:100%" aria-hidden="true"></span></div>
-            <div class="avg-meta"><div><div class="dist" aria-hidden="true"><span style="--h:6%"></span><span style="--h:10%"></span><span style="--h:22%"></span><span style="--h:70%"></span><span class="mine" style="--h:100%"></span></div><div class="dist-axis" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span class="mine">5</span></div></div><span class="note" style="margin:0">How voters rated it, 1 to 5</span></div>
+          <p class="line">Your vote is in.</p>
+          <div class="spread-row">
+            <div class="spread-head"><b>Parks &amp; green space</b><span class="me-txt"><b>You gave 5</b> · avg 4.2</span></div>
+            <div class="spread" role="img" aria-label="Parks and green space: 3 people gave 1, 6 people gave 2, 14 people gave 3, 45 people gave 4, 60 people gave 5. You gave 5, average 4.2."><div class="col"><span class="n">3</span><div class="well"><div class="bar" style="--h:5%"></div></div><span class="k">1</span></div><div class="col"><span class="n">6</span><div class="well"><div class="bar" style="--h:10%"></div></div><span class="k">2</span></div><div class="col"><span class="n">14</span><div class="well"><div class="bar" style="--h:23%"></div></div><span class="k">3</span></div><div class="col"><span class="n">45</span><div class="well"><div class="bar" style="--h:75%"></div></div><span class="k">4</span></div><div class="col mine"><span class="n">60</span><div class="well"><div class="bar" style="--h:100%"></div></div><span class="k">5</span></div></div>
           </div>
-          <div class="avg-row" title="Walking and bike trails: average 3.4 out of 5. You gave 4.">
-            <div class="bar-top"><span class="nm"><b>Walking &amp; bike trails</b> <span class="you-pill">You gave 4</span></span><span class="val">avg 3.4</span></div>
-            <div class="avg-track"><div class="fill" style="width:60%"></div><span class="me" style="left:75%" aria-hidden="true"></span></div>
-            <div class="avg-meta"><div><div class="dist" aria-hidden="true"><span style="--h:10%"></span><span style="--h:26%"></span><span style="--h:80%"></span><span class="mine" style="--h:100%"></span><span style="--h:45%"></span></div><div class="dist-axis" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span class="mine">4</span><span>5</span></div></div></div>
+          <div class="spread-row">
+            <div class="spread-head"><b>Walking &amp; bike trails</b><span class="me-txt"><b>You gave 4</b> · avg 3.5</span></div>
+            <div class="spread" role="img" aria-label="Walking and bike trails: 6 people gave 1, 14 people gave 2, 40 people gave 3, 52 people gave 4, 16 people gave 5. You gave 4, average 3.5."><div class="col"><span class="n">6</span><div class="well"><div class="bar" style="--h:12%"></div></div><span class="k">1</span></div><div class="col"><span class="n">14</span><div class="well"><div class="bar" style="--h:27%"></div></div><span class="k">2</span></div><div class="col"><span class="n">40</span><div class="well"><div class="bar" style="--h:77%"></div></div><span class="k">3</span></div><div class="col mine"><span class="n">52</span><div class="well"><div class="bar" style="--h:100%"></div></div><span class="k">4</span></div><div class="col"><span class="n">16</span><div class="well"><div class="bar" style="--h:31%"></div></div><span class="k">5</span></div></div>
           </div>
-          <div class="avg-row" title="Library and community rooms: average 2.8 out of 5. You gave 2.">
-            <div class="bar-top"><span class="nm"><b>Library &amp; community rooms</b> <span class="you-pill">You gave 2</span></span><span class="val">avg 2.8</span></div>
-            <div class="avg-track"><div class="fill" style="width:45%"></div><span class="me" style="left:25%" aria-hidden="true"></span></div>
-            <div class="avg-meta"><div><div class="dist" aria-hidden="true"><span style="--h:30%"></span><span class="mine" style="--h:70%"></span><span style="--h:100%"></span><span style="--h:55%"></span><span style="--h:24%"></span></div><div class="dist-axis" aria-hidden="true"><span>1</span><span class="mine">2</span><span>3</span><span>4</span><span>5</span></div></div></div>
+          <div class="spread-row">
+            <div class="spread-head"><b>Library &amp; community rooms</b><span class="me-txt"><b>You gave 2</b> · avg 2.7</span></div>
+            <div class="spread" role="img" aria-label="Library and community rooms: 18 people gave 1, 40 people gave 2, 38 people gave 3, 22 people gave 4, 10 people gave 5. You gave 2, average 2.7."><div class="col"><span class="n">18</span><div class="well"><div class="bar" style="--h:45%"></div></div><span class="k">1</span></div><div class="col mine"><span class="n">40</span><div class="well"><div class="bar" style="--h:100%"></div></div><span class="k">2</span></div><div class="col"><span class="n">38</span><div class="well"><div class="bar" style="--h:95%"></div></div><span class="k">3</span></div><div class="col"><span class="n">22</span><div class="well"><div class="bar" style="--h:55%"></div></div><span class="k">4</span></div><div class="col"><span class="n">10</span><div class="well"><div class="bar" style="--h:25%"></div></div><span class="k">5</span></div></div>
           </div>
-          <div class="chart-foot"><span>Grey bar: average, 1 at the left to 5 at the right. Blue tick: your score.</span></div>
-          <table class="sr-only"><caption>Average scores</caption><tr><th>Place</th><th>Average</th><th>You</th></tr><tr><td>Parks &amp; green space</td><td>4.1</td><td>5</td></tr><tr><td>Walking &amp; bike trails</td><td>3.4</td><td>4</td></tr><tr><td>Library &amp; community rooms</td><td>2.8</td><td>2</td></tr></table>
+          <div class="chart-foot"><span>How many voters gave each score, 1 to 5.</span><span>Other / Unsure: 3 not sure</span></div>
         </article>
       </div>
       <div>
-        <p class="cap">"Other / Unsure" chosen (thanks line, no numbers)</p>
+        <p class="cap">"Other / Unsure" chosen (thanks line)</p>
         <article class="card animate" aria-label="Results for Riverside Park Upgrade">
           <div class="eyebrow">Riverside Park Upgrade <span class="dot"></span> 212 answers</div>
-          <p class="line">Thanks — your answer is in.</p>
+          <p class="line">Thanks for taking part.</p>
           <ul class="bars">
             <li title="Night trail lighting: 40%"><div class="bar-top"><span class="nm">Night trail lighting</span><span class="val">40%</span></div><div class="track"><div class="fill" style="--w:40%"></div></div></li>
             <li title="New kids playground: 33%"><div class="bar-top"><span class="nm">New kids playground</span><span class="val">33%</span></div><div class="track"><div class="fill" style="--w:33%"></div></div></li>
@@ -810,6 +819,38 @@
         </article>
       </div>
     </div>
+
+    <p class="cap" style="margin-top:28px">Voices: loading, error, comment didn't post</p>
+    <div class="grid">
+      <article class="card" aria-label="Loading comments" aria-busy="true">
+        <p class="cap">Loading</p>
+        <div class="load-line"><span class="spin" aria-hidden="true"></span>Loading comments…</div>
+        <div class="cmt" style="margin-bottom:12px"><span class="av skel" aria-hidden="true"></span><div class="body"><div class="skel l" style="width:30%"></div><div class="skel l" style="width:85%"></div></div></div>
+        <div class="cmt"><span class="av skel" aria-hidden="true"></span><div class="body"><div class="skel l" style="width:25%"></div><div class="skel l" style="width:70%"></div></div></div>
+      </article>
+      <article class="card" aria-label="Comments did not load">
+        <p class="cap">Error</p>
+        <div class="state err">
+          <span class="ico"><svg width="18" height="18" aria-hidden="true"><use href="#i-warn"/></svg></span>
+          <p><b>Comments didn't load.</b></p>
+          <p class="sub">Try again, or move on. Your answer is already saved.</p>
+          <div class="row" style="justify-content:center"><button class="btn primary small">Try again</button><button class="btn quiet small">Skip</button></div>
+        </div>
+      </article>
+      <article class="card" aria-label="Comment did not post">
+        <p class="cap">Comment didn't post</p>
+        <form class="compose" onsubmit="return false" style="border-top:0;padding-top:0">
+          <label class="lab" for="c3">Add your comment</label>
+          <textarea id="c3" class="field">Solar lights make sense here, the loop is busy at dusk.</textarea>
+          <div class="inline-err" role="alert" style="margin-top:0"><svg width="16" height="16" aria-hidden="true" style="flex:none;margin-top:2px"><use href="#i-warn"/></svg><span>Your comment didn't post. Try again.</span></div>
+          <div class="row between">
+            <button type="button" class="toggle" role="switch" aria-checked="true"><span class="sw" aria-hidden="true"></span>Post as Anonymous</button>
+            <button class="btn primary small">Try again</button>
+          </div>
+        </form>
+        <p class="note">The text stays in the box, so nothing is lost.</p>
+      </article>
+    </div>
   </section>
 
   <!-- ═════════════ 6 NEXT ═════════════ -->
@@ -823,7 +864,7 @@
           <div class="next-meta">
             <div class="row" style="gap:10px">
               <ul class="dots" aria-hidden="true"><li class="done"></li><li class="done"></li><li class="done"></li><li class="now"></li><li></li><li></li></ul>
-              <span class="count">3 of 6</span>
+              <span class="count">3 of 6 done</span>
             </div>
             <span class="streak"><svg width="14" height="14" aria-hidden="true" style="color:var(--accent)"><use href="#i-sun"/></svg>3 days in a row</span>
           </div>
@@ -842,9 +883,28 @@
           <p style="margin:0 0 6px;color:var(--text-muted);font-size:0.9rem">You answered 6 of 6. That's 3 days in a row.</p>
           <p style="margin:0 0 16px;color:var(--text-muted);font-size:0.9rem">New polls come in tomorrow.</p>
           <ul class="dots" aria-label="6 of 6 answered" style="justify-content:center;margin-bottom:16px"><li class="done"></li><li class="done"></li><li class="done"></li><li class="done"></li><li class="done"></li><li class="done"></li></ul>
-          <div class="row" style="justify-content:center"><button class="btn quiet small">See my answers</button><button class="btn text small" data-replay-done>Replay</button></div>
+          <div class="row" style="justify-content:center"><button class="btn quiet small">See my answers</button><button class="btn text small" data-replay-done>Play again</button></div>
         </article>
       </div>
+    </div>
+
+    <p class="cap" style="margin-top:28px">Next: loading, error</p>
+    <div class="grid">
+      <article class="card" aria-label="Loading next poll" aria-busy="true">
+        <p class="cap">Loading</p>
+        <div class="next-meta"><div class="skel l" style="width:40%;margin:0"></div><div class="skel l" style="width:28%;margin:0"></div></div>
+        <div class="load-line" style="margin-bottom:12px"><span class="spin" aria-hidden="true"></span>Finding your next poll…</div>
+        <button class="btn primary block" disabled>Next poll</button>
+      </article>
+      <article class="card" aria-label="Next poll did not load">
+        <p class="cap">Error</p>
+        <div class="state err">
+          <span class="ico"><svg width="18" height="18" aria-hidden="true"><use href="#i-warn"/></svg></span>
+          <p><b>The next poll didn't load.</b></p>
+          <p class="sub">Your answers so far are saved. Try again in a moment.</p>
+          <button class="btn primary small">Try again</button>
+        </div>
+      </article>
     </div>
   </section>
 
@@ -857,7 +917,7 @@
         <div class="phone" aria-label="Phone: first visit">
           <div class="phone-bar"><span>Poll Agent</span><ul class="dots" aria-label="1 of 6"><li class="now"></li><li></li><li></li><li></li><li></li><li></li></ul></div>
           <div class="phone-body">
-            <article class="card"><p class="hello"><b>Hi.</b> Answer quick polls about your area, then see what others picked.</p></article>
+            <article class="card"><p class="hello">Hi. Answer a few quick polls, then see what others picked.</p></article>
             <article class="card" aria-labelledby="pq">
               <div class="eyebrow">Poll 1 of 6</div>
               <h3 id="pq">What should we fund first at Riverside Park?</h3>
@@ -881,7 +941,7 @@
         <div class="phone" aria-label="Phone: after locking in">
           <div class="phone-bar"><span>Poll Agent</span><ul class="dots" aria-label="1 of 6"><li class="now"></li><li></li><li></li><li></li><li></li><li></li></ul></div>
           <div class="phone-body">
-            <div class="done-line"><span>You picked <b>Night trail lighting</b></span><button class="linkish">Change</button></div>
+            <div class="done-line"><span>You picked <b>Night trail lighting</b></span><button class="linkish">Change my answer</button></div>
             <article class="card animate" aria-label="Results">
               <p class="line">You're with <em>40%</em> of voters on Night trail lighting.</p>
               <ul class="bars">
@@ -919,7 +979,7 @@
               <div class="row"><button class="btn primary small">Accept</button><button class="btn quiet small">Dismiss</button></div>
             </article>
             <article class="card" aria-label="Next poll">
-              <div class="next-meta" style="margin-bottom:12px"><span class="count">1 of 6</span><span class="streak"><svg width="14" height="14" aria-hidden="true" style="color:var(--accent)"><use href="#i-sun"/></svg>3 days in a row</span></div>
+              <div class="next-meta" style="margin-bottom:12px"><span class="count">1 of 6 done</span><span class="streak"><svg width="14" height="14" aria-hidden="true" style="color:var(--accent)"><use href="#i-sun"/></svg>3 days in a row</span></div>
               <p class="up-next">Up next: <b>Monthly Community Meetings</b></p>
               <button class="btn primary block">Next poll</button>
             </article>
@@ -944,11 +1004,10 @@
       var k = done.querySelector(".check-big"); var m = k.cloneNode(true); k.replaceWith(m);
     });
     var notes = [
-      "Everyone's 1st choice is counted. Other / Unsure has the fewest, so it's out.",
-      "Downtown parking has the fewest now, so it's out. Its votes go to each person's next choice.",
-      "Downtown parking was out, so its votes went to each person's next choice."
+      "Round 1: every ballot's 1st choice. Other / Unsure has the fewest (8%), so it is knocked out.",
+      "Round 2: Other / Unsure was knocked out. Those 8% had no other choice, so they left the count. Downtown parking now has the fewest (23%).",
+      "Final: Downtown parking was knocked out. Its 23% moved to each ballot's next choice. More frequent buses has more than half."
     ];
-    var outAt = ["out in round 1", "out in round 2"];
     var ranked = document.getElementById("ranked");
     ranked.querySelectorAll("[data-round]").forEach(function (btn) {
       btn.addEventListener("click", function () {
@@ -956,12 +1015,11 @@
         ranked.querySelectorAll("[data-round]").forEach(function (b) { b.setAttribute("aria-pressed", String(b === btn)); });
         ranked.querySelector("[data-note]").textContent = notes[r];
         ranked.querySelectorAll("[data-bars] li").forEach(function (li) {
-          var v = Number(li.dataset.v.split(",")[r]);
-          var isOut = v === 0;
-          li.classList.toggle("out", isOut);
-          li.querySelector(".fill").style.setProperty("--w", v + "%");
-          var outRound = li.dataset.v.split(",").indexOf("0");
-          li.querySelector(".val").textContent = isOut ? outAt[outRound - 1] : v + "%";
+          var cell = li.dataset.rounds.split(";")[r].split("|");
+          var w = Number(cell[0]);
+          li.classList.toggle("out", w === 0);
+          li.querySelector(".fill").style.setProperty("--w", w + "%");
+          li.querySelector(".val").textContent = cell[1];
         });
         replay(ranked);
       });
