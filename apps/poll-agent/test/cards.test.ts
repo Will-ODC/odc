@@ -30,6 +30,7 @@ const CardsSchema = z.strictObject({
   copy: z.strictObject({
     hello: z.string().min(1),
     reveal: z.string().min(1),
+    thanks: z.string().min(1),
     next: z.string().min(1),
   }),
 });
@@ -115,19 +116,33 @@ describe("Poll cards HTTP API", () => {
 });
 
 describe("Card copy bank", () => {
-  it("has at least five distinct variants under 20 words for every slot", () => {
+  it("has at least five distinct variants under 20 words, counting each placeholder as six", () => {
     for (const [slot, variants] of Object.entries(CARD_COPY)) {
       assert.ok(new Set(variants).size >= 5, slot);
       for (const variant of variants) {
-        assert.ok(variant.trim().split(/\s+/).length < 20, variant);
+        const expanded = variant.replace(
+          /\{[^{}]+\}/g,
+          "one two three four five six",
+        );
+        assert.ok(expanded.trim().split(/\s+/).length < 20, variant);
       }
     }
   });
 
   it("leaves both reveal placeholders for the client", () => {
     for (const variant of CARD_COPY.reveal) {
-      assert.ok(variant.includes("{share}"), variant);
-      assert.ok(variant.includes("{option}"), variant);
+      const placeholders = variant.match(/\{[^{}]+\}/g) ?? [];
+      assert.deepEqual(placeholders.sort(), ["{option}", "{share}"], variant);
+    }
+  });
+
+  it("leaves hello, thanks, and next ready to display", () => {
+    for (const variant of [
+      ...CARD_COPY.hello,
+      ...CARD_COPY.thanks,
+      ...CARD_COPY.next,
+    ]) {
+      assert.doesNotMatch(variant, /[{}]/);
     }
   });
 });

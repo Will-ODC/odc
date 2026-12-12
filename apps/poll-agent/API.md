@@ -29,11 +29,23 @@ Supported `method` values (stored as `(optionId, value)` integer pairs per ADR-0
 Returns up to two relevant articles in order of relevance, a reference link,
 and one short line of copy for each card slot. Copy stays stable for the same
 poll and `poll_voter_id` cookie. Requests without a voter ID share the same
-copy for a given poll and leave the cookie unset. The client fills `{share}`
-and `{option}` in `copy.reveal`.
+copy for a given poll and leave the cookie unset.
+
+In `copy.reveal`, the client fills `{option}` with the label of the voter's
+single choice, first selected option on an approval ballot, or first-ranked
+option on a ranked ballot. For `{share}`, the client takes the matching
+option's `counts[].share` from the results and formats it as a whole
+percentage, such as `40%`. For ranked polls, the share counts first choices.
+
+The client uses `copy.thanks` in place of `copy.reveal` for score polls, when
+the voter chose `other` ("Other / Unsure"), or when the voter is the first to
+vote. This line has no placeholders. In the UI, `other` is an exclusive
+"not sure" choice that the voter selects on its own, outside the ranking or
+scoring controls.
+
 All responses set `Cache-Control: no-store`.
 
-- **200 OK:** `{ "pollId": string, "articles": [{ "id": string, "title": string, "source": string, "readTime": string, "summary": string, "body": string, "url"?: string }], "reference": { "label": string, "url": string, "note": string } | null, "copy": { "hello": string, "reveal": string, "next": string } }`. Returns `articles: []` or `reference: null` when that content is unavailable.
+- **200 OK:** `{ "pollId": string, "articles": [{ "id": string, "title": string, "source": string, "readTime": string, "summary": string, "body": string, "url"?: string }], "reference": { "label": string, "url": string, "note": string } | null, "copy": { "hello": string, "reveal": string, "thanks": string, "next": string } }`. Returns `articles: []` or `reference: null` when that content is unavailable.
 - **404 Not Found:** `{ "error": "Poll not found" }`.
 
 ### `POST /api/polls/:pollId/options`

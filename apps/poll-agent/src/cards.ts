@@ -25,12 +25,12 @@ const POLL_CARD_CONTENT: Record<
     articles: [
       {
         id: "art-park-budget",
-        title: "Riverside Park capital budget: what $180k covers",
+        title: "What $180k can pay for at Riverside Park",
         source: "Parks & Rec Brief",
         readTime: "2 min read",
         summary:
-          "Cost breakdown for solar trail lighting, splash-pad plumbing, and fenced dog-park turf before next month's allocation.",
-        body: "Solar LED trail lighting along the 1.2 km main loop is estimated at $68k with minimal annual upkeep. A fenced dog park runs $55k–$75k depending on drainage, while splash-pad resurfacing and water lines start near $110k. Phasing lighting alongside smaller turf upgrades is feasible within one cycle.",
+          "See what trail lights, splash pad repairs, and a fenced dog park could cost before next month's budget vote.",
+        body: "Solar-powered LED lights along the 1.2 km main trail loop would cost about $68k and need little work each year. A fenced dog park would cost $55k–$75k, depending on how well water drains. A new surface and water pipes for the splash pad would cost about $110k or more. The same budget could cover the lights and smaller fixes to grassy areas.",
       },
     ],
     reference: {
@@ -43,12 +43,12 @@ const POLL_CARD_CONTENT: Record<
     articles: [
       {
         id: "art-meeting-turnout",
-        title: "How hybrid town halls affected turnout last quarter",
+        title: "Who joined neighborhood meetings last quarter?",
         source: "Civic Participation Notes",
         readTime: "2 min read",
         summary:
-          "Evening hybrid sessions doubled attendance from parents and shift workers compared to weekday-only meetings.",
-        body: "Across four neighborhood meetings, adding an async comment window before live votes brought in 43% first-time participants. Captioning and a 48-hour summary recap reduced repeat questions during Q&A.",
+          "People could leave comments before live votes, and 43% of those who joined took part for the first time.",
+        body: "At four neighborhood meetings, people could leave comments before live votes. Of those who joined, 43% took part for the first time. Evening meetings people could join online or in person drew twice as many parents and shift workers as weekday-only meetings. With captions and a summary within 48 hours, people asked fewer repeat questions.",
       },
     ],
     reference: {
@@ -61,12 +61,12 @@ const POLL_CARD_CONTENT: Record<
     articles: [
       {
         id: "art-transit-corridor",
-        title: "East–West corridor ridership & bike-lane safety data",
+        title: "Bus trips and bike safety on the east–west route",
         source: "Mobility Working Group",
         readTime: "3 min read",
         summary:
-          "Peak bus headways slipped to 19 minutes on Oak Ave; protected intersections cut near-misses by 60% in pilot blocks.",
-        body: "Signal priority at six intersections would trim average bus trip times by 7 minutes without removing curb loading zones. Protected bike lanes on the school stretch remain the top safety request from families.",
+          "Buses at rush hour now come every 19 minutes on Oak Ave. Close calls fell by 60% on blocks where new crossings kept bikes apart from cars.",
+        body: "Giving buses a green light sooner at six intersections would make the average bus trip 7 minutes shorter and keep curbside loading spots in place. Bike lanes separated from traffic near the school are still what families ask for most to improve safety.",
       },
     ],
     reference: {
@@ -79,13 +79,12 @@ const POLL_CARD_CONTENT: Record<
     articles: [
       {
         id: "art-park-maintenance",
-        title:
-          "Seasonal maintenance log: benches, restrooms, and trail grading",
+        title: "Park upkeep for benches, restrooms, and trails",
         source: "Public Works Digest",
         readTime: "2 min read",
         summary:
-          "Restroom winterization and north-loop gravel regrading are scheduled; volunteer cleanup days resume in April.",
-        body: "Crews logged 142 service tickets across Riverside Park over the past six months, with lighting outages and drainage near the south bridge accounting for half of all reports.",
+          "Crews plan to get the restrooms ready for winter and level the gravel on the north loop. Volunteer cleanup days start again in April.",
+        body: "Crews logged 142 reports about upkeep at Riverside Park over the past six months. Lights that went out and problems with water draining near the south bridge made up half the reports.",
       },
     ],
     reference: {
@@ -102,7 +101,7 @@ const POLL_CARD_CONTENT: Record<
         source: "Poll Agent",
         readTime: "1 min read",
         summary:
-          "Different tools can help neighbors before, during, and after a vote.",
+          "Different tools can help people before, during, and after a vote.",
         body: "Short guides can help people understand the choices before they vote. Charts make results easier to read, and public records let people check how votes were counted. A project tracker can show what gets funded and when work starts.",
       },
     ],
@@ -127,30 +126,37 @@ const POLL_CARD_CONTENT: Record<
     reference: {
       label: "FairVote — Voting Methods",
       url: "https://fairvote.org/",
-      note: "Plain-language guides on fair voting and community rules.",
+      note: "Plain-language guides to different ways of voting.",
     },
   },
 };
 
 export const CARD_COPY = {
   hello: [
-    "Welcome to the poll. What do you think?",
-    "Glad you're here. Take a look at this poll.",
-    "Thanks for stopping by. Tell us what matters to you.",
-    "Welcome! Take a moment to read the question.",
-    "Hi there. We'd like to hear what you think.",
+    "Hi. Answer quick polls about your neighborhood, then see what others picked.",
+    "This site has short polls about local issues. Pick an answer to see the results.",
+    "These polls ask about your community. Vote to see how others answered.",
+    "Take a quick poll about a local issue, then see how others voted.",
+    "Welcome to the community polls. Answer a question to see the results.",
   ],
   reveal: [
-    "You're with {share} of neighbors on {option}.",
-    "{share} of voters chose {option}, just like you.",
-    "You chose {option}. So did {share} of voters.",
-    "Thanks for voting. {share} of voters picked {option}.",
-    "Here's how your choice did. {option} was picked by {share} of voters.",
+    "You're with {share} of voters on {option}.",
+    "{share} of voters also chose {option}.",
+    "You picked {option}. So did {share} of voters.",
+    "Like you, {share} of voters picked {option}.",
+    "{share} of voters share your pick, {option}.",
+  ],
+  thanks: [
+    "Thanks for voting.",
+    "Thanks for taking part.",
+    "Your vote is in.",
+    "Thanks for answering the poll.",
+    "Your vote counts.",
   ],
   next: [
     "Ready for the next poll?",
     "Take a look at the next poll.",
-    "See what else neighbors are voting on.",
+    "See what else people are voting on.",
     "On to the next question?",
     "Share your thoughts on the next poll.",
   ],
@@ -179,6 +185,7 @@ export function getPollCards(pollId: string, voterId: string) {
     copy: {
       hello: pickCopy(voterId, pollId, "hello"),
       reveal: pickCopy(voterId, pollId, "reveal"),
+      thanks: pickCopy(voterId, pollId, "thanks"),
       next: pickCopy(voterId, pollId, "next"),
     },
   };
