@@ -343,6 +343,12 @@ export const SEEDED_POLLS: Poll[] = [
         description: "Hours, programming, and bookable meeting space.",
         keywords: ["library", "books", "room", "rooms", "center", "hours"],
       },
+      {
+        id: "other",
+        label: "Other / Unsure",
+        description: "A different amenity or still undecided.",
+        keywords: ["other", "unsure", "neither", "none", "undecided"],
+      },
     ],
   },
   {
@@ -389,6 +395,12 @@ export const SEEDED_POLLS: Poll[] = [
           "Track whether winning ideas actually get funded and built.",
         keywords: ["track", "tracker", "follow", "funded", "progress"],
       },
+      {
+        id: "other",
+        label: "Other / Unsure",
+        description: "A different site feature or still undecided.",
+        keywords: ["other", "unsure", "neither", "none", "undecided"],
+      },
     ],
   },
   {
@@ -426,6 +438,12 @@ export const SEEDED_POLLS: Poll[] = [
         description:
           "A plain-language constitution revisited by voters every quarter.",
         keywords: ["charter", "constitution", "quarterly", "principles"],
+      },
+      {
+        id: "other",
+        label: "Other / Unsure",
+        description: "A different approach to the rules or still undecided.",
+        keywords: ["other", "unsure", "neither", "none", "undecided"],
       },
     ],
   },

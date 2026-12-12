@@ -24,6 +24,18 @@ trending themes ranked by popularity (`Q-002`, `Q-037`, ADR-0021).
 Supported `method` values (stored as `(optionId, value)` integer pairs per ADR-0021):
 `single`, `approval`, `ranked`, `score`.
 
+### `GET /api/polls/:pollId/cards`
+
+Returns up to two relevant articles in order of relevance, a reference link,
+and one short line of copy for each card slot. Copy stays stable for the same
+poll and `poll_voter_id` cookie. Requests without a voter ID share the same
+copy for a given poll and leave the cookie unset. The client fills `{share}`
+and `{option}` in `copy.reveal`.
+All responses set `Cache-Control: no-store`.
+
+- **200 OK:** `{ "pollId": string, "articles": [{ "id": string, "title": string, "source": string, "readTime": string, "summary": string, "body": string, "url"?: string }], "reference": { "label": string, "url": string, "note": string } | null, "copy": { "hello": string, "reveal": string, "next": string } }`. Returns `articles: []` or `reference: null` when that content is unavailable.
+- **404 Not Found:** `{ "error": "Poll not found" }`.
+
 ### `POST /api/polls/:pollId/options`
 
 Adds an arbitrary new option to a poll (`{ "label": string (2–80 chars), "description"?: string }`).

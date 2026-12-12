@@ -3,6 +3,61 @@ import { describe, it } from "node:test";
 import { InMemoryPollStore, MockLlmAdapter } from "../src/index.js";
 
 describe("InMemoryPollStore", () => {
+  it("offers Other / Unsure with the same keywords on every seeded poll", () => {
+    const store = new InMemoryPollStore();
+    for (const poll of store.listPolls()) {
+      const other = poll.options.find((option) => option.id === "other");
+      assert.ok(other, poll.id);
+      assert.equal(other.label, "Other / Unsure", poll.id);
+      assert.deepEqual(other.keywords, [
+        "other",
+        "unsure",
+        "neither",
+        "none",
+        "undecided",
+      ]);
+    }
+  });
+
+  it("accepts Other / Unsure in ranked, score, and capped approval ballots", () => {
+    const store = new InMemoryPollStore();
+    const transit = store.createSession("transit-priority", "voter-1");
+    const amenities = store.createSession("park-satisfaction", "voter-1");
+    const roadmap = store.createSession("site-roadmap", "voter-1");
+    assert.ok(transit && amenities && roadmap);
+
+    store.recordBallot(transit.id, [
+      { optionId: "bus-freq", value: 1 },
+      { optionId: "bike-lanes", value: 2 },
+      { optionId: "parking", value: 3 },
+      { optionId: "other", value: 4 },
+    ]);
+    store.recordBallot(amenities.id, [
+      { optionId: "trails", value: 1 },
+      { optionId: "parks", value: 3 },
+      { optionId: "library", value: 4 },
+      { optionId: "other", value: 5 },
+    ]);
+    assert.throws(
+      () => store.recordBallot(amenities.id, [{ optionId: "other", value: 6 }]),
+      /between 1 and 5/,
+    );
+
+    const roadmapBallot = [
+      { optionId: "in-chat-charts", value: 1 },
+      { optionId: "other", value: 1 },
+    ];
+    store.recordBallot(roadmap.id, roadmapBallot);
+    assert.throws(
+      () =>
+        store.recordBallot(roadmap.id, [
+          ...roadmapBallot,
+          { optionId: "civic-briefs", value: 1 },
+        ]),
+      /at most 2 selections/,
+    );
+  });
+
   it("starts a session with the static opening prompt and zero token usage", () => {
     const store = new InMemoryPollStore();
     const session = store.createSession("park-upgrade", "voter-1");
