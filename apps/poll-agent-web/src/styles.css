@@ -1660,3 +1660,140 @@ body {
     transition: none;
   }
 }
+
+/* ── Poll card parts: notes, add-an-answer row, result bars ──────── */
+
+.pc-note,
+.pc-status {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.pc-error {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+  font-size: 0.85rem;
+}
+
+.pc-add-trigger {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--accent-hover);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.pc-add {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pc-add label {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.pc-add input {
+  min-height: 44px;
+  padding: 0 12px;
+  font: inherit;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+}
+
+.pc-add-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.pc-results {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pc-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pc-bar-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.95rem;
+}
+
+.pc-bar.mine .pc-bar-label {
+  font-weight: 700;
+}
+
+.pc-bar-value {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.pc-bar-track {
+  height: 12px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--surface-muted);
+}
+
+.pc-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 6px;
+  background: var(--border-strong);
+  animation: pc-grow 900ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--i, 0) * 80ms);
+}
+
+.pc-bar.mine .pc-bar-fill {
+  background: var(--accent-hover);
+}
+
+.pc-add-trigger:focus-visible,
+.pc-add input:focus-visible {
+  outline: 3px solid var(--accent-hover);
+  outline-offset: 2px;
+}
+
+@keyframes pc-grow {
+  from {
+    width: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pc-bar-fill {
+    animation: none;
+  }
+}
+
+/* One-colour line icons: score faces and check marks. */
+svg.line,
+svg .line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+svg.line .dot {
+  fill: currentColor;
+  stroke: none;
+}

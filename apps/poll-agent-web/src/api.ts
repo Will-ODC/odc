@@ -207,6 +207,41 @@ export function submitBallot(
   });
 }
 
+export function fetchMyVote(
+  pollId: string,
+): Promise<{ pollId: string; ballot: VotePair[] | null }> {
+  return requestJson(`/api/polls/${encodeURIComponent(pollId)}/my-vote`);
+}
+
+export interface PollArticle {
+  id: string;
+  title: string;
+  source: string;
+  readTime: string;
+  summary: string;
+  body: string;
+  url?: string;
+}
+
+/** Short lines of copy for each card slot (`GET /api/polls/:id/cards`). */
+export interface CardCopy {
+  hello: string;
+  reveal: string;
+  thanks: string;
+  next: string;
+}
+
+export interface PollCards {
+  pollId: string;
+  articles: PollArticle[];
+  reference: { label: string; url: string; note: string } | null;
+  copy: CardCopy;
+}
+
+export function fetchCards(pollId: string): Promise<PollCards> {
+  return requestJson(`/api/polls/${encodeURIComponent(pollId)}/cards`);
+}
+
 export function fetchResults(
   pollId: string,
 ): Promise<{ results: PollResults }> {
