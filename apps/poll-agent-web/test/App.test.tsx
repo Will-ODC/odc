@@ -8,6 +8,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
+import type { PollResults } from "../src/api.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -211,15 +212,14 @@ describe("Poll Agent Web UI", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Auto-opens directly into the trending poll with first-time welcome + reference link.
+    // Auto-opens directly into the trending poll with the first-time welcome.
     expect(
       await screen.findByText(/Welcome to Online Democracy Commons/i),
     ).toBeTruthy();
+    // The results-and-reference strip above the chat was removed (operator, 2026-12-12).
     expect(
-      screen.getByRole("link", {
-        name: /Learn more: Parks for People \(Trust for Public Land\)/i,
-      }),
-    ).toBeTruthy();
+      screen.queryByRole("region", { name: "Poll snapshot and reference" }),
+    ).toBeNull();
 
     expect(
       (await screen.findAllByText(SAMPLE_POLL.prompt)).length,
@@ -1026,12 +1026,20 @@ describe("Poll Agent Web UI", () => {
 
     const handlers: Record<string, Array<(...args: unknown[]) => void>> = {};
     const seenTokens: string[] = [];
+    // The latest context provider the page gave the embed; its liveResults is
+    // where results reach the AI now that the strip above the chat is gone.
+    let contextProvider: (() => { liveResults: PollResults | null }) | null =
+      null;
+    const liveResults = () => contextProvider?.().liveResults ?? null;
     window.OnStep = {
       defineTool: (def) => def,
       embed: vi.fn(({ token }: { token: string }) => {
         seenTokens.push(token);
         const ctrl = {
-          setContext: vi.fn(() => ctrl),
+          setContext: vi.fn((provider: typeof contextProvider) => {
+            contextProvider = provider;
+            return ctrl;
+          }),
           defineAgent: vi.fn(() => ctrl),
           setAppearance: vi.fn(() => ctrl),
           on: vi.fn((ev: string, fn: (...args: unknown[]) => void) => {
@@ -1117,9 +1125,17 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       screen.getByRole("button", { name: /Local Transit Priority/i }),
     );
-    expect(await screen.findByText("Dedicated bus lanes")).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Local Transit Priority" }),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(liveResults()).toMatchObject({
+        pollId: "transit-priority",
+        totalVotes: 2,
+      }),
+    );
 
-    // Resolve stale park-upgrade results: must NOT overwrite transit-priority snapshot strip.
+    // Resolve stale park-upgrade results: they must not show for transit-priority.
     resolveParkResults(
       jsonResponse({
         results: {
@@ -1136,10 +1152,16 @@ describe("Poll Agent Web UI", () => {
         },
       }),
     );
-    await waitFor(() =>
-      expect(screen.queryByText("Stale Park Option")).toBeNull(),
-    );
-    expect(screen.getByText("Dedicated bus lanes")).toBeTruthy();
+    // Let the stale response settle, then check the transit results survived.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(
+      screen.getByRole("heading", { name: "Local Transit Priority" }),
+    ).toBeTruthy();
+    expect(liveResults()).toMatchObject({
+      pollId: "transit-priority",
+      counts: [{ label: "Dedicated bus lanes", count: 2 }],
+    });
+    expect(screen.queryByText("Stale Park Option")).toBeNull();
 
     // Emit an auth error from the embed: clears state/cache and fetches tok_fresh_2.
     for (const fn of handlers.error ?? []) {
