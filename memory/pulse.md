@@ -12,6 +12,45 @@
 > "confirmed vote" means signed in with email; the social confirmation that
 > development votes require is not built.
 
+## Sol orchestrator handoff — Pulse architecture refactor (2026-12-12)
+
+Operator goal: review Pulse modularity and extensibility, strengthen the data
+model, and keep this handoff current for a fresh Sol session. Start here after
+`memory/INDEX.md`, then load `odc-orchestration`. This is a separate backend
+workstream from the password screens and held public-poll creation PRs.
+
+1. **Vote-choice integrity — PR #852, fixing legacy-writer CI regression.** Base `31d309f`, branch
+   `codex/pulse-vote-choice-integrity`, checkout
+   `~/.codex/worktrees/pulse-vote-choice-integrity/odc`. Sol schema agent owns
+   migration 022, Postgres cast/read paths, regression tests and upgrade notes.
+   Sol architecture agent owns the ADR. Require the vote and its chosen option
+   to belong to the same poll. Preserve choice identity, stored values and
+   cascades. Reject an inconsistent legacy dataset atomically; remediation of
+   real voting data is an operator decision.
+2. **Verification and merge gate.** Check legacy upgrade, rejection and rollback,
+   both cast paths and public reads with real PostgreSQL. Run the Pulse suite,
+   integration, lint, typecheck and formatting, then obtain independent review
+   of the final SHA. Record PR, CI and merge state here. Deployment belongs to
+   the operator.
+3. **Private contribution inbox — assessed, queued.** Public aggregate saves
+   currently read and rewrite private messages. Use explicit inbox read/append operations and a separate in-memory inbox
+   map. Retain the bounded JSONB column, its historical order and sender
+   retention. Public saves update only public data. Verify column-specific
+   writes, case-normalized retries, caps, owner authorization and rollback.
+   Keep this a separate unit after the voting change.
+
+Last verified: remote master and clean main checkout matched at `31d309f`.
+Two independent Sol assessments completed. Migration 022, the shared cast
+writer, public-read guard and proposed ADR-0054 are in the feature worktree.
+The original regression failed as expected. Focused real-Postgres checks
+passed 89/89. Web build, 59 integration tests, Pulse lint, typecheck and repo
+formatting passed. Full server suite passed 1,323/1,323 with zero skips. CI at PR #852 head `fa233e8` found a legitimate two-column SQL writer
+in the public-proxy smoke test. Schema agent is preserving legacy inserts
+with a conditional trigger deriving the poll from the vote; composite FKs
+still validate both parents. Architecture agent is updating ADR-0054. Retain
+the original smoke fixture, check both writer generations, rerun CI, then
+obtain fresh Sol review of the new SHA before merging.
+
 ## What pulse is
 
 A community votes on something and sees the result. Someone signs in with an
