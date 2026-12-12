@@ -8,14 +8,12 @@ import {
 } from "react";
 import {
   addPollOption,
-  confirmProposal,
   endorseComment,
   fetchComments,
   fetchEmbedToken,
   fetchPolls,
   fetchResults,
   postComment,
-  selectOption,
   sendMessage,
   startSession,
   submitBallot,
@@ -31,7 +29,8 @@ import {
 import { ConversationFeed } from "./ConversationFeed.js";
 import { EmbedChatPane, preloadOnStepSdk } from "./EmbedChatPane.js";
 import { getPollReference } from "./pollReferences.js";
-import { VotePanel } from "./VotePanel.js";
+import { QuestionCard, type SaveOutcome } from "./QuestionCard.js";
+import { draftForOption } from "./questionAnswer.js";
 
 const EMBED_TOKEN_CACHE_KEY = "odc_poll_agent_embed_token_v1";
 const SEEN_INTRO_KEY = "odc_poll_agent_seen_intro_v1";
@@ -150,7 +149,11 @@ export function App() {
   const [session, setSession] = useState<PollSession | null>(null);
   const [results, setResults] = useState<PollResults | null>(null);
   const [draftBallot, setDraftBallot] = useState<VotePair[] | null>(null);
-  const [voteModalOpen, setVoteModalOpen] = useState(false);
+  const [suggestedOption, setSuggestedOption] = useState<{
+    label: string;
+    summary?: string;
+  } | null>(null);
+  const [questionFocus, setQuestionFocus] = useState(0);
   const [feedDrawerOpen, setFeedDrawerOpen] = useState(false);
   const [comments, setComments] = useState<PollComment[]>([]);
   const [endorsedCommentIds, setEndorsedCommentIds] = useState<Set<string>>(
@@ -168,9 +171,6 @@ export function App() {
     anonymous?: boolean;
   } | null>(null);
   const [draft, setDraft] = useState("");
-  const [showAddOption, setShowAddOption] = useState(false);
-  const [newOptionLabel, setNewOptionLabel] = useState("");
-  const [newOptionDesc, setNewOptionDesc] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -198,22 +198,15 @@ export function App() {
   const resultsReqRef = useRef(0);
   const sessionReqRef = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const voteModalRef = useRef<HTMLDivElement | null>(null);
   const feedDrawerRef = useRef<HTMLElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const feedPreviousFocusRef = useRef<HTMLElement | null>(null);
-  const voteModalOpenRef = useRef(voteModalOpen);
-  voteModalOpenRef.current = voteModalOpen;
   const commentsReqRef = useRef(0);
 
-  const openVoteModal = useCallback(() => {
+  // Scroll to the inline Question card and move focus to it. Nothing is
+  // saved until the voter taps Lock it in (ADR-0036).
+  const focusQuestion = useCallback(() => {
     setFeedDrawerOpen(false);
-    setVoteModalOpen(true);
-  }, []);
-
-  const closeVoteModal = useCallback(() => {
-    setVoteModalOpen(false);
-    setShowAddOption(false);
+    setQuestionFocus((n) => n + 1);
   }, []);
 
   const loadComments = useCallback(
@@ -322,11 +315,10 @@ export function App() {
       setError(null);
       setResults(resultsCacheRef.current.get(pollId) ?? null);
       setDraftBallot(null);
-      setVoteModalOpen(false);
+      setSuggestedOption(null);
       setFeedDrawerOpen(false);
       setCommentDraftFromAgent(null);
       setDraft("");
-      setShowAddOption(false);
       setIsFirstVisit(Boolean(opts?.firstVisit));
       setActivePollId(pollId);
       setView("poll");
@@ -401,33 +393,6 @@ export function App() {
   }, [loadInitialPolls]);
 
   useEffect(() => {
-    if (!voteModalOpen) return;
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    voteModalRef.current?.focus();
-
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeVoteModal();
-        return;
-      }
-      handleDialogTabTrap(e, voteModalRef.current);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      const prev = previousFocusRef.current;
-      previousFocusRef.current = null;
-      if (prev && prev.isConnected) {
-        prev.focus();
-      }
-    };
-  }, [voteModalOpen, closeVoteModal]);
-
-  useEffect(() => {
     if (!feedDrawerOpen) return;
     feedPreviousFocusRef.current =
       document.activeElement instanceof HTMLElement
@@ -436,7 +401,6 @@ export function App() {
     feedDrawerRef.current?.focus();
 
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (voteModalOpenRef.current) return;
       if (e.key === "Escape") {
         e.preventDefault();
         setFeedDrawerOpen(false);
@@ -449,20 +413,24 @@ export function App() {
       window.removeEventListener("keydown", onKey);
       const prev = feedPreviousFocusRef.current;
       feedPreviousFocusRef.current = null;
-      if (!voteModalOpenRef.current && prev && prev.isConnected) {
+      if (prev && prev.isConnected) {
         prev.focus();
       }
     };
   }, [feedDrawerOpen]);
 
   useEffect(() => {
-    const el = messagesEndRef.current;
-    if (!el || typeof el.scrollIntoView !== "function") return;
+    // Scroll only the message list, so the Question card above stays in view.
+    const box = messagesEndRef.current?.parentElement;
+    if (!box || typeof box.scrollTo !== "function") return;
     const reduced =
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "end" });
+    box.scrollTo({
+      top: box.scrollHeight,
+      behavior: reduced ? "auto" : "smooth",
+    });
   }, [session?.messages.length, session?.state, busy, results]);
 
   const activePoll = polls.find((p) => p.id === activePollId) ?? null;
@@ -483,8 +451,19 @@ export function App() {
     try {
       const { session: updated } = await sendMessage(session.id, text);
       setSession(updated);
-      if (updated.state === "confirming") {
-        openVoteModal();
+      if (updated.state === "confirming" && updated.proposal && activePoll) {
+        const { proposal } = updated;
+        if (proposal.isNewOption) {
+          setSuggestedOption({
+            label: proposal.optionLabel,
+            summary: proposal.summary,
+          });
+        } else {
+          setDraftBallot(
+            draftForOption(activePoll.method ?? "single", proposal.optionId),
+          );
+        }
+        focusQuestion();
       }
       setDraft("");
     } catch (err) {
@@ -510,89 +489,47 @@ export function App() {
     }
   };
 
-  const handleConfirm = async (action: "confirm" | "revise") => {
-    if (!session || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await confirmProposal(session.id, action);
-      setSession(res.session);
-      setResults(res.results);
-      if (res.results && activePollId) {
-        resultsCacheRef.current.set(activePollId, res.results);
-      }
-      if (res.themes && activePollId) {
-        updatePollThemes(activePollId, res.themes, res.results?.totalVotes);
-      }
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not update your vote.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleSelectTrending = async (
     optionId: string,
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!session) return { ok: false, error: "No active poll session" };
-    if (busy) return { ok: false, error: "Another action is in progress" };
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await selectOption(session.id, optionId);
-      setSession(res.session);
-      if (res.results) setResults(res.results);
-      openVoteModal();
-      if (res.themes && activePollId) {
-        updatePollThemes(activePollId, res.themes, res.results?.totalVotes);
-      }
-      return { ok: true };
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Could not select that option.";
-      setError(message);
-      return { ok: false, error: message };
-    } finally {
-      setBusy(false);
+    if (!activePoll?.themes.some((t) => t.optionId === optionId)) {
+      return { ok: false, error: "Unknown option for this poll" };
     }
+    setDraftBallot(draftForOption(activePoll.method ?? "single", optionId));
+    focusQuestion();
+    return { ok: true };
   };
 
-  const handleAddOption = async (event: FormEvent) => {
-    event.preventDefault();
-    const label = newOptionLabel.trim();
-    if (!activePollId || !session || label.length < 2 || busy) return;
+  const handleAddOption = async (
+    label: string,
+    summary?: string,
+  ): Promise<{ ok: true; optionId: string } | { ok: false; error: string }> => {
+    if (!activePollId || busy) {
+      return { ok: false, error: "Please wait a moment and try again" };
+    }
     setBusy(true);
-    setError(null);
     try {
-      const added = await addPollOption(
-        activePollId,
-        label,
-        newOptionDesc.trim() || undefined,
-      );
+      const added = await addPollOption(activePollId, label, summary);
       updatePollThemes(activePollId, added.themes);
-      setNewOptionLabel("");
-      setNewOptionDesc("");
-      setShowAddOption(false);
-      const res = await selectOption(session.id, added.option.optionId);
-      setSession(res.session);
-      openVoteModal();
-      if (res.results) setResults(res.results);
-      if (res.themes) {
-        updatePollThemes(activePollId, res.themes, res.results?.totalVotes);
-      }
+      setSuggestedOption(null);
+      return { ok: true, optionId: added.option.optionId };
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not add option.");
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Could not add answer",
+      };
     } finally {
       setBusy(false);
     }
   };
 
-  const handleSubmitBallot = async (pairs: VotePair[]): Promise<boolean> => {
-    if (!session || busy) return false;
+  const handleSubmitBallot = async (
+    pairs: VotePair[],
+  ): Promise<SaveOutcome> => {
+    if (!session || busy) {
+      return { ok: false, error: "Please wait a moment" };
+    }
     setBusy(true);
-    setError(null);
     try {
       const res = await submitBallot(session.id, pairs);
       setSession(res.session);
@@ -604,12 +541,13 @@ export function App() {
       if (res.themes && activePollId) {
         updatePollThemes(activePollId, res.themes, res.results.totalVotes);
       }
-      return true;
+      return { ok: true };
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not record your vote.",
-      );
-      return false;
+      return {
+        ok: false,
+        error:
+          err instanceof Error ? err.message : "Could not record your vote",
+      };
     } finally {
       setBusy(false);
     }
@@ -629,7 +567,7 @@ export function App() {
 
   const handleBridgeProposeBallot = (pairs: VotePair[]) => {
     setDraftBallot(pairs);
-    openVoteModal();
+    focusQuestion();
     return { ok: true };
   };
 
@@ -708,8 +646,8 @@ export function App() {
     label: string,
     summary?: string,
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!activePollId || !session) {
-      return { ok: false, error: "No active poll session" };
+    if (!activePollId || !activePoll) {
+      return { ok: false, error: "No active poll" };
     }
     if (busy) return { ok: false, error: "Another action is in progress" };
     const clean = label.trim();
@@ -721,13 +659,10 @@ export function App() {
     try {
       const added = await addPollOption(activePollId, clean, summary);
       updatePollThemes(activePollId, added.themes);
-      const res = await selectOption(session.id, added.option.optionId);
-      setSession(res.session);
-      openVoteModal();
-      if (res.results) setResults(res.results);
-      if (res.themes) {
-        updatePollThemes(activePollId, res.themes, res.results?.totalVotes);
-      }
+      setDraftBallot(
+        draftForOption(activePoll.method ?? "single", added.option.optionId),
+      );
+      focusQuestion();
       return { ok: true };
     } catch (err) {
       const message =
@@ -889,7 +824,6 @@ export function App() {
               className="back-link"
               onClick={() => {
                 setDraftBallot(null);
-                setVoteModalOpen(false);
                 setFeedDrawerOpen(false);
                 setCommentDraftFromAgent(null);
                 setView("home");
@@ -916,8 +850,8 @@ export function App() {
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => openVoteModal()}
-                disabled={busy || !session}
+                onClick={focusQuestion}
+                disabled={!session}
               >
                 {session?.state === "recorded" ? "Vote / Results" : "Vote"}
               </button>
@@ -1012,7 +946,7 @@ export function App() {
           </section>
         )}
 
-        {error && !voteModalOpen && (
+        {error && (
           <div className="error-banner" role="alert">
             <span>{error}</span>
             <div className="card-actions">
@@ -1039,6 +973,19 @@ export function App() {
 
         {(activePoll || embedReady) && (
           <div className="poll-workspace">
+            {activePoll && (
+              <QuestionCard
+                poll={activePoll}
+                session={session}
+                results={matchedResults}
+                draftPairs={draftBallot}
+                suggestedOption={suggestedOption}
+                focusRequest={questionFocus}
+                busy={busy}
+                onLockIn={handleSubmitBallot}
+                onAddOption={handleAddOption}
+              />
+            )}
             <div className="ai-column">
               {embedReady &&
                 embedInfo?.embedToken &&
@@ -1078,7 +1025,7 @@ export function App() {
                         <div>
                           Welcome to Online Democracy Commons! Neighbors use
                           this space to discuss local ideas and vote together.
-                          Share your view below or click Vote anytime.
+                          Answer the question above, or share your view below.
                         </div>
                       </div>
                     )}
@@ -1188,120 +1135,13 @@ export function App() {
                     setFeedDrawerOpen(false);
                     void openPollSession(pollId);
                   }}
-                  onOpenVote={openVoteModal}
+                  onOpenVote={focusQuestion}
                   onEndorseComment={handleEndorseComment}
                   draftFromAgent={commentDraftFromAgent}
                   onPostComment={handlePostComment}
                 />
               </div>
             </aside>
-          </div>
-        )}
-
-        {activePoll && voteModalOpen && (
-          <div
-            className="vote-modal-backdrop"
-            role="presentation"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) closeVoteModal();
-            }}
-          >
-            <div
-              ref={voteModalRef}
-              className="vote-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-label={`Vote on ${activePoll.title}`}
-              tabIndex={-1}
-            >
-              <div className="vote-modal-head">
-                <h2 className="vote-modal-title">{activePoll.title}</h2>
-                <button
-                  type="button"
-                  className="ghost-btn btn-sm"
-                  onClick={closeVoteModal}
-                >
-                  Close
-                </button>
-              </div>
-              {error && (
-                <div className="error-banner" role="alert">
-                  <span>{error}</span>
-                  <div className="card-actions">
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => setError(null)}
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                </div>
-              )}
-              <VotePanel
-                poll={activePoll}
-                session={session}
-                results={results}
-                draftPairs={draftBallot}
-                busy={busy}
-                onSelectSingle={handleSelectTrending}
-                onConfirmProposal={handleConfirm}
-                onSubmitBallot={handleSubmitBallot}
-              />
-              <div className="add-option-inline">
-                {showAddOption ? (
-                  <form
-                    className="add-option-form"
-                    onSubmit={(e) => void handleAddOption(e)}
-                  >
-                    <input
-                      type="text"
-                      className="add-option-input"
-                      aria-label="New option name"
-                      placeholder="New option (2–80 chars)"
-                      value={newOptionLabel}
-                      onChange={(e) => setNewOptionLabel(e.target.value)}
-                      maxLength={80}
-                      required
-                    />
-                    <input
-                      type="text"
-                      className="add-option-input"
-                      aria-label="Short description (optional)"
-                      placeholder="Short note (optional)"
-                      value={newOptionDesc}
-                      onChange={(e) => setNewOptionDesc(e.target.value)}
-                      maxLength={200}
-                    />
-                    <div className="add-option-actions">
-                      <button
-                        type="submit"
-                        className="btn btn-primary btn-sm"
-                        disabled={busy || newOptionLabel.trim().length < 2}
-                      >
-                        Add &amp; select
-                      </button>
-                      <button
-                        type="button"
-                        className="ghost-btn btn-sm"
-                        onClick={() => setShowAddOption(false)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <button
-                    type="button"
-                    className="add-option-trigger"
-                    disabled={busy || !session}
-                    onClick={() => setShowAddOption(true)}
-                  >
-                    + Add new option
-                  </button>
-                )}
-              </div>
-            </div>
           </div>
         )}
       </main>

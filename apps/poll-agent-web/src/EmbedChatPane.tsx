@@ -189,8 +189,8 @@ function buildSystemPrompt(
   lines.push(
     "Voting flow:",
     "- For single-choice or approval polls, use LL-Lamb's built-in create_form tool (type 'radio' for single, 'checkbox' for approval) with the exact option labels so the person can pick right inside chat.",
-    "- After create_form returns their choice (or for ranked/score polls), call propose_vote with the selected optionLabels/pairs so the host confirmation popup opens for one-click voting.",
-    "- Never say a vote is saved before the person confirms in the host Vote popup. Refuse abusive, harassing, harmful, or illegal drafts.",
+    "- After create_form returns their choice (or for ranked/score polls), call propose_vote with the selected optionLabels/pairs so the Question card on the page is filled in for them.",
+    "- Never say a vote is saved before the person taps Lock it in on the Question card. Refuse abusive, harassing, harmful, or illegal drafts.",
     "Visuals & relevant link (required on every poll load):",
     "- ALWAYS include a clean visual bar graph (12-char █/░ bars, counts, and %) using ONLY exact provided/returned numbers.",
     `- ALWAYS include a markdown link to the relevant website ([${ref.label}](${ref.url})).`,
@@ -434,7 +434,7 @@ export function EmbedChatPane({
         const proposeVote = OnStep.defineTool({
           name: "propose_vote",
           description:
-            "Pre-fill a proposed vote in the host Vote confirmation dialog for the voter to explicitly confirm. Pass optionId or optionLabels (e.g. from create_form) for single/approval polls, or pairs ([{optionId, value}]) for approval, ranked, or score polls.",
+            "Pre-fill the Question card on the page; the voter must still tap Lock it in to save. Pass optionId or optionLabels (e.g. from create_form) for single/approval polls, or pairs ([{optionId, value}]) for approval, ranked, or score polls.",
           parameters: {
             type: "object",
             properties: {
@@ -538,7 +538,7 @@ export function EmbedChatPane({
         const proposeNewOption = OnStep.defineTool({
           name: "propose_new_option",
           description:
-            "Add a new concise poll option when the voter suggests a distinct idea not on the list, then open confirmation.",
+            "Add a new concise poll option when the voter suggests a distinct idea not on the list, then pre-select it on the Question card for the voter to lock in.",
           parameters: {
             type: "object",
             properties: {
