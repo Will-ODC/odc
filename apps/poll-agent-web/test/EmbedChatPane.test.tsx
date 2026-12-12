@@ -170,6 +170,9 @@ describe("EmbedChatPane & pollReferences", () => {
     act(() => sdk.emit("composerFocus"));
     expect(frame.getAttribute("data-expanded")).toBe("true");
     expect(sdk.sentMessages).toEqual([]);
+    expect(
+      screen.getByRole("button", { name: "What are neighbors saying?" }),
+    ).toHaveProperty("disabled", false);
 
     // Switch to POLL_B while stale POLL_A results/comments are still passed:
     // iframe is NOT destroyed/re-embedded, and POLL_A results/comments must NOT leak into POLL_B.
@@ -245,10 +248,13 @@ describe("EmbedChatPane & pollReferences", () => {
       );
     const run = (id: string) =>
       act(() => sdk.emit("runStarted", { session_id: id, message_id: "m1" }));
+    const chip = () =>
+      screen.queryByRole("button", { name: "What are neighbors saying?" });
 
     // Before any session id is known, a run grows the frame.
     run("sess-a");
     expect(frame.getAttribute("data-expanded")).toBe("true");
+    expect(chip()).toBeNull();
     opened("poll:park-upgrade", "sess-a");
 
     // While the new session opens, reject a run known to be from the previous
@@ -258,8 +264,10 @@ describe("EmbedChatPane & pollReferences", () => {
     opened("poll:park-upgrade", "sess-a");
     run("sess-a");
     expect(frame.getAttribute("data-expanded")).toBe("false");
+    expect(chip()).toBeTruthy();
     run("sess-b");
     expect(frame.getAttribute("data-expanded")).toBe("true");
+    expect(chip()).toBeNull();
 
     rerender(pane(POLL_A));
     rerender(pane(POLL_B));
