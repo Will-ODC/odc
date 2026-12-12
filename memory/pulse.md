@@ -14,39 +14,76 @@
 
 ## Sol orchestrator handoff — Pulse architecture refactor (2026-12-12)
 
-Operator goal: review Pulse modularity and extensibility, strengthen the data
-model, and keep this handoff current for a fresh Sol session. Start here after
-`memory/INDEX.md`, then load `odc-orchestration`. This is a separate backend
-workstream from the password screens and held public-poll creation PRs.
+The operator requested an architecture and data-model refactor, Sol subagents,
+frequent memory checkpoints and a wind-down before starting the next unit.
+This pass examined two backend areas: vote-choice integrity and private inbox
+persistence. Continue from this checkpoint after reading `memory/INDEX.md`,
+this file and `.claude/skills/odc-orchestration/SKILL.md`. The handoff branch
+is `codex/pulse-sol-handoff`. From another checkout, fetch origin and read
+`git show origin/codex/pulse-sol-handoff:memory/pulse.md`.
 
-1. **Vote-choice integrity — PR #852, compatibility fix in CI.** Base `31d309f`, branch
-   `codex/pulse-vote-choice-integrity`, checkout
-   `~/.codex/worktrees/pulse-vote-choice-integrity/odc`. Sol schema agent owns
-   migration 022, Postgres cast/read paths, regression tests and upgrade notes.
-   Sol architecture agent owns the ADR. Require the vote and its chosen option
-   to belong to the same poll. Preserve choice identity, stored values and
-   cascades. Reject an inconsistent legacy dataset atomically; remediation of
-   real voting data is an operator decision.
-2. **Verification and merge gate.** Check legacy upgrade, rejection and rollback,
-   both cast paths and public reads with real PostgreSQL. Run the Pulse suite,
-   integration, lint, typecheck and formatting, then obtain independent review
-   of the final SHA. Record PR, CI and merge state here. Deployment belongs to
-   the operator.
-3. **Private contribution inbox — assessed, queued.** Public aggregate saves
-   currently read and rewrite private messages. Use explicit inbox read/append operations and a separate in-memory inbox
-   map. Retain the bounded JSONB column, its historical order and sender
-   retention. Public saves update only public data. Verify column-specific
-   writes, case-normalized retries, caps, owner authorization and rollback.
-   Keep this a separate unit after the voting change.
+**Codex/Sol — vote choices.** [Draft PR #852](https://github.com/Will-ODC/odc/pull/852)
+on `codex/pulse-vote-choice-integrity`, implementation base
+`31d309f`, implementation head `21f1144fa81f156dfc35689821ca1ada9398750d`.
+Local feature checkout: `~/.codex/worktrees/pulse-vote-choice-integrity/odc`.
+The schema and architecture agents finished their work. Migration 022 requires
+the vote and choice to belong to the same poll, preserves values and delete
+cascades, and rejects inconsistent legacy rows atomically. Both cast paths
+share one choice writer, and public ballot reads filter by poll. See
+`docs/decisions/0054-pulse-vote-choice-poll-integrity.md` in the PR.
 
-Latest checkpoint: PR #852 head `21f1144`, base `31d309f`. The initial
-1,323 server tests passed on PostgreSQL 16 and 59 integration tests passed.
-Container CI identified an additional legacy SQL writer. The compatibility fix
-now supports its two-column insert and still rejects a cross-poll pair. All 90
-focused database tests passed at the new head. Full suite rerun and GitHub CI
-in progress. After green CI, dispatch a fresh Sol reviewer in
-`~/.codex/worktrees/pulse-integrity-review/odc`. Record verdict and exact head.
-The pushed handoff branch is `codex/pulse-sol-handoff`.
+**Evidence.** The old schema accepted a cross-poll pair. The first fix passed
+the server suite but failed the real container smoke fixture's valid legacy
+two-column insert. The final fix derives an omitted poll ID from the vote
+before checking both foreign keys. The original smoke fixture is unchanged.
+PostgreSQL 16 passed all 1,324 server tests, zero skipped, including 90 focused
+migration/store checks. All 59 integration tests passed. Build, lint, typecheck
+and formatting passed. The GitHub container public-proxy smoke test passed on
+the corrected head. An overlapping local pre-push build briefly removed
+compiled tests; the clean serial rerun passed. Build the server before running
+its tests and avoid concurrent rebuilds in the same worktree.
+
+**Resume the merge gate in this order.**
+
+1. Fetch origin. Check `gh pr view 852 --json headRefOid,mergeStateStatus` and
+   `gh pr checks 852`. Master advanced during CI. If the branch needs updating,
+   bring it current, run the checks again and use the resulting head for review.
+   For local validation, set `PULSE_DATABASE_URL` to a disposable database and
+   `PULSE_REQUIRE_DATABASE=1`. Run `pnpm --filter @odc/pulse build`, then
+   `pnpm --filter @odc/pulse test`, `pnpm --filter @odc/pulse-integration test`,
+   Pulse lint/typecheck and repository formatting.
+2. After green CI, dispatch a **fresh Sol reviewer** following `odc-code-review`.
+   The prepared review checkout is `~/.codex/worktrees/pulse-integrity-review/odc`.
+   Refresh its head, `REVIEW.diff`, `PR.json` and `TICKET.md` after any change.
+   The implementers and orchestrator cannot provide this approval. Resolve
+   blocking and should-fix findings and repeat review on the final SHA.
+3. Once approved and current, mark the draft ready and squash-merge with
+   `--match-head-commit`. Update the older cross-poll storage caution and next
+   migration number in this entry at merge time. Refresh the handoff.
+4. Deployment is the operator's. The Pulse README has the read-only preflight,
+   locking, backup and rollback steps. Rehearse lock duration on representative
+   data. Stop for operator investigation if the preflight finds mismatches.
+   Existing binaries can write after migration; new binaries require 022.
+
+**Queued — isolate private contribution inbox access.** Start a separate
+branch from current master after #852 lands. No implementation has started.
+In `apps/pulse/src/contributions/`, remove private messages from the public
+aggregate and ordinary repository reads/saves. Give the transaction explicit
+inbox read and append operations. Keep the existing bounded JSONB column and
+use a separate transaction-staged inbox map in memory. This preserves message
+order and sender retention without another migration. Keep the account then
+contribution lock order, check organizer ownership before fetching inbox
+content, and resolve same-key retries before checking the limits.
+
+Acceptance: public saves update only `public_record`; sending updates only
+`private_messages`. Reproduce the old coupling with PostgreSQL column-specific
+update triggers. Test both stores, including mixed-case UUID retries, conflicting
+retries, ordering, organizer-only reads, the 20-per-sender and 500-total caps,
+competing senders at the final slot and rollback. Keep existing API fields and
+public projections. Run the same validation and independent review gates.
+
+**Other lanes.** Public-poll creation #739/#740 and password screens #820
+are separate work. No production data was inspected or changed in this run.
 
 ## What pulse is
 
