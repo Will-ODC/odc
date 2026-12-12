@@ -14,56 +14,33 @@
 
 ## Sol orchestrator handoff — Pulse architecture refactor (2026-12-12)
 
-The operator requested an architecture and data-model refactor, Sol subagents,
-frequent memory checkpoints and a wind-down before starting the next unit.
-This pass examined two backend areas: vote-choice integrity and private inbox
-persistence. Continue from this checkpoint after reading `memory/INDEX.md`,
-this file and `.claude/skills/odc-orchestration/SKILL.md`. The handoff branch
-is `codex/pulse-sol-handoff`. From another checkout, fetch origin and read
-`git show origin/codex/pulse-sol-handoff:memory/pulse.md`.
+The operator requested a Pulse architecture and data-model refactor with Sol
+subagents and frequent memory checkpoints. Read this file after
+`memory/INDEX.md`, then load `odc-orchestration`. This pass covered vote-choice
+integrity and the contribution inbox. The next session starts with the inbox.
 
-**Codex/Sol — vote choices.** [Draft PR #852](https://github.com/Will-ODC/odc/pull/852)
-on `codex/pulse-vote-choice-integrity`, implementation base
-`31d309f`, implementation head `21f1144fa81f156dfc35689821ca1ada9398750d`.
-Local feature checkout: `~/.codex/worktrees/pulse-vote-choice-integrity/odc`.
-The schema and architecture agents finished their work. Migration 022 requires
-the vote and choice to belong to the same poll, preserves values and delete
-cascades, and rejects inconsistent legacy rows atomically. Both cast paths
-share one choice writer, and public ballot reads filter by poll. See
-`docs/decisions/0054-pulse-vote-choice-poll-integrity.md` in the PR.
+**Merged — vote choices.** [PR #852](https://github.com/Will-ODC/odc/pull/852)
+landed on master as `e6a4751`. Independent GPT-6.2 Sol review of
+`eb8a6e12075f582f92f264c067fb5cdab595e7f1` returned APPROVE WITH NITS.
+All six CI checks passed, including the public-proxy smoke test. PostgreSQL 16
+passed 1,324 server tests with zero skips. All 59 integration tests, build,
+lint, typecheck and formatting passed. Build before testing and avoid concurrent
+rebuilds in a shared checkout because the build clears the compiled tests.
 
-**Evidence.** The old schema accepted a cross-poll pair. The first fix passed
-the server suite but failed the real container smoke fixture's valid legacy
-two-column insert. The final fix derives an omitted poll ID from the vote
-before checking both foreign keys. The original smoke fixture is unchanged.
-PostgreSQL 16 passed all 1,324 server tests, zero skipped, including 90 focused
-migration/store checks. All 59 integration tests passed. Build, lint, typecheck
-and formatting passed. The GitHub container public-proxy smoke test passed on
-the corrected head. An overlapping local pre-push build briefly removed
-compiled tests; the clean serial rerun passed. Build the server before running
-its tests and avoid concurrent rebuilds in the same worktree.
+Migration 022 enforces a shared poll for each vote and choice through composite
+foreign keys. The original schema accepted mismatches. The first implementation
+broke a legitimate two-column insert in the container smoke test. PostgreSQL
+now fills an omitted poll ID from the vote and checks both parents. Both cast
+paths share a writer, and public reads filter choices by poll. See the proposed
+ADR-0054 and the upgrade section of `apps/pulse/README.md`.
 
-**Resume the merge gate in this order.**
-
-1. Fetch origin. Check `gh pr view 852 --json headRefOid,mergeStateStatus` and
-   `gh pr checks 852`. Master advanced during CI. If the branch needs updating,
-   bring it current, run the checks again and use the resulting head for review.
-   For local validation, set `PULSE_DATABASE_URL` to a disposable database and
-   `PULSE_REQUIRE_DATABASE=1`. Run `pnpm --filter @odc/pulse build`, then
-   `pnpm --filter @odc/pulse test`, `pnpm --filter @odc/pulse-integration test`,
-   Pulse lint/typecheck and repository formatting.
-2. After green CI, dispatch a **fresh Sol reviewer** following `odc-code-review`.
-   The prepared review checkout is `~/.codex/worktrees/pulse-integrity-review/odc`.
-   Refresh its head, `REVIEW.diff`, `PR.json` and `TICKET.md` after any change.
-   The implementers and orchestrator cannot provide this approval. Resolve
-   blocking and should-fix findings and repeat review on the final SHA.
-3. Once approved and current, mark the draft ready and squash-merge with
-   `--match-head-commit`. Update the older cross-poll storage caution and next
-   migration number in this entry at merge time. Refresh the handoff.
-4. Deployment is the operator's. The Pulse README has the read-only preflight,
-   locking, backup and rollback steps. Rehearse lock duration on representative
-   data. Stop for operator investigation if the preflight finds mismatches.
-   Existing binaries can write after migration; new binaries require 022.
+**Operator rollout pending.** Run the README preflight and back up the data.
+Stop for operator investigation on mismatches. Rehearse and schedule a
+maintenance window because 022 takes exclusive locks on three voting tables.
+After commit, old API instances can resume and the new version can roll out.
+Application rollback keeps 022 in place. Review nit: the README describes the
+window as conditional, while ADR-0054 calls for scheduling one. Align the
+wording at the next runbook edit.
 
 **Queued — isolate private contribution inbox access.** Start a separate
 branch from current master after #852 lands. No implementation has started.
@@ -80,7 +57,12 @@ Acceptance: public saves update only `public_record`; sending updates only
 update triggers. Test both stores, including mixed-case UUID retries, conflicting
 retries, ordering, organizer-only reads, the 20-per-sender and 500-total caps,
 competing senders at the final slot and rollback. Keep existing API fields and
-public projections. Run the same validation and independent review gates.
+public projections. Use a disposable PostgreSQL database with `PULSE_DATABASE_URL` and
+`PULSE_REQUIRE_DATABASE=1`. Run `pnpm --filter @odc/pulse build`, then
+`pnpm --filter @odc/pulse test`, `pnpm --filter @odc/pulse-integration test`,
+Pulse lint/typecheck and repo formatting. After green CI, obtain independent
+fresh review on the final SHA before squash-merging. Update this checkpoint
+after significant changes and at merge.
 
 **Other lanes.** Public-poll creation #739/#740 and password screens #820
 are separate work. No production data was inspected or changed in this run.
@@ -114,7 +96,7 @@ the same CI runs.
 ## Where it stands (2026-12-05)
 
 Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
-**Open Pulse-related PRs (2026-12-06):** drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live in production per ADR-0048; merge #739 then #740). #756, #757 and #758 merged (see below). **Operator direction 2026-12-06: ODC core work resumes alongside Pulse (the 2026-11-30 pause is over).** **Parallel lane:** a separate Codex orchestrator owns #536 and #537 in `apps/pulse-web` (#500 merged in #763) (PostedBanner, CopyLink, Conversation, VoteCard); its UI PRs need a Claude `odc-ui-reviewer` before merge. Flaky `pulse-web` focus tests: #759 fixed in #762, #770 in #771; #773 fixed in #774 (`a621145`). #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Deploy (2026-11-29):** a separate cloud session ("Railway deploy helper") is helping the operator through Railway Part 5 onward. The operator is browser-only; the web and api services and Postgres are set up; the api branch auto-deploy is disconnected; `PULSE_MAIL_FROM` uses Resend's test sender until `onlinedemocracy.org` is verified in Resend. #748, #749, #752 and #754 merged (see below). **Top priority (operator, 2026-11-29/30): better sign-in, email + password first.** Order: password sign-in (ADR-0052), then Google, then add-an-email-while-signed-in, then Facebook. ADR-0051 step 2 merged in #757 and ADR-0052 is accepted (#758). Build order: steps 3 (password module, #761, follow-up #764), 4a (migration 021, stores, #765), 4b (sign-up, #777), 4c (`POST /api/sign-in/password`, #781) and 5 (mockup, #767, operator-accepted 2026-12-06) are done; steps 6 and 4d merged (#790, #810); next 7 web (gate: before production switch-on), 8 security audit; then ADR-0051 resumes at step 3. **Carried to 4b/4d (#765 review):** a password set, change or remove on an existing account must advance the session generation in the same transaction; no store operation does that yet. Password reset and sign-up depend on verifying `onlinedemocracy.org` in Resend; until then only the operator can sign up with a password. **#427 is closed:** thumbnails in #756, server context on `GET /api/polls` rows in #769, two-line excerpts in #768. Next migration: **022** (021 is ADR-0052 step 4a, #765). Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
+**Open Pulse-related PRs (2026-12-06):** drafts #739/#740 (#685 step 4b server/web, both reviewed and approved, held until 4a is live in production per ADR-0048; merge #739 then #740). #756, #757 and #758 merged (see below). **Operator direction 2026-12-06: ODC core work resumes alongside Pulse (the 2026-11-30 pause is over).** **Parallel lane:** a separate Codex orchestrator owns #536 and #537 in `apps/pulse-web` (#500 merged in #763) (PostedBanner, CopyLink, Conversation, VoteCard); its UI PRs need a Claude `odc-ui-reviewer` before merge. Flaky `pulse-web` focus tests: #759 fixed in #762, #770 in #771; #773 fixed in #774 (`a621145`). #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Deploy (2026-11-29):** a separate cloud session ("Railway deploy helper") is helping the operator through Railway Part 5 onward. The operator is browser-only; the web and api services and Postgres are set up; the api branch auto-deploy is disconnected; `PULSE_MAIL_FROM` uses Resend's test sender until `onlinedemocracy.org` is verified in Resend. #748, #749, #752 and #754 merged (see below). **Top priority (operator, 2026-11-29/30): better sign-in, email + password first.** Order: password sign-in (ADR-0052), then Google, then add-an-email-while-signed-in, then Facebook. ADR-0051 step 2 merged in #757 and ADR-0052 is accepted (#758). Build order: steps 3 (password module, #761, follow-up #764), 4a (migration 021, stores, #765), 4b (sign-up, #777), 4c (`POST /api/sign-in/password`, #781) and 5 (mockup, #767, operator-accepted 2026-12-06) are done; steps 6 and 4d merged (#790, #810); next 7 web (gate: before production switch-on), 8 security audit; then ADR-0051 resumes at step 3. **Carried to 4b/4d (#765 review):** a password set, change or remove on an existing account must advance the session generation in the same transaction; no store operation does that yet. Password reset and sign-up depend on verifying `onlinedemocracy.org` in Resend; until then only the operator can sign up with a password. **#427 is closed:** thumbnails in #756, server context on `GET /api/polls` rows in #769, two-line excerpts in #768. Next migration: **023** (022 is vote-choice integrity, #852). Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
 
 - **Sign-in (pillar 1) is built.** Magic-link sign-in and redeem; open sign-up
   with community as an optional label (ADR-0030); a community picker when an
@@ -617,8 +599,8 @@ contribution descriptions: "not for now, might layer" later (no ticket). The
   (README "Upgrading").
 - Check `apps/pulse/migrations/` before numbering, since open branches may
   claim the next number.
-- `vote_choice` can name a choice from another poll, and only the store stops
-  it. Any new store must refuse a cross-poll pair too.
+- Migration 022 enforces same-poll vote choices in PostgreSQL. Keep all
+  stores scoped to the vote’s poll when resolving choice positions.
 - Env vars are `PULSE_DATABASE_URL` and `PULSE_REQUIRE_DATABASE`, **never
   `DATABASE_URL` or `CI`** (they aim at the wrong database and misread
   `CI=false`). turbo 2 strips undeclared env vars, so declare them under the
