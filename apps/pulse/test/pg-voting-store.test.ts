@@ -160,8 +160,8 @@ test(
     await pool.query("delete from vote_choice");
     for (const position of [2, 0]) {
       await pool.query(
-        "insert into vote_choice (vote_id, choice_id)" +
-          " select v.id, c.id from vote v" +
+        "insert into vote_choice (vote_id, choice_id, poll_id)" +
+          " select v.id, c.id, v.poll_id from vote v" +
           " join poll_choice c on c.poll_id = v.poll_id" +
           " where v.poll_id = 'rev' and c.position = $1",
         [position],
@@ -172,30 +172,56 @@ test(
 );
 
 test(
-  "a_stored_pair_naming_another_polls_choice_is_never_read_as_an_answer",
+  "the_database_fills_the_poll_for_legacy_ballot_choice_inserts",
   { skip: databaseSkip },
   async (t) => {
-    // The schema accepts this row (see `vote_choice` in 001_initial.sql). The
-    // store never writes one; this forges one to prove it never reads one
-    // either — not into results, and not into the voter's own ballot.
     const { pool, store } = await fresh(t);
     await store.castVote("p1", "voter-a", [0]);
-    await pool.query(
+    const legacyInsert =
       "insert into vote_choice (vote_id, choice_id)" +
-        " select v.id, c.id from vote v, poll_choice c" +
-        " where v.poll_id = 'p1' and c.poll_id = 'p2' and c.position = 1",
-    );
+      " select v.id, c.id from vote v, poll_choice c" +
+      " where v.poll_id = 'p1' and c.poll_id = $1 and c.position = 1";
+    const { rows } = await pool.query(legacyInsert + " returning poll_id", [
+      "p1",
+    ]);
+    assert.deepEqual(rows, [{ poll_id: "p1" }]);
+    await assert.rejects(pool.query(legacyInsert, ["p2"]), {
+      code: "23503",
+      constraint: "vote_choice_choice_poll_fkey",
+    });
+  },
+);
 
-    const p1 = await store.results("p1");
-    assert.deepEqual(
-      p1.choices.map((c) => c.count),
-      [1, 0],
-    );
-    assert.deepEqual(
-      (await store.results("p2")).choices.map((c) => c.count),
-      [0, 0],
-    );
-    assert.deepEqual((await store.voteOf("p1", "voter-a"))?.choices, [0]);
+test(
+  "the_database_rejects_a_ballot_choice_from_another_poll",
+  { skip: databaseSkip },
+  async (t) => {
+    const { pool, store } = await fresh(t);
+    await store.castVote("p1", "voter-a", [0]);
+    for (const [column, constraint] of [
+      ["v.poll_id", "vote_choice_choice_poll_fkey"],
+      ["c.poll_id", "vote_choice_vote_poll_fkey"],
+    ] as const) {
+      await assert.rejects(
+        pool.query(
+          "insert into vote_choice (vote_id, choice_id, poll_id)" +
+            ` select v.id, c.id, ${column} from vote v, poll_choice c` +
+            " where v.poll_id = 'p1' and c.poll_id = 'p2' and c.position = 1",
+        ),
+        { code: "23503", constraint },
+      );
+    }
+    await assert.rejects(pool.query("update vote_choice set poll_id = null"), {
+      code: "23502",
+    });
+    for (const sql of [
+      "update vote_choice set poll_id = 'p2'",
+      "update vote_choice set choice_id = (select id from poll_choice where poll_id = 'p2' and position = 1)",
+      "update vote set poll_id = 'p2' where poll_id = 'p1'",
+      "update poll_choice set poll_id = 'p2', position = 2 where poll_id = 'p1' and position = 0",
+    ]) {
+      await assert.rejects(pool.query(sql), { code: "23503" });
+    }
   },
 );
 

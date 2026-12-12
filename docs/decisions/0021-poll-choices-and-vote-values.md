@@ -2,7 +2,8 @@
 
 - **Status:** accepted — superseded in part by ADR-0023 (no
   `is_entry_point` column on `polls`); amended by ADR-0024 (three `polls`
-  columns added)
+  columns added). [ADR-0054](0054-pulse-vote-choice-poll-integrity.md)
+  describes the later same-poll integrity amendment.
 - **Date:** 2026-09-02
 - **Phase:** 0
 
