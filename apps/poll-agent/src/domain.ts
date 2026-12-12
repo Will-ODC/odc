@@ -343,6 +343,12 @@ export const SEEDED_POLLS: Poll[] = [
         description: "Hours, programming, and bookable meeting space.",
         keywords: ["library", "books", "room", "rooms", "center", "hours"],
       },
+      {
+        id: "other",
+        label: "Other / Unsure",
+        description: "A different amenity or still undecided.",
+        keywords: ["other", "unsure", "neither", "none", "undecided"],
+      },
     ],
   },
   {
@@ -389,6 +395,12 @@ export const SEEDED_POLLS: Poll[] = [
           "Track whether winning ideas actually get funded and built.",
         keywords: ["track", "tracker", "follow", "funded", "progress"],
       },
+      {
+        id: "other",
+        label: "Other / Unsure",
+        description: "A different site feature or still undecided.",
+        keywords: ["other", "unsure", "neither", "none", "undecided"],
+      },
     ],
   },
   {
@@ -426,6 +438,12 @@ export const SEEDED_POLLS: Poll[] = [
         description:
           "A plain-language constitution revisited by voters every quarter.",
         keywords: ["charter", "constitution", "quarterly", "principles"],
+      },
+      {
+        id: "other",
+        label: "Other / Unsure",
+        description: "A different approach to the rules or still undecided.",
+        keywords: ["other", "unsure", "neither", "none", "undecided"],
       },
     ],
   },
@@ -524,10 +542,10 @@ export class InMemoryPollStore {
     const weights = tally?.rankWeights ?? new Map<string, number>();
     const sorted = [...poll.options].sort((a, b) => {
       const diff = (weights.get(b.id) ?? 0) - (weights.get(a.id) ?? 0);
-      if (diff !== 0) return diff;
+      if (diff !== 0 && poll.method !== "score") return diff;
       if (a.id === "other" && b.id !== "other") return 1;
       if (b.id === "other" && a.id !== "other") return -1;
-      return 0;
+      return diff;
     });
     return {
       totalVotes: pollVotes.size,
@@ -618,12 +636,10 @@ export class InMemoryPollStore {
     session.state = "recorded";
     session.proposal = null;
     // Active MVP default (Q-015): discard raw free-form transcript on record.
-    const summaryLabel =
-      labels.length === 1 ? `"${labels[0]}"` : labels.join(", ");
     session.messages = [
       {
         role: "assistant",
-        content: `Vote recorded under ${summaryLabel}. Your chat text was discarded and only your ballot was counted.`,
+        content: `Saved: ${labels.join(", ")}. Your chat text was deleted.`,
         createdAt: new Date().toISOString(),
       },
     ];
@@ -631,7 +647,13 @@ export class InMemoryPollStore {
   }
 
   recordVote(sessionId: string, optionId: string): PollSession {
-    return this.recordBallot(sessionId, [{ optionId, value: 1 }]);
+    const session = this.sessions.get(sessionId);
+    const poll = session && this.polls.get(session.pollId);
+    const value =
+      optionId === "other" && poll?.method === "score"
+        ? (poll.methodParams?.minScore ?? 1)
+        : 1;
+    return this.recordBallot(sessionId, [{ optionId, value }]);
   }
 
   listComments(

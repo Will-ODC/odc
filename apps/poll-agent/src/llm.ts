@@ -87,7 +87,7 @@ export class MockLlmAdapter implements LlmAdapter {
       input.messages.reduce((sum, m) => sum + estimateTokens(m.content), 0);
 
     if (bestOption && bestScore > 0 && bestScore > secondBestScore) {
-      const reply = `Got it — it sounds like your priority aligns best with "${bestOption.label}". Confirm below if that matches what you mean, or tap Edit to clarify.`;
+      const reply = `Got it — it sounds like your priority aligns best with "${bestOption.label}". Tap Lock it in on the card above if that's right.`;
       const outputTokens = estimateTokens(reply) + 24;
       return {
         reply,
@@ -116,7 +116,7 @@ export class MockLlmAdapter implements LlmAdapter {
         .slice(0, 60);
       if (candidate.length >= 3) {
         const label = candidate.charAt(0).toUpperCase() + candidate.slice(1);
-        const reply = `That sounds like a new idea not yet on the list: "${label}". Confirm below to add it as a new option and cast your vote for it.`;
+        const reply = `That sounds like a new idea not yet on the list: "${label}". Tap Lock it in on the card above to add it and vote.`;
         const outputTokens = estimateTokens(reply) + 28;
         return {
           reply,
