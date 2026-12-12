@@ -24,6 +24,7 @@
   --danger-bg: #fef2f2;
   --danger-border: #fecaca;
   --danger-text: #b91c1c;
+  --chip-border: #c9cfd8;
   --radius-sm: 8px;
   --radius-md: 10px;
   --radius: 12px;
@@ -59,7 +60,8 @@ body {
   display: flex;
   flex-direction: column;
   width: 100%;
-  min-height: 100dvh;
+  height: 100dvh;
+  background: var(--surface);
 }
 
 .mobile-only {
@@ -379,7 +381,6 @@ body {
 
 .search-input {
   min-width: 240px;
-  min-height: 44px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 9px 13px;
@@ -661,7 +662,8 @@ body {
   background: transparent;
 }
 
-.ai-column > .embed-shell {
+.ai-column > .embed-shell,
+.builtin-chat-card {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -983,6 +985,17 @@ body {
   display: none;
 }
 
+.embed-shell {
+  min-height: 360px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+}
+
 .embed-loading {
   margin: 0;
   padding: 11px 16px;
@@ -1012,7 +1025,6 @@ body {
 
 .messages {
   flex: 1;
-  max-height: 420px;
   overflow-y: auto;
   padding: 24px 20px;
   display: flex;
@@ -1090,7 +1102,6 @@ body {
 /* ── Buttons & Focus Rings ────────────────────────────────────────── */
 
 .btn {
-  min-height: 44px;
   border-radius: var(--radius-md);
   padding: 8px 14px;
   font: inherit;
@@ -1136,8 +1147,6 @@ body {
   border-color: var(--border-strong);
 }
 
-.path-header a:focus-visible,
-.poll-path :is(.folded-poll, .path-next, summary, a):focus-visible,
 .back-link:focus-visible,
 .ghost-btn:focus-visible,
 .theme-item:focus-visible,
@@ -1480,7 +1489,7 @@ svg.line .dot {
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-card);
-  scroll-margin-top: 72px;
+  scroll-margin-top: 12px;
 }
 
 .vote-card:focus:not(:focus-visible) {
@@ -1693,94 +1702,22 @@ svg.line .dot {
   }
 }
 
-.path-header {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-}
-
-.path-header-inner,
-.poll-path {
-  width: min(100%, 680px);
-  margin-inline: auto;
-  padding-inline: 16px;
-}
-
-.path-header-inner,
-.path-dots,
-.folded-poll,
 .question-chips {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: 8px;
-}
-
-.poll-path a,
-.path-header a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  color: var(--accent-hover);
-}
-
-.path-dots {
-  gap: 3px;
-  max-width: 32%;
-  margin-left: auto;
-}
-
-.path-dots span {
-  width: 18px;
-  height: 6px;
-  border-radius: var(--radius-sm);
-  background: var(--border-strong);
-}
-
-.path-dots [data-answered="true"] {
-  background: var(--accent-hover);
-}
-
-.poll-path:not([hidden]),
-.ask-section {
-  display: grid;
-  gap: 14px;
-  padding-block: 20px 32px;
-}
-
-.folded-poll,
-.path-article,
-.ask-section {
-  padding: 12px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  color: var(--text);
-  text-align: left;
-  font: inherit;
-}
-
-.folded-poll,
-.path-article summary {
-  min-height: 44px;
-  cursor: pointer;
-}
-
-.path-article summary > :not(small) {
-  display: block;
-}
-
-.path-next {
-  display: grid;
-  background: var(--text);
-  color: var(--surface);
-  text-align: left;
-  white-space: normal;
+  padding: 8px 12px;
 }
 
 .question-chips .btn {
+  border: 1px solid var(--chip-border);
   border-radius: 999px;
+  background: var(--surface);
   white-space: normal;
+}
+
+.chat-error {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: 0.875rem;
 }

@@ -63,42 +63,10 @@ function makeSession(overrides: Record<string, unknown> = {}) {
 const questionCard = () =>
   screen.getByRole("region", { name: SAMPLE_POLL.prompt });
 
-const COMMENT_EMBED = {
-  enabled: true,
-  embedToken: "tok",
-  appOrigin: "https://ll-lamb.com",
-};
-
-function installCommentProposal() {
-  let propose: (() => unknown) | undefined;
-  window.OnStep = {
-    defineTool: (tool) => {
-      if (tool.name === "propose_comment") {
-        propose = () => tool.handler({ content: "A draft comment" });
-      }
-      return tool;
-    },
-    embed: () => {
-      const bridge = {
-        setContext: () => bridge,
-        defineAgent: () => bridge,
-        on: () => bridge,
-        openSession: () => bridge,
-      };
-      return bridge;
-    },
-  };
-  return async () => {
-    await waitFor(() => expect(propose).toBeDefined());
-    act(() => {
-      propose?.();
-    });
-  };
-}
-
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  delete (Element.prototype as Partial<Element>).scrollIntoView;
   window.sessionStorage.clear();
   window.localStorage.clear();
   delete window.OnStep;
@@ -154,32 +122,19 @@ describe("Poll Agent Web UI", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(
-      await screen.findByRole("region", { name: SAMPLE_POLL.prompt }),
-    ).toBeTruthy();
-    await user.click(screen.getByRole("link", { name: "Browse all" }));
+    expect(await screen.findByText("Riverside Park Upgrade")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /All polls/i }));
     expect(screen.getByLabelText("Search open polls")).toBeTruthy();
   });
 
-  it("reveals the vote, skips answered polls on Next, and reopens a folded answer", async () => {
-    const next = { ...SAMPLE_POLL, id: "next", prompt: "Next question?" };
+  it("auto-lands on the trending poll with welcome intro, visual snapshot, reference link, and locks in an answer inline", async () => {
     const ballots: unknown[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url === "/api/polls") {
-          return jsonResponse({
-            polls: [SAMPLE_POLL, { ...next, id: "answered" }, next],
-          });
-        }
-        if (url === "/api/polls/answered/my-vote") {
-          return jsonResponse({ ballot: [{ optionId: "lighting", value: 1 }] });
-        }
-        if (url === "/api/polls/next/sessions") {
-          return jsonResponse({
-            session: makeSession({ pollId: "next", messages: [] }),
-          });
+          return jsonResponse({ polls: [SAMPLE_POLL] });
         }
         if (
           url === "/api/polls/park-upgrade/sessions" &&
@@ -271,8 +226,12 @@ describe("Poll Agent Web UI", () => {
     expect(
       (await screen.findAllByText(SAMPLE_POLL.prompt)).length,
     ).toBeGreaterThanOrEqual(1);
-    expect(screen.queryByText(/tokens used/i)).toBeNull();
+    expect(screen.queryByText(/token|\$/i)).toBeNull();
+    // Vote scrolls to the inline Question card; there is no vote dialog.
+    await user.click(await screen.findByRole("button", { name: "Vote" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
     const card = questionCard();
+    expect(document.activeElement).toBe(card);
 
     // Tap an option, then add a new one inline: the new one becomes the pick.
     await user.click(
@@ -312,20 +271,9 @@ describe("Poll Agent Web UI", () => {
     expect(document.activeElement).toBe(
       within(card).getByRole("radio", { name: /Pickleball courts/ }),
     );
-    await user.click(
-      await screen.findByRole("button", { name: /Next poll.*Next\?/ }),
-    );
-    expect(screen.getByRole("region", { name: next.prompt })).toBeTruthy();
-    const folded = screen.getByRole("button", {
-      name: /Riverside Park Upgrade.*You picked Pickleball courts · 100% agree/,
-    });
-    await user.click(folded);
-    expect(
-      within(questionCard()).getByRole("region", { name: "Poll results" }),
-    ).toBeTruthy();
   });
 
-  it("mounts LL-Lamb Embedded Chat Bridge without the old header controls when /api/embed/token is enabled", async () => {
+  it("mounts LL-Lamb Embedded Chat Bridge with mode switcher when /api/embed/token is enabled", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -354,12 +302,9 @@ describe("Poll Agent Web UI", () => {
     expect(
       await screen.findByRole("region", { name: "LL-Lamb embedded poll chat" }),
     ).toBeTruthy();
-    const header = within(screen.getByRole("banner"));
-    expect(header.getByRole("link", { name: "Browse all" })).toBeTruthy();
-    expect(header.queryAllByRole("button")).toEqual([]);
-    expect(
-      header.getByRole("img", { name: "0 of 1 polls answered" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Vote" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "LL-Lamb Chat" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Built-in Chat" })).toBeTruthy();
   });
 
   it("reuses one persistent LL-Lamb iframe across poll switches, and caches the token without sending a message", async () => {
@@ -385,9 +330,6 @@ describe("Poll Agent Web UI", () => {
         }),
         openSession: vi.fn((target: unknown) => {
           openSessions.push(target);
-          for (const fn of handlers.sessionOpened ?? []) {
-            fn({ created: true, messageCount: 0 });
-          }
           return ctrl;
         }),
         sendMessage: vi.fn((text: string) => {
@@ -445,13 +387,14 @@ describe("Poll Agent Web UI", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Auto-selects highest-vote poll (SAMPLE_POLL, 3 votes > secondPoll, 1 vote) and opens its first-visit session.
+    // Auto-selects highest-vote poll (SAMPLE_POLL, 3 votes > secondPoll, 1 vote) without starting a chat run.
     await waitFor(() => expect(embedMock).toHaveBeenCalledTimes(1));
     expect(openSessions[0]).toEqual({ key: "welcome:park-upgrade" });
     expect(sentMessages).toEqual([]);
 
-    // Check that browsing keeps the iframe and its token.
-    await user.click(await screen.findByRole("link", { name: "Browse all" }));
+    // Switch to second poll via Feed drawer: iframe is NOT remounted and token is NOT re-fetched.
+    await user.click(await screen.findByRole("button", { name: "Feed" }));
+    await user.click(screen.getByRole("button", { name: "Polls" }));
     await user.click(
       screen.getByRole("button", { name: /Local Transit Priority/i }),
     );
@@ -673,7 +616,6 @@ describe("Poll Agent Web UI", () => {
   });
 
   it("loads Conversation feed with Balanced/Trending/Random sort, anonymous posting, and moderation error retention", async () => {
-    const proposeComment = installCommentProposal();
     let lastSort = "";
     let postAttempt = 0;
     vi.stubGlobal(
@@ -684,9 +626,7 @@ describe("Poll Agent Web UI", () => {
         if (url === "/api/polls/park-upgrade/sessions") {
           return jsonResponse({ session: makeSession() }, 201);
         }
-        if (url === "/api/embed/token") {
-          return jsonResponse(COMMENT_EMBED);
-        }
+        if (url === "/api/embed/token") return jsonResponse({ enabled: false });
         if (
           url === "/api/polls/park-upgrade/comments/c-1/endorse" &&
           init?.method === "POST"
@@ -759,7 +699,12 @@ describe("Poll Agent Web UI", () => {
 
     const user = userEvent.setup();
     render(<App />);
-    await proposeComment();
+    // Feed drawer starts closed for chat-first layout; open it via Feed button.
+    expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
+    const feedBtn = await screen.findByRole("button", { name: "Feed" });
+    expect(feedBtn.getAttribute("aria-expanded")).toBe("false");
+    await user.click(feedBtn);
+    expect(feedBtn.getAttribute("aria-expanded")).toBe("true");
     const drawer = screen.getByRole("dialog", { name: "Community feed" });
     expect(drawer.getAttribute("aria-modal")).toBe("true");
     expect(drawer.contains(document.activeElement)).toBe(true);
@@ -779,7 +724,6 @@ describe("Poll Agent Web UI", () => {
     expect(upvoteBtn.textContent).toContain("6");
 
     const input = screen.getByLabelText("Add your perspective");
-    await user.clear(input);
     await user.type(input, "Blocked draft text");
     await user.click(screen.getByLabelText("Post anonymously"));
     await user.click(screen.getByRole("button", { name: "Post" }));
@@ -792,25 +736,29 @@ describe("Poll Agent Web UI", () => {
     await user.click(screen.getByRole("button", { name: "Post" }));
     expect(await screen.findByText("Anonymous")).toBeTruthy();
 
-    // Pressing Escape dismisses the comment review.
+    // Pressing Escape dismisses the Feed drawer and restores focus to Feed button.
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
+    expect(feedBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(feedBtn);
 
     // Reopen and dismiss via Close button, then via backdrop click.
-    await proposeComment();
+    await user.click(feedBtn);
     const reopened = screen.getByRole("dialog", { name: "Community feed" });
     await user.click(within(reopened).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
+    expect(document.activeElement).toBe(feedBtn);
 
-    await proposeComment();
+    await user.click(feedBtn);
     const backdrop = screen.getByRole("dialog", {
       name: "Community feed",
     }).parentElement!;
     await user.click(backdrop);
     expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
+    expect(document.activeElement).toBe(feedBtn);
 
     // Vote from inside the Feed drawer closes the drawer and focuses the Question card.
-    await proposeComment();
+    await user.click(feedBtn);
     const drawerForVote = screen.getByRole("dialog", {
       name: "Community feed",
     });
@@ -821,39 +769,127 @@ describe("Poll Agent Web UI", () => {
     expect(document.activeElement).toBe(questionCard());
   });
 
-  it("pre-fills the inline card when chat proposes a vote and saves only on Lock it in", async () => {
+  it.each(["typed", "suggested"])(
+    "focuses the card after a %s question gets a vote proposal and waits for Lock it in",
+    async (source) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url === "/api/polls")
+            return jsonResponse({ polls: [SAMPLE_POLL] });
+          if (url === "/api/polls/park-upgrade/sessions") {
+            return jsonResponse({ session: makeSession() }, 201);
+          }
+          if (url === "/api/embed/token")
+            return jsonResponse({ enabled: false });
+          if (url.startsWith("/api/polls/park-upgrade/comments")) {
+            return jsonResponse({
+              pollId: "park-upgrade",
+              sort: "balanced",
+              framing: "",
+              comments: [],
+            });
+          }
+          if (
+            url === "/api/sessions/sess-1/messages" &&
+            init?.method === "POST"
+          ) {
+            return jsonResponse({
+              session: makeSession({
+                state: "confirming",
+                proposal: {
+                  optionId: "lighting",
+                  optionLabel: "Night trail lighting",
+                  summary: "You prioritized evening safety.",
+                },
+              }),
+            });
+          }
+          if (
+            url === "/api/sessions/sess-1/ballot" &&
+            init?.method === "POST"
+          ) {
+            return jsonResponse({
+              session: makeSession({
+                state: "recorded",
+                recordedOptionId: "lighting",
+                recordedBallot: [{ optionId: "lighting", value: 1 }],
+              }),
+              results: {
+                pollId: "park-upgrade",
+                method: "single",
+                totalVotes: 6,
+                counts: [
+                  { optionId: "dog-park", label: "Fenced dog park", count: 3 },
+                  {
+                    optionId: "lighting",
+                    label: "Night trail lighting",
+                    count: 3,
+                  },
+                ],
+              },
+            });
+          }
+          return jsonResponse({ error: "Not found" }, 404);
+        }),
+      );
+
+      const user = userEvent.setup();
+      render(<App />);
+      const composer = await screen.findByLabelText(
+        "Share your view in your own words",
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+      const scrolled: Element[] = [];
+      Element.prototype.scrollIntoView = function (this: Element) {
+        scrolled.push(this);
+      };
+      if (source === "suggested") {
+        await user.click(
+          screen.getByRole("button", { name: "What are neighbors saying?" }),
+        );
+      } else {
+        await user.type(composer, "I want night trail lighting for safety");
+        await user.click(screen.getByRole("button", { name: "Send" }));
+      }
+
+      // The card is pre-filled and focused; the voter still taps Lock it in.
+      await waitFor(() => expect(document.activeElement).toBe(questionCard()));
+      const card = questionCard();
+      expect(scrolled).toEqual([card]);
+      expect(
+        within(card)
+          .getByRole("radio", { name: /^Night trail lighting/ })
+          .getAttribute("aria-checked"),
+      ).toBe("true");
+      await user.click(
+        within(card).getByRole("button", { name: "Lock it in" }),
+      );
+      expect(
+        await within(card).findByRole("region", { name: "Poll results" }),
+      ).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Vote" })).toBeTruthy();
+      expect(
+        screen.getByPlaceholderText("Ask anything about this poll…"),
+      ).toBeTruthy();
+    },
+  );
+
+  it("starts a new chat after a vote when a suggested question is tapped, and keeps the saved answer", async () => {
+    const started: string[] = [];
+    const sent: Array<{ url: string; body: unknown }> = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url === "/api/polls") return jsonResponse({ polls: [SAMPLE_POLL] });
         if (url === "/api/polls/park-upgrade/sessions") {
-          return jsonResponse({ session: makeSession() }, 201);
+          const id = `sess-${started.length + 1}`;
+          started.push(id);
+          return jsonResponse({ session: makeSession({ id }) }, 201);
         }
         if (url === "/api/embed/token") return jsonResponse({ enabled: false });
-        if (url.startsWith("/api/polls/park-upgrade/comments")) {
-          return jsonResponse({
-            pollId: "park-upgrade",
-            sort: "balanced",
-            framing: "",
-            comments: [],
-          });
-        }
-        if (
-          url === "/api/sessions/sess-1/messages" &&
-          init?.method === "POST"
-        ) {
-          return jsonResponse({
-            session: makeSession({
-              state: "confirming",
-              proposal: {
-                optionId: "lighting",
-                optionLabel: "Night trail lighting",
-                summary: "You prioritized evening safety.",
-              },
-            }),
-          });
-        }
         if (url === "/api/sessions/sess-1/ballot" && init?.method === "POST") {
           return jsonResponse({
             session: makeSession({
@@ -864,46 +900,107 @@ describe("Poll Agent Web UI", () => {
             results: {
               pollId: "park-upgrade",
               method: "single",
-              totalVotes: 6,
+              totalVotes: 4,
               counts: [
-                { optionId: "dog-park", label: "Fenced dog park", count: 3 },
                 {
                   optionId: "lighting",
                   label: "Night trail lighting",
                   count: 3,
                 },
+                { optionId: "dog-park", label: "Fenced dog park", count: 1 },
               ],
             },
+          });
+        }
+        if (url === "/api/sessions/sess-2/messages") {
+          sent.push({ url, body: JSON.parse(String(init?.body ?? "{}")) });
+          if (sent.length === 3) {
+            return jsonResponse({ error: "Try asking again." }, 502);
+          }
+          return jsonResponse({
+            session: makeSession({
+              id: "sess-2",
+              turnCount: 1,
+              messages: [
+                {
+                  role: "user",
+                  content: "What are neighbors saying?",
+                  createdAt: "2026-12-07T00:00:01Z",
+                },
+                {
+                  role: "assistant",
+                  content:
+                    sent.length === 1
+                      ? "Most neighbors want brighter trails."
+                      : "Some neighbors asked about cost.",
+                  createdAt: "2026-12-07T00:00:02Z",
+                },
+              ],
+            }),
           });
         }
         return jsonResponse({ error: "Not found" }, 404);
       }),
     );
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
 
     const user = userEvent.setup();
     render(<App />);
-    const composer = await screen.findByLabelText(
-      "Share your view in your own words",
+    const card = questionCard;
+    await user.click(
+      await within(await waitFor(card)).findByRole("radio", {
+        name: /^Night trail lighting/,
+      }),
     );
-    expect(screen.queryByRole("dialog")).toBeNull();
-    await user.type(composer, "I want night trail lighting for safety");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(
+      within(card()).getByRole("button", { name: "Lock it in" }),
+    );
+    expect(
+      await within(card()).findByRole("region", { name: "Poll results" }),
+    ).toBeTruthy();
+    expect(started).toEqual(["sess-1"]);
 
-    // The card is pre-filled and focused; the voter still taps Lock it in.
-    await waitFor(() => expect(document.activeElement).toBe(questionCard()));
-    const card = questionCard();
+    const beforeChip = scrolled.length;
+    await user.click(
+      screen.getByRole("button", { name: "What are neighbors saying?" }),
+    );
+    const conversation = screen.getByRole("region", {
+      name: "Poll conversation",
+    });
+    expect(document.activeElement).toBe(conversation);
+    const reply = await within(conversation).findByText(
+      "Most neighbors want brighter trails.",
+    );
+    expect(started).toEqual(["sess-1", "sess-2"]);
+    expect(sent).toHaveLength(1);
+    expect(scrolled.slice(beforeChip)).toEqual([reply.parentElement]);
+    const scrollCount = scrolled.length;
+    await user.type(
+      screen.getByRole("textbox", {
+        name: "Share your view in your own words",
+      }),
+      "What else did people say?",
+    );
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await within(conversation).findByText("Some neighbors asked about cost.");
+    expect(scrolled).toHaveLength(scrollCount);
+
+    await user.click(
+      screen.getByRole("button", { name: "What are neighbors saying?" }),
+    );
+    const error = await within(conversation).findByRole("alert");
+    expect(error.textContent).toBe("Try asking again.");
+    expect(document.activeElement).toBe(conversation);
+    expect(scrolled.at(-1)).toBe(error);
     expect(
-      within(card)
-        .getByRole("radio", { name: /^Night trail lighting/ })
-        .getAttribute("aria-checked"),
-    ).toBe("true");
-    await user.click(within(card).getByRole("button", { name: "Lock it in" }));
-    expect(
-      await within(card).findByRole("region", { name: "Poll results" }),
+      within(card()).getByText("Night trail lighting · your pick"),
     ).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: /neighbors saying/ }),
-    ).toHaveProperty("disabled", false);
+      within(card()).getByRole("region", { name: "Poll results" }),
+    ).toBeTruthy();
   });
 
   it("keeps the new poll's card and session when a previous poll's save finishes late", async () => {
@@ -983,7 +1080,11 @@ describe("Poll Agent Web UI", () => {
     await user.click(parkCard.getByRole("button", { name: "Lock it in" }));
     expect(parkSaves).toBe(2);
 
-    await user.click(screen.getByRole("button", { name: /Next poll/ }));
+    await user.click(screen.getByRole("button", { name: "Feed" }));
+    await user.click(screen.getByRole("button", { name: "Polls" }));
+    await user.click(
+      screen.getByRole("button", { name: /Local Transit Priority/i }),
+    );
     const transitCard = within(
       screen.getByRole("region", { name: secondPoll.prompt }),
     );
@@ -1022,8 +1123,7 @@ describe("Poll Agent Web UI", () => {
     expect(parkSaves).toBe(2);
   });
 
-  it("ignores stale comment responses when switching polls before opening comment review", async () => {
-    const proposeComment = installCommentProposal();
+  it("ignores stale comment responses when switching polls rapidly from the feed", async () => {
     const secondPoll = {
       ...SAMPLE_POLL,
       id: "transit-priority",
@@ -1051,9 +1151,7 @@ describe("Poll Agent Web UI", () => {
             201,
           );
         }
-        if (url === "/api/embed/token") {
-          return jsonResponse(COMMENT_EMBED);
-        }
+        if (url === "/api/embed/token") return jsonResponse({ enabled: false });
         if (url.startsWith("/api/polls/park-upgrade/comments")) {
           return firstCommentsPromise;
         }
@@ -1082,11 +1180,14 @@ describe("Poll Agent Web UI", () => {
 
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("link", { name: "Browse all" }));
+    // Open Feed drawer and switch immediately to the second poll while first comments are pending.
+    await user.click(await screen.findByRole("button", { name: "Feed" }));
+    await user.click(screen.getByRole("button", { name: "Polls" }));
     await user.click(
       screen.getByRole("button", { name: /Local Transit Priority/i }),
     );
-    await proposeComment();
+    // Selecting a poll closes the drawer; reopen Feed to inspect the newer poll's comments.
+    await user.click(await screen.findByRole("button", { name: "Feed" }));
     await user.click(screen.getByRole("button", { name: "Comments" }));
     expect(
       await screen.findByText("Bus signal priority helps commuters."),
@@ -1251,12 +1352,13 @@ describe("Poll Agent Web UI", () => {
     await waitFor(() => expect(seenTokens).toEqual(["tok_fresh_1"]));
 
     // Switch immediately to transit-priority while park-upgrade results are still pending.
-    await user.click(await screen.findByRole("link", { name: "Browse all" }));
+    await user.click(await screen.findByRole("button", { name: "Feed" }));
+    await user.click(screen.getByRole("button", { name: "Polls" }));
     await user.click(
       screen.getByRole("button", { name: /Local Transit Priority/i }),
     );
     expect(
-      await screen.findByRole("region", { name: secondPoll.prompt }),
+      await screen.findByRole("heading", { name: "Local Transit Priority" }),
     ).toBeTruthy();
     await waitFor(() =>
       expect(liveResults()).toMatchObject({
@@ -1285,7 +1387,7 @@ describe("Poll Agent Web UI", () => {
     // Let the stale response settle, then check the transit results survived.
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(
-      screen.getByRole("region", { name: secondPoll.prompt }),
+      screen.getByRole("heading", { name: "Local Transit Priority" }),
     ).toBeTruthy();
     expect(liveResults()).toMatchObject({
       pollId: "transit-priority",
@@ -1302,8 +1404,6 @@ describe("Poll Agent Web UI", () => {
   });
 
   it("pre-fills new answers from propose_new_option and a chat proposal, keeps option order, and saves nothing", async () => {
-    let enableEmbed = true;
-    let onError: (error: unknown) => void = () => {};
     let tools: Array<{ name: string; handler?: (a: unknown) => unknown }> = [];
     window.OnStep = {
       defineTool: (def) => def,
@@ -1314,10 +1414,7 @@ describe("Poll Agent Web UI", () => {
             tools = def.tools;
             return ctrl;
           }),
-          on: vi.fn((event: string, handler: (error: unknown) => void) => {
-            if (event === "error") onError = handler;
-            return ctrl;
-          }),
+          on: vi.fn(() => ctrl),
           openSession: vi.fn(() => ctrl),
           sendMessage: vi.fn(() => ctrl),
           destroy: vi.fn(),
@@ -1337,7 +1434,7 @@ describe("Poll Agent Web UI", () => {
         }
         if (url === "/api/embed/token") {
           return jsonResponse({
-            enabled: enableEmbed,
+            enabled: true,
             embedToken: "tok_demo",
             appOrigin: "https://ll-lamb.com",
             mode: "bridge",
@@ -1393,8 +1490,7 @@ describe("Poll Agent Web UI", () => {
     expect(radios[2]!.getAttribute("aria-checked")).toBe("true");
 
     // Built-in chat proposes a brand-new answer: the add row is filled in.
-    enableEmbed = false;
-    act(() => onError({ message: "Token expired" }));
+    await user.click(screen.getByRole("button", { name: "Built-in Chat" }));
     await user.type(
       screen.getByLabelText("Share your view in your own words"),
       "A splash pad",

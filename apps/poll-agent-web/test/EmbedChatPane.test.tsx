@@ -199,29 +199,7 @@ describe("EmbedChatPane & pollReferences", () => {
       topComments: [],
     });
 
-    // Neither a late nor a fresh sessionOpened sends a message.
-    sdk.emit("sessionOpened", {
-      key: "welcome:park-upgrade",
-      created: true,
-      messageCount: 0,
-    });
     expect(sdk.sentMessages).toHaveLength(0);
-
-    sdk.emit("sessionOpened", {
-      key: "poll:transit-priority",
-      created: true,
-      messageCount: 0,
-    });
-    expect(sdk.sentMessages).toHaveLength(0);
-
-    // Duplicate sessionOpened does not double-send.
-    sdk.emit("sessionOpened", {
-      key: "poll:transit-priority",
-      created: true,
-      messageCount: 0,
-    });
-    expect(sdk.sentMessages).toHaveLength(0);
-
     expect(frame.getAttribute("data-expanded")).toBe("false");
     await user.click(
       screen.getByRole("button", { name: "What are neighbors saying?" }),
@@ -234,5 +212,97 @@ describe("EmbedChatPane & pollReferences", () => {
     expect(onAuthError).not.toHaveBeenCalled();
     sdk.emit("error", { message: "Embed token expired (401)" });
     expect(onAuthError).toHaveBeenCalledTimes(1);
+  });
+
+  it("grows the frame when a run starts in this poll's session, not a previous poll's", async () => {
+    const sdk = installMockOnStep();
+    const pane = (poll: PollSummary) => (
+      <EmbedChatPane
+        poll={poll}
+        embedToken="tok_1"
+        appOrigin="https://ll-lamb.com"
+        onSelectOption={async () => ({ ok: true })}
+        onAddAndSelectOption={async () => ({ ok: true })}
+      />
+    );
+    const { container, rerender } = render(pane(POLL_A));
+    await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
+    act(() => sdk.emit("ready"));
+    const frame = container.querySelector(".embed-frame-host")!;
+    expect(frame.getAttribute("data-expanded")).toBe("false");
+
+    // Payload shapes as the live LL-Lamb SDK sends them (2026-12-12).
+    const opened = (key: string, id: string) =>
+      act(() =>
+        sdk.emit("sessionOpened", {
+          session_id: id,
+          scope_key: key,
+          created: true,
+        }),
+      );
+    const run = (id: string) =>
+      act(() => sdk.emit("runStarted", { session_id: id, message_id: "m1" }));
+
+    // Before any session id is known, a run grows the frame.
+    run("sess-a");
+    expect(frame.getAttribute("data-expanded")).toBe("true");
+    opened("poll:park-upgrade", "sess-a");
+
+    // While the new session opens, reject a run known to be from the previous
+    // poll. An unfamiliar run can still expand before the SDK confirms its ID.
+    rerender(pane(POLL_B));
+    expect(frame.getAttribute("data-expanded")).toBe("false");
+    opened("poll:park-upgrade", "sess-a");
+    run("sess-a");
+    expect(frame.getAttribute("data-expanded")).toBe("false");
+    run("sess-b");
+    expect(frame.getAttribute("data-expanded")).toBe("true");
+
+    rerender(pane(POLL_A));
+    rerender(pane(POLL_B));
+    opened("poll:transit-priority", "sess-b");
+    run("sess-a");
+    expect(frame.getAttribute("data-expanded")).toBe("false");
+    opened("poll:park-upgrade", "sess-a");
+    run("sess-a");
+    expect(frame.getAttribute("data-expanded")).toBe("false");
+    run("sess-b");
+    expect(frame.getAttribute("data-expanded")).toBe("true");
+  });
+
+  it("scrolls the chat into view and focuses it when a suggested question is tapped", async () => {
+    const sdk = installMockOnStep();
+    const user = userEvent.setup();
+    const scrolled: Array<{ el: Element; opts: unknown }> = [];
+    Element.prototype.scrollIntoView = function (this: Element, opts) {
+      scrolled.push({ el: this, opts });
+    };
+    const { container } = render(
+      <EmbedChatPane
+        poll={POLL_A}
+        embedToken="tok_1"
+        appOrigin="https://ll-lamb.com"
+        onSelectOption={async () => ({ ok: true })}
+        onAddAndSelectOption={async () => ({ ok: true })}
+      />,
+    );
+    await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
+    act(() => sdk.emit("ready"));
+    const frame = container.querySelector(".embed-frame-host")!;
+    const iframe = document.createElement("iframe");
+    frame.appendChild(iframe);
+
+    try {
+      await user.click(
+        screen.getByRole("button", { name: "How much does each option cost?" }),
+      );
+      expect(sdk.sentMessages).toEqual(["How much does each option cost?"]);
+      expect(scrolled).toEqual([
+        { el: frame, opts: { block: "nearest", behavior: "smooth" } },
+      ]);
+      expect(document.activeElement).toBe(iframe);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
   });
 });

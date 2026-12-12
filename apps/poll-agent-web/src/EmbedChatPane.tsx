@@ -7,6 +7,7 @@ import type {
   PollSummary,
   VotePair,
 } from "./api.js";
+import { scrollBehavior } from "./scrollBehavior.js";
 import { getPollReference } from "./pollReferences.js";
 
 const EMBED_SDK_VERSION = "1.7.0";
@@ -40,7 +41,6 @@ interface OnStepBridgeInstance {
   ): OnStepBridgeInstance;
   openSession(session: string | { key: string } | null): OnStepBridgeInstance;
   sendMessage?(text: string): OnStepBridgeInstance;
-  send?(text: string): Promise<unknown>;
   destroy?(): void;
 }
 
@@ -161,6 +161,13 @@ function sessionKeyFor(pollId: string, isFirstVisit: boolean): string {
   return isFirstVisit ? `welcome:${pollId}` : `poll:${pollId}`;
 }
 
+/** A string field of an SDK event payload, e.g. `scope_key` or `session_id`. */
+function eventField(payload: unknown, field: string): string | null {
+  if (!payload || typeof payload !== "object") return null;
+  const value = (payload as Record<string, unknown>)[field];
+  return typeof value === "string" ? value : null;
+}
+
 export interface BridgeActionResult {
   ok: boolean;
   error?: string;
@@ -174,6 +181,7 @@ export interface EmbedChatPaneProps {
   comments?: PollComment[];
   cards?: PollCards | null;
   isFirstVisit?: boolean;
+  hidden?: boolean;
   onAuthError?: () => void;
   onSelectOption: (optionId: string) => Promise<BridgeActionResult>;
   onProposeBallot?: (pairs: VotePair[]) => BridgeActionResult;
@@ -197,6 +205,7 @@ export function EmbedChatPane({
   comments = [],
   cards = null,
   isFirstVisit = false,
+  hidden = false,
   onAuthError,
   onSelectOption,
   onProposeBallot,
@@ -242,13 +251,27 @@ export function EmbedChatPane({
   const sendQuestion = (question: string) => {
     setExpandedKey(sessionKey);
     instanceRef.current?.sendMessage?.(question);
+    const host = containerRef.current;
+    host?.scrollIntoView?.({ block: "nearest", behavior: scrollBehavior() });
+    host?.querySelector("iframe")?.focus();
   };
 
   useEffect(() => {
     let cancelled = false;
     let instance: OnStepBridgeInstance | null = null;
+    // Bridge instances confirm a session ID for each scope they open.
+    const sessions = new Map<string, string>();
     const expand = () => {
       if (!cancelled) setExpandedKey(activeKeyRef.current);
+    };
+    const expandForActiveRun = (payload: unknown) => {
+      const id = eventField(payload, "session_id");
+      const activeId = sessions.get(activeKeyRef.current);
+      if (activeId !== undefined) {
+        if (id === activeId) expand();
+      } else if (![...sessions.values()].some((knownId) => knownId === id)) {
+        expand();
+      }
     };
     setEmbedError(null);
     setReady(false);
@@ -557,7 +580,14 @@ export function EmbedChatPane({
             }
           })
           .on("composerFocus", expand)
-          .on("runStarted", expand)
+          .on("runStarted", expandForActiveRun)
+          .on("sessionOpened", (payload) => {
+            const key = eventField(payload, "scope_key");
+            const id = eventField(payload, "session_id");
+            if (!cancelled && key === activeKeyRef.current && id) {
+              sessions.set(key, id);
+            }
+          })
           .on("error", (err) => {
             if (!cancelled) {
               const msg =
@@ -607,6 +637,7 @@ export function EmbedChatPane({
   return (
     <div
       className="embed-shell"
+      hidden={hidden}
       role="region"
       aria-label="LL-Lamb embedded poll chat"
     >
