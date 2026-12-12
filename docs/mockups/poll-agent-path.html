@@ -1,0 +1,981 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Poll Agent: the inline poll path</title>
+<!--
+  Poll Agent inline poll path, ticket #841, epic #833. Design of record for
+  #834 to #840.
+
+  One column of inline cards, no popups or drawers. In order:
+    1 Hello (first visit only, two wordings)
+    2 Question (single, approval, ranked, score; Lock it in; Other / Unsure;
+      + Add an option; Ask about this) plus nothing-picked, saving and
+      could-not-save states
+    AI suggestion card (Accept / Dismiss) and the inline "Ask about this" chat
+    3 Reveal (bars for single and approval, final-round bars plus elimination
+      round stepper for ranked, averages plus a distribution strip for score;
+      at least two line wordings, a thanks line for score polls and
+      Other / Unsure; loading, empty, error)
+    4 Learn (article cards, one expanded; loading, empty, error)
+    5 Voices (top three comments, upvote, comment box with Anonymous)
+    6 Next (progress dots, day streak, Next poll) and the finished set
+    Phone width: the path as it moves, 390 px frames.
+
+  Tokens: values copied from apps/poll-agent-web/src/styles.css (:root).
+  Chart colours follow the dataviz skill: one accent (--accent) for "You",
+  one muted slate for every other option, values always written as text, and
+  "You" always carries a label and a check mark, never colour alone.
+  Self-contained: no external fonts or scripts. The small script at the
+  bottom only replays animations and makes toggles clickable; the page reads
+  fully with scripts off. All people, numbers, articles and sources are fake.
+  Animation respects prefers-reduced-motion.
+-->
+<style>
+  :root {
+    color-scheme: light;
+    /* Exact values from apps/poll-agent-web/src/styles.css */
+    --bg: #f8f9fb;
+    --surface: #ffffff;
+    --surface-muted: #f1f4f8;
+    --surface-hover: rgba(15, 23, 42, 0.045);
+    --surface-active: rgba(37, 99, 235, 0.08);
+    --border: rgba(15, 23, 42, 0.08);
+    --border-strong: rgba(15, 23, 42, 0.14);
+    --text: #0f172a;
+    --text-muted: #526071;
+    --text-subtle: #556272;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-soft: #eff6ff;
+    --accent-border: rgba(37, 99, 235, 0.24);
+    --accent-ring: rgba(37, 99, 235, 0.14);
+    --on-accent: #ffffff;
+    --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --shadow-card: 0 2px 10px rgba(15, 23, 42, 0.05);
+    --danger-bg: #fef2f2;
+    --danger-border: #fecaca;
+    --danger-text: #b91c1c;
+    --radius-sm: 8px;
+    --radius-md: 10px;
+    --radius: 12px;
+    --radius-lg: 16px;
+    --radius-xl: 20px;
+    --ease: 150ms cubic-bezier(0.2, 0, 0, 1);
+    /* Chart tokens (new, proposed for styles.css): one accent, one muted. */
+    --chart-you: var(--accent);
+    --chart-other: #94a3b8;
+    --chart-track: var(--surface-muted);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+    color: var(--text);
+    background: var(--bg);
+    -webkit-font-smoothing: antialiased;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.45; }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* ── Deck chrome (not part of the design) ─────────────────────────── */
+  .deck { max-width: 1240px; margin: 0 auto; padding: 32px 24px 80px; }
+  .deck-head h1 { font-size: 1.6rem; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .deck-head p { margin: 0 0 6px; color: var(--text-muted); max-width: 760px; }
+  .fake { display: inline-block; font-size: 0.72rem; font-weight: 600; color: var(--text-muted); background: var(--surface-muted); border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; margin-top: 6px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 0; padding: 0; list-style: none; }
+  .toc a { display: inline-block; font-size: 0.8rem; color: var(--text-muted); text-decoration: none; border: 1px solid var(--border-strong); border-radius: 999px; padding: 4px 12px; background: var(--surface); }
+  .toc a:hover { color: var(--accent); border-color: var(--accent-border); }
+  .sec { margin-top: 56px; }
+  .sec > h2 { font-size: 1.15rem; margin: 0 0 4px; }
+  .sec > .why { margin: 0 0 18px; color: var(--text-muted); font-size: 0.9rem; max-width: 780px; }
+  .grid { display: grid; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); align-items: start; }
+  .grid.wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr)); }
+  .cap { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-subtle); margin: 0 0 8px; }
+  .note { font-size: 0.78rem; color: var(--text-muted); margin: 8px 2px 0; }
+
+  /* ── The card ─────────────────────────────────────────────────────── */
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); padding: 20px; max-width: 600px; }
+  .eyebrow { display: flex; align-items: center; gap: 8px; font-size: 0.75rem; color: var(--text-muted); font-weight: 600; margin-bottom: 6px; }
+  .eyebrow .dot { width: 3px; height: 3px; border-radius: 50%; background: var(--text-subtle); }
+  .card h3 { font-size: 1.08rem; line-height: 1.35; margin: 0 0 4px; letter-spacing: -0.005em; }
+  .hint { font-size: 0.84rem; color: var(--text-muted); margin: 0 0 14px; }
+  .hello { font-size: 1.05rem; margin: 0; }
+  .hello + .hello-sub { margin: 6px 0 0; color: var(--text-muted); font-size: 0.9rem; }
+  .wave { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); margin-bottom: 10px; }
+
+  /* Choice rows */
+  .choices { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .choice { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; min-height: 48px; padding: 10px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); transition: background var(--ease), border-color var(--ease); }
+  .choice:hover { background: var(--surface-hover); }
+  .choice .mark { flex: none; width: 22px; height: 22px; border: 2px solid var(--border-strong); display: grid; place-items: center; font-size: 0.75rem; font-weight: 700; color: var(--on-accent); }
+  .choice .mark.round { border-radius: 50%; }
+  .choice .mark.square { border-radius: 6px; }
+  .choice .mark.num { border-radius: 50%; color: var(--text-subtle); border-style: dashed; }
+  .choice .lbl { flex: 1; min-width: 0; }
+  .choice .lbl b { display: block; font-weight: 600; font-size: 0.93rem; }
+  .choice .lbl span { display: block; font-size: 0.8rem; color: var(--text-muted); }
+  .choice[aria-pressed="true"], .choice[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 3px var(--accent-ring); }
+  .choice[aria-pressed="true"] .mark, .choice[aria-checked="true"] .mark { background: var(--accent); border-color: var(--accent); border-style: solid; color: var(--on-accent); }
+  .choice.other { border-style: dashed; }
+  .add-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 8px 14px; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: transparent; color: var(--text-muted); font-size: 0.88rem; font-weight: 500; }
+  .add-row:hover { color: var(--accent); border-color: var(--accent-border); }
+  .add-open { border: 1px solid var(--accent-border); border-radius: var(--radius); padding: 10px; display: grid; gap: 8px; background: var(--surface); }
+  .add-open label { font-size: 0.8rem; font-weight: 600; }
+  .field { width: 100%; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); font-size: 0.92rem; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .row.end { justify-content: flex-end; }
+  .row.between { justify-content: space-between; }
+
+  .btn { border: 1px solid transparent; border-radius: var(--radius); padding: 10px 18px; font-weight: 600; font-size: 0.92rem; min-height: 44px; transition: background var(--ease); }
+  .btn.primary { background: var(--accent); color: var(--on-accent); }
+  .btn.primary:hover { background: var(--accent-hover); }
+  .btn.primary[disabled] { background: var(--surface-muted); color: var(--text-subtle); border-color: var(--border-strong); cursor: not-allowed; }
+  .btn.quiet { background: var(--surface); border-color: var(--border-strong); color: var(--text); }
+  .btn.quiet:hover { background: var(--surface-hover); }
+  .btn.text { background: transparent; color: var(--text-muted); padding: 10px 8px; }
+  .btn.small { min-height: 36px; padding: 6px 12px; font-size: 0.84rem; border-radius: var(--radius-sm); }
+  .btn.block { width: 100%; }
+  .lock { margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .lock .status { font-size: 0.82rem; color: var(--text-muted); }
+
+  .ask { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .ask-btn { display: inline-flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--text-muted); font-size: 0.86rem; font-weight: 500; padding: 6px 4px; border-radius: var(--radius-sm); }
+  .ask-btn:hover { color: var(--accent); background: var(--accent-soft); }
+
+  /* Score faces */
+  .score-rows { display: grid; gap: 14px; }
+  .score-row .name { font-weight: 600; font-size: 0.92rem; margin-bottom: 6px; }
+  .faces { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .face { width: 40px; display: grid; justify-items: center; gap: 2px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); padding: 4px 0 3px; color: var(--text-muted); }
+  .face svg { width: 24px; height: 24px; }
+  .face small { font-size: 0.7rem; font-weight: 600; line-height: 1; }
+  .face[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+  .chip { border: 1px dashed var(--border-strong); border-radius: 999px; background: var(--surface); padding: 6px 12px; font-size: 0.8rem; color: var(--text-muted); min-height: 36px; }
+  .chip[aria-checked="true"] { border-style: solid; border-color: var(--accent); color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+  .scale-key { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text-subtle); max-width: 226px; margin-bottom: 10px; }
+
+  /* Inline notes inside a card */
+  .inline-err { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--danger-border); background: var(--danger-bg); color: var(--danger-text); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 0.86rem; margin-top: 12px; }
+  .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--accent-border); border-top-color: var(--accent); animation: spin 0.8s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* AI suggestion + chat */
+  .ai { border-color: var(--accent-border); background: linear-gradient(var(--accent-soft), var(--surface) 70%); }
+  .ai-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 600; color: var(--accent); margin-bottom: 8px; }
+  .ai p.say { margin: 0 0 4px; font-size: 0.98rem; font-weight: 600; }
+  .ai p.small { margin: 0 0 14px; font-size: 0.8rem; color: var(--text-muted); }
+  .chat { margin-top: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 12px; display: grid; gap: 10px; background: var(--surface); }
+  .bubble { max-width: 88%; padding: 8px 12px; border-radius: 14px; font-size: 0.88rem; }
+  .bubble.me { justify-self: end; background: var(--accent); color: var(--on-accent); border-bottom-right-radius: 4px; }
+  .bubble.bot { justify-self: start; background: var(--surface-muted); border-bottom-left-radius: 4px; }
+  .chat-head { display: flex; justify-content: space-between; align-items: center; font-size: 0.8rem; font-weight: 600; color: var(--text-muted); }
+  .chat-form { display: flex; gap: 8px; }
+  .chat-form .field { flex: 1; min-width: 0; }
+  .typing { display: inline-flex; gap: 4px; }
+  .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-subtle); animation: blink 1.2s infinite; }
+  .typing i:nth-child(2) { animation-delay: 0.2s; }
+  .typing i:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+
+  /* ── Reveal charts ────────────────────────────────────────────────── */
+  .line { font-size: 1.02rem; font-weight: 600; margin: 0 0 14px; }
+  .line em { font-style: normal; color: var(--accent); }
+  .bars { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+  .bar-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 0.88rem; margin-bottom: 4px; }
+  .bar-top .nm { min-width: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .bar-top .val { font-variant-numeric: tabular-nums; color: var(--text-muted); white-space: nowrap; }
+  .track { height: 12px; background: var(--chart-track); border-radius: 4px; overflow: hidden; }
+  .fill { height: 100%; width: var(--w); background: var(--chart-other); border-radius: 0 4px 4px 0; transform-origin: left; }
+  .you .fill { background: var(--chart-you); }
+  .you .nm { font-weight: 700; }
+  .you .val { color: var(--text); font-weight: 700; }
+  .you-pill { display: inline-flex; align-items: center; gap: 3px; font-size: 0.7rem; font-weight: 700; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border); border-radius: 999px; padding: 0 7px; line-height: 1.5; }
+  .animate .fill { animation: grow 900ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .animate li:nth-child(2) .fill { animation-delay: 80ms; }
+  .animate li:nth-child(3) .fill { animation-delay: 160ms; }
+  .animate li:nth-child(4) .fill { animation-delay: 240ms; }
+  .animate .line { animation: rise 500ms 600ms both; }
+  @keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  @keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .chart-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; font-size: 0.78rem; color: var(--text-muted); }
+  .linkish { border: 0; background: transparent; color: var(--accent); font-size: 0.8rem; font-weight: 600; padding: 4px 2px; }
+
+  .stepper { display: flex; gap: 4px; padding: 3px; background: var(--surface-muted); border-radius: var(--radius-sm); margin-bottom: 12px; }
+  .stepper button { flex: 1; border: 0; background: transparent; border-radius: 6px; padding: 6px 4px; font-size: 0.8rem; font-weight: 600; color: var(--text-muted); min-height: 32px; }
+  .stepper button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-xs); }
+  .round-note { font-size: 0.82rem; color: var(--text-muted); margin: 0 0 12px; min-height: 2.4em; }
+  .out .nm { color: var(--text-subtle); text-decoration: line-through; }
+  .out .fill { width: 0; }
+
+  .avg-row { display: grid; gap: 6px; }
+  .avg-row + .avg-row { margin-top: 14px; }
+  .avg-track { position: relative; height: 12px; background: var(--chart-track); border-radius: 4px; }
+  .avg-track .fill { position: absolute; inset: 0 auto 0 0; background: var(--chart-other); }
+  .avg-track .me { position: absolute; top: -4px; bottom: -4px; width: 4px; margin-left: -2px; background: var(--chart-you); border-radius: 2px; box-shadow: 0 0 0 2px var(--surface); }
+  .dist { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; align-items: end; height: 26px; max-width: 220px; }
+  .dist span { background: var(--chart-other); border-radius: 2px 2px 0 0; height: var(--h); opacity: 0.6; }
+  .dist span.mine { background: var(--chart-you); opacity: 1; }
+  .dist-axis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; max-width: 220px; font-size: 0.66rem; color: var(--text-subtle); text-align: center; }
+  .dist-axis .mine { color: var(--accent); font-weight: 700; }
+  .avg-meta > div { flex: 1 1 160px; max-width: 220px; }
+  .avg-meta { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+
+  /* Loading / empty / error */
+  .skel { background: linear-gradient(90deg, var(--surface-muted) 25%, #e7ebf1 50%, var(--surface-muted) 75%); background-size: 200% 100%; border-radius: 6px; animation: shimmer 1.4s infinite; }
+  @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  .skel.t { height: 16px; width: 70%; margin-bottom: 16px; }
+  .skel.l { height: 10px; width: 40%; margin-bottom: 6px; }
+  .skel.b { height: 12px; margin-bottom: 14px; }
+  .state { text-align: center; padding: 8px 4px; }
+  .state .ico { width: 40px; height: 40px; border-radius: 50%; display: inline-grid; place-items: center; background: var(--surface-muted); color: var(--text-muted); margin-bottom: 8px; }
+  .state.err .ico { background: var(--danger-bg); color: var(--danger-text); }
+  .state p { margin: 0 0 4px; }
+  .state .sub { font-size: 0.85rem; color: var(--text-muted); margin-bottom: 12px; }
+  .load-line { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--text-muted); margin-bottom: 14px; }
+
+  /* ── Learn ───────────────────────────────────────────────────────── */
+  .art { border: 1px solid var(--border-strong); border-radius: var(--radius); }
+  .art + .art { margin-top: 10px; }
+  .art-head { display: flex; gap: 12px; align-items: flex-start; width: 100%; text-align: left; border: 0; background: transparent; padding: 12px 14px; border-radius: var(--radius); }
+  .art-head:hover { background: var(--surface-hover); }
+  .art-head .ttl { flex: 1; min-width: 0; }
+  .art-head b { display: block; font-size: 0.94rem; line-height: 1.35; }
+  .art-head span { display: block; font-size: 0.78rem; color: var(--text-muted); margin-top: 2px; }
+  .chev { flex: none; color: var(--text-subtle); transition: transform var(--ease); margin-top: 2px; }
+  .art-head[aria-expanded="true"] .chev { transform: rotate(180deg); }
+  .art-body { padding: 0 14px 14px; font-size: 0.88rem; color: var(--text); }
+  .art-body p { margin: 0 0 8px; }
+  .art-body a { color: var(--accent); font-weight: 600; font-size: 0.84rem; text-decoration: none; }
+  .art-head[aria-expanded="false"] + .art-body { display: none; }
+
+  /* ── Voices ──────────────────────────────────────────────────────── */
+  .cmts { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 12px; }
+  .cmt { display: flex; gap: 10px; }
+  .av { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 0.72rem; font-weight: 700; background: var(--surface-muted); color: var(--text-muted); }
+  .cmt .body { flex: 1; min-width: 0; }
+  .cmt .who { font-size: 0.78rem; color: var(--text-muted); }
+  .cmt .who b { color: var(--text); font-weight: 600; }
+  .cmt p { margin: 2px 0 0; font-size: 0.9rem; }
+  .up { flex: none; display: grid; justify-items: center; align-content: start; gap: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); min-width: 44px; min-height: 44px; padding: 4px 6px; font-size: 0.78rem; font-weight: 600; color: var(--text-muted); }
+  .up[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+  .compose { border-top: 1px solid var(--border); padding-top: 14px; display: grid; gap: 8px; }
+  .compose label.lab { font-size: 0.84rem; font-weight: 600; }
+  textarea.field { resize: vertical; min-height: 64px; }
+  .toggle { display: inline-flex; align-items: center; gap: 8px; border: 0; background: transparent; padding: 6px 0; font-size: 0.86rem; color: var(--text); }
+  .toggle .sw { width: 34px; height: 20px; border-radius: 999px; background: var(--border-strong); position: relative; transition: background var(--ease); }
+  .toggle .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--surface); box-shadow: var(--shadow-xs); transition: transform var(--ease); }
+  .toggle[aria-checked="true"] .sw { background: var(--accent); }
+  .toggle[aria-checked="true"] .sw::after { transform: translateX(14px); }
+
+  /* ── Next ────────────────────────────────────────────────────────── */
+  .dots { display: flex; gap: 6px; align-items: center; margin: 0; padding: 0; list-style: none; }
+  .dots li { width: 10px; height: 10px; border-radius: 50%; background: var(--surface-muted); border: 1px solid var(--border-strong); }
+  .dots li.done { background: var(--accent); border-color: var(--accent); }
+  .dots li.now { width: 22px; border-radius: 999px; background: var(--accent-soft); border-color: var(--accent); }
+  .next-meta { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  .count { font-size: 0.9rem; font-weight: 600; }
+  .streak { display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; color: var(--text-muted); border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; }
+  .up-next { font-size: 0.82rem; color: var(--text-muted); margin: 0 0 12px; }
+  .up-next b { color: var(--text); }
+  .done-card { text-align: center; position: relative; overflow: hidden; }
+  .done-card h3 { font-size: 1.2rem; }
+  .confetti { position: absolute; inset: 0; pointer-events: none; }
+  .confetti i { position: absolute; top: -10px; width: 7px; height: 11px; border-radius: 2px; opacity: 0; animation: fall 1.6s ease-in both; }
+  @keyframes fall { 0% { opacity: 0; transform: translateY(0) rotate(0); } 10% { opacity: 1; } 100% { opacity: 0; transform: translateY(170px) rotate(260deg); } }
+  .check-big { width: 52px; height: 52px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: inline-grid; place-items: center; margin: 8px 0 10px; animation: pop 500ms cubic-bezier(0.2, 0, 0, 1.4) both; }
+  @keyframes pop { from { transform: scale(0.4); opacity: 0; } to { transform: none; opacity: 1; } }
+
+  /* ── Phone frames ────────────────────────────────────────────────── */
+  .phones { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+  .phone { width: min(390px, 100%); border: 1px solid var(--border-strong); border-radius: 28px; background: var(--bg); overflow: hidden; box-shadow: var(--shadow-card); }
+  .phone-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 52px; padding: 0 16px; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 0.86rem; font-weight: 600; }
+  .phone-bar .dots li { width: 8px; height: 8px; }
+  .phone-bar .dots li.now { width: 16px; }
+  .phone-body { padding: 12px; display: grid; gap: 10px; }
+  .phone .card { padding: 16px; border-radius: var(--radius); }
+  .done-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.84rem; color: var(--text-muted); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
+  .done-line b { color: var(--text); font-weight: 600; }
+  .phone-cap { font-size: 0.78rem; color: var(--text-muted); margin: 8px 4px 0; max-width: 390px; }
+
+  @media (max-width: 600px) {
+    .deck { padding: 20px 14px 60px; }
+    .card { padding: 16px; }
+    .phone { border-radius: 20px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition: none !important; }
+    .confetti { display: none; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="f0" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.5" cy="10" r="1.2" fill="currentColor"/><circle cx="15.5" cy="10" r="1.2" fill="currentColor"/><path d="M8 17 q4 -4 8 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="f1" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.5" cy="10" r="1.2" fill="currentColor"/><circle cx="15.5" cy="10" r="1.2" fill="currentColor"/><path d="M8 16.5 q4 -2 8 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="f2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.5" cy="10" r="1.2" fill="currentColor"/><circle cx="15.5" cy="10" r="1.2" fill="currentColor"/><path d="M8.5 16 h7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="f3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.5" cy="10" r="1.2" fill="currentColor"/><circle cx="15.5" cy="10" r="1.2" fill="currentColor"/><path d="M8 15 q4 2 8 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="f4" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.5" cy="10" r="1.2" fill="currentColor"/><circle cx="15.5" cy="10" r="1.2" fill="currentColor"/><path d="M7.5 14.5 q4.5 4 9 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="f5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.5" cy="9.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="9.5" r="1.2" fill="currentColor"/><path d="M7 13.5 q5 6 10 0 z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5 l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 16 16"><path d="M8 1.5 9.4 6.6 14.5 8 9.4 9.4 8 14.5 6.6 9.4 1.5 8 6.6 6.6z" fill="currentColor"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 3 3.5 9h3v4h3V9h3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3" fill="currentColor"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6 13 13M3 13l1.4-1.4M11.6 4.4 13 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 16 16"><path d="M5 9V4.5a1 1 0 0 1 2 0V8m0-4.5V3a1 1 0 0 1 2 0v5m0-4a1 1 0 0 1 2 0v4.5m0-2.5a1 1 0 0 1 2 0V10a5 5 0 0 1-9.2 2.7L2.4 9.6a1 1 0 0 1 1.7-1.1L5 9.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 4.5v4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="11.2" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-book" viewBox="0 0 16 16"><path d="M2.5 3.5c2-1 4-1 5.5 0v9.5c-1.5-1-3.5-1-5.5 0zM13.5 3.5c-2-1-4-1-5.5 0v9.5c1.5-1 3.5-1 5.5 0z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+    <symbol id="i-bars" viewBox="0 0 16 16"><path d="M3 13V8M8 13V3M13 13V6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  </defs>
+</svg>
+
+<main class="deck">
+  <header class="deck-head">
+    <h1>Poll Agent: the inline poll path</h1>
+    <p>One poll at a time, as cards in one column. Tap an answer, see the result, read one short card, move on. No popups, no drawers, no points or badges.</p>
+    <p>Design of record for epic #833 (tickets #834 to #840). Path order: Hello, Question, Reveal, Learn, Voices, Next.</p>
+    <span class="fake">Illustrative only: every person, number, article and source here is made up.</span>
+    <ul class="toc" aria-label="Sections">
+      <li><a href="#hello">1 Hello</a></li>
+      <li><a href="#question">2 Question</a></li>
+      <li><a href="#ai">AI suggestion and Ask</a></li>
+      <li><a href="#reveal">3 Reveal</a></li>
+      <li><a href="#learn">4 Learn</a></li>
+      <li><a href="#voices">5 Voices</a></li>
+      <li><a href="#next">6 Next</a></li>
+      <li><a href="#phone">Phone width</a></li>
+    </ul>
+  </header>
+
+  <!-- ═════════════ 1 HELLO ═════════════ -->
+  <section class="sec" id="hello">
+    <h2>1 · Hello</h2>
+    <p class="why">First visit only. One or two lines: a welcome and what to do. Comes from our own data, so it shows instantly (no AI wait). The first poll's Question card sits right under it.</p>
+    <div class="grid">
+      <div>
+        <p class="cap">Wording A</p>
+        <article class="card" aria-label="Hello">
+          <span class="wave"><svg width="18" height="18" aria-hidden="true"><use href="#i-wave"/></svg></span>
+          <p class="hello"><b>Hi.</b> Answer quick polls about your area, then see what others picked.</p>
+        </article>
+      </div>
+      <div>
+        <p class="cap">Wording B</p>
+        <article class="card" aria-label="Hello">
+          <span class="wave"><svg width="18" height="18" aria-hidden="true"><use href="#i-wave"/></svg></span>
+          <p class="hello"><b>Welcome.</b> Six short polls about your area.</p>
+          <p class="hello-sub">Tap an answer, then see how other voters chose.</p>
+        </article>
+      </div>
+      <div>
+        <p class="cap">Returning visit</p>
+        <div class="done-line" style="max-width:600px"><span>Hello is skipped after the first visit. The path opens on the next unanswered poll.</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════════ 2 QUESTION ═════════════ -->
+  <section class="sec" id="question">
+    <h2>2 · Question</h2>
+    <p class="why">Tap choices right in the card. One "Lock it in" saves the answer. "Other / Unsure" is always there as one choice on its own, below the others, and so is "+ Add an option". "Ask about this" opens the AI chat in place, below the card.</p>
+    <div class="grid wide">
+      <!-- single -->
+      <div>
+        <p class="cap">Single choice: tap one</p>
+        <article class="card" aria-labelledby="q-single">
+          <div class="eyebrow">Poll 3 of 6 <span class="dot"></span> Riverside Park Upgrade</div>
+          <h3 id="q-single">What should we fund first at Riverside Park?</h3>
+          <p class="hint">Tap one.</p>
+          <div class="choices" role="radiogroup" aria-labelledby="q-single">
+            <button class="choice" role="radio" aria-checked="false"><span class="mark round"></span><span class="lbl"><b>New kids playground</b><span>Climbing structures, swings and shaded seats.</span></span></button>
+            <button class="choice" role="radio" aria-checked="true"><span class="mark round"><svg width="12" height="12" aria-hidden="true"><use href="#i-check"/></svg></span><span class="lbl"><b>Night trail lighting</b><span>Solar lamps along the main walking loop.</span></span></button>
+            <button class="choice" role="radio" aria-checked="false"><span class="mark round"></span><span class="lbl"><b>Fenced dog park</b><span>Off-leash area with water for pets.</span></span></button>
+            <button class="choice other" role="radio" aria-checked="false"><span class="mark round"></span><span class="lbl"><b>Other / Unsure</b><span>Something else, or not sure yet.</span></span></button>
+            <button class="add-row"><svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg>Add an option</button>
+          </div>
+          <div class="lock"><span class="status">You picked Night trail lighting.</span><button class="btn primary">Lock it in</button></div>
+          <div class="ask"><button class="ask-btn" data-ask><svg width="16" height="16" aria-hidden="true"><use href="#i-chat"/></svg>Ask about this</button></div>
+        </article>
+      </div>
+
+      <!-- approval -->
+      <div>
+        <p class="cap">Approval: tap all you like (with "Add an option" open)</p>
+        <article class="card" aria-labelledby="q-appr">
+          <div class="eyebrow">Poll 4 of 6 <span class="dot"></span> Monthly Community Meetings</div>
+          <h3 id="q-appr">How should monthly meetings run?</h3>
+          <p class="hint">Tap every one you'd be happy with.</p>
+          <div class="choices" role="group" aria-labelledby="q-appr">
+            <button class="choice" role="checkbox" aria-checked="false"><span class="mark square"></span><span class="lbl"><b>In-person only</b></span></button>
+            <button class="choice" role="checkbox" aria-checked="true"><span class="mark square"><svg width="12" height="12" aria-hidden="true"><use href="#i-check"/></svg></span><span class="lbl"><b>In-person + Zoom</b></span></button>
+            <button class="choice" role="checkbox" aria-checked="true"><span class="mark square"><svg width="12" height="12" aria-hidden="true"><use href="#i-check"/></svg></span><span class="lbl"><b>Async online forum</b></span></button>
+            <button class="choice other" role="checkbox" aria-checked="false"><span class="mark round"></span><span class="lbl"><b>Other / Unsure</b><span>Picking this clears the others.</span></span></button>
+            <div class="add-open">
+              <label for="add1">Your option</label>
+              <input id="add1" class="field" value="Rotate between neighborhoods">
+              <div class="row end"><button class="btn text small">Cancel</button><button class="btn quiet small">Add</button></div>
+            </div>
+          </div>
+          <div class="lock"><span class="status">2 picked.</span><button class="btn primary">Lock it in</button></div>
+          <div class="ask"><button class="ask-btn"><svg width="16" height="16" aria-hidden="true"><use href="#i-chat"/></svg>Ask about this</button></div>
+        </article>
+      </div>
+
+      <!-- ranked -->
+      <div>
+        <p class="cap">Ranked: tap in order, numbers show</p>
+        <article class="card" aria-labelledby="q-rank">
+          <div class="eyebrow">Poll 5 of 6 <span class="dot"></span> Local Transit Priority</div>
+          <h3 id="q-rank">Which transit fixes matter most to you?</h3>
+          <p class="hint">Tap your favorite first, then your next. Tap again to take one off.</p>
+          <div class="choices" role="group" aria-labelledby="q-rank">
+            <button class="choice" aria-pressed="true"><span class="mark round">1</span><span class="lbl"><b>More frequent buses</b><span>Your 1st choice</span></span></button>
+            <button class="choice" aria-pressed="true"><span class="mark round">2</span><span class="lbl"><b>Protected bike lanes</b><span>Your 2nd choice</span></span></button>
+            <button class="choice" aria-pressed="false"><span class="mark num">3</span><span class="lbl"><b>Downtown parking</b></span></button>
+            <button class="choice other" aria-pressed="false"><span class="mark round"></span><span class="lbl"><b>Other / Unsure</b><span>Picking this clears your ranking.</span></span></button>
+            <button class="add-row"><svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg>Add an option</button>
+          </div>
+          <div class="lock"><button class="btn text small">Start over</button><button class="btn primary">Lock it in</button></div>
+          <div class="ask"><button class="ask-btn"><svg width="16" height="16" aria-hidden="true"><use href="#i-chat"/></svg>Ask about this</button></div>
+        </article>
+        <p class="note">You don't have to rank them all. Empty numbers (dashed) show the next number a tap would give.</p>
+      </div>
+
+      <!-- score -->
+      <div>
+        <p class="cap">Score: a face for each option, scale from the poll (here 1 to 5)</p>
+        <article class="card" aria-labelledby="q-score">
+          <div class="eyebrow">Poll 6 of 6 <span class="dot"></span> Neighborhood Amenities Check-In</div>
+          <h3 id="q-score">How well does each place serve you today?</h3>
+          <p class="hint">Tap a face for each one.</p>
+          <div class="scale-key" aria-hidden="true"><span>1 = needs work</span><span>5 = great</span></div>
+          <div class="score-rows">
+            <div class="score-row" role="radiogroup" aria-label="Walking and bike trails">
+              <div class="name">Walking &amp; bike trails</div>
+              <div class="faces">
+                <button class="face" role="radio" aria-checked="false"><svg aria-hidden="true"><use href="#f0"/></svg><small>1</small></button>
+                <button class="face" role="radio" aria-checked="false"><svg aria-hidden="true"><use href="#f1"/></svg><small>2</small></button>
+                <button class="face" role="radio" aria-checked="false"><svg aria-hidden="true"><use href="#f2"/></svg><small>3</small></button>
+                <button class="face" role="radio" aria-checked="true"><svg aria-hidden="true"><use href="#f4"/></svg><small>4</small></button>
+                <button class="face" role="radio" aria-checked="false"><svg aria-hidden="true"><use href="#f5"/></svg><small>5</small></button>
+              </div>
+            </div>
+            <div class="score-row" role="radiogroup" aria-label="Parks and green space">
+              <div class="name">Parks &amp; green space</div>
+              <div class="faces">
+                <button class="face" role="radio" aria-checked="false"><svg aria-hidden="true"><use href="#f0"/></svg><small>1</small></button>
+                <button class="face" role="radio" aria-checked="false"><svg aria-hidden="true"><use href="#f1"/></svg><small>2</small></button>
+                <button class="face" role="radio" aria-checked="false"><svg aria-hidden="true"><use href="#f2"/></svg><small>3</small></button>
+                <button class="face" role="radio" aria-checked="false"><svg aria-hidden="true"><use href="#f4"/></svg><small>4</small></button>
+                <button class="face" role="radio" aria-checked="true"><svg aria-hidden="true"><use href="#f5"/></svg><small>5</small></button>
+              </div>
+            </div>
+            <div class="score-row" role="radiogroup" aria-label="Library and community rooms">
+              <div class="name">Library &amp; community rooms</div>
+              <div class="faces">
+                <button class="face" role="radio" aria-checked="false"><svg aria-hidden="true"><use href="#f0"/></svg><small>1</small></button>
+                <button class="face" role="radio" aria-checked="true"><svg aria-hidden="true"><use href="#f1"/></svg><small>2</small></button>
+                <button class="face" role="radio" aria-checked="false"><svg aria-hidden="true"><use href="#f2"/></svg><small>3</small></button>
+                <button class="face" role="radio" aria-checked="false"><svg aria-hidden="true"><use href="#f4"/></svg><small>4</small></button>
+                <button class="face" role="radio" aria-checked="false"><svg aria-hidden="true"><use href="#f5"/></svg><small>5</small></button>
+              </div>
+            </div>
+            <button class="choice other" role="checkbox" aria-checked="false"><span class="mark round"></span><span class="lbl"><b>Other / Unsure</b><span>Not sure about these? Tap here instead. It clears your faces.</span></span></button>
+            <button class="add-row"><svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg>Add an option</button>
+          </div>
+          <div class="lock"><span class="status">3 of 3 rated.</span><button class="btn primary">Lock it in</button></div>
+          <div class="ask"><button class="ask-btn"><svg width="16" height="16" aria-hidden="true"><use href="#i-chat"/></svg>Ask about this</button></div>
+        </article>
+        <p class="note">The ends of the scale and their words come from the poll's method settings (lowest and highest score), never fixed in the card. Faces spread from frown to smile across whatever range the poll sets.</p>
+      </div>
+
+      <!-- other / unsure picked -->
+      <div>
+        <p class="cap">"Other / Unsure" picked (same on every method)</p>
+        <article class="card" aria-labelledby="q-unsure">
+          <div class="eyebrow">Poll 4 of 6 <span class="dot"></span> Monthly Community Meetings</div>
+          <h3 id="q-unsure">How should monthly meetings run?</h3>
+          <p class="hint">Tap every one you'd be happy with.</p>
+          <div class="choices" role="group" aria-labelledby="q-unsure">
+            <button class="choice" role="checkbox" aria-checked="false"><span class="mark square"></span><span class="lbl"><b>In-person only</b></span></button>
+            <button class="choice" role="checkbox" aria-checked="false"><span class="mark square"></span><span class="lbl"><b>In-person + Zoom</b></span></button>
+            <button class="choice" role="checkbox" aria-checked="false"><span class="mark square"></span><span class="lbl"><b>Async online forum</b></span></button>
+            <button class="choice other" role="checkbox" aria-checked="true"><span class="mark round"><svg width="12" height="12" aria-hidden="true"><use href="#i-check"/></svg></span><span class="lbl"><b>Other / Unsure</b><span>Picking this clears the others.</span></span></button>
+          </div>
+          <div class="lock"><span class="status">Not sure — that's fine.</span><button class="btn primary">Lock it in</button></div>
+        </article>
+        <p class="note">"Other / Unsure" is one choice on its own, always last. Tapping it clears every other pick (here the two approvals from the card above); tapping any other option clears it.</p>
+      </div>
+    </div>
+
+    <p class="cap" style="margin-top:28px">Question states (the bottom strip of the card)</p>
+    <div class="grid">
+      <div class="card">
+        <p class="cap">Nothing picked yet</p>
+        <div class="lock" style="margin-top:0"><span class="status">Pick an answer to lock it in.</span><button class="btn primary" disabled>Lock it in</button></div>
+      </div>
+      <div class="card">
+        <p class="cap">Saving</p>
+        <div class="lock" style="margin-top:0"><span class="status" style="display:inline-flex;gap:8px;align-items:center"><span class="spin" aria-hidden="true"></span>Saving your answer…</span><button class="btn primary" disabled>Lock it in</button></div>
+      </div>
+      <div class="card">
+        <p class="cap">Could not save</p>
+        <div class="lock" style="margin-top:0"><span class="status">You picked Night trail lighting.</span><button class="btn primary">Try again</button></div>
+        <div class="inline-err" role="alert"><svg width="16" height="16" aria-hidden="true" style="flex:none;margin-top:2px"><use href="#i-warn"/></svg><span>Your answer didn't save. Check your connection and try again.</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════════ AI ═════════════ -->
+  <section class="sec" id="ai">
+    <h2>AI suggestion and "Ask about this"</h2>
+    <p class="why">The AI only speaks when asked, or as a card like this one. It appears in the column right under the Question card. Nothing is saved until the voter taps Accept (ADR-0036).</p>
+    <div class="grid wide">
+      <div>
+        <p class="cap">AI suggestion card</p>
+        <article class="card ai" aria-label="Suggestion">
+          <div class="ai-tag"><svg width="14" height="14" aria-hidden="true"><use href="#i-spark"/></svg>Suggestion</div>
+          <p class="say">Sounds like a new idea: add "Community garden"?</p>
+          <p class="small">It would join the list for everyone. Nothing changes unless you tap Accept.</p>
+          <div class="row"><button class="btn primary small">Accept</button><button class="btn quiet small">Dismiss</button></div>
+        </article>
+        <p class="note">The same card carries the other suggestion kinds: "Pick Night trail lighting for you?" and "Post this as your comment?". After Accept it turns into one line: "Added Community garden."</p>
+      </div>
+      <div>
+        <p class="cap">"Ask about this" opened in place</p>
+        <article class="card" aria-label="Ask about this poll">
+          <div class="eyebrow">Riverside Park Upgrade</div>
+          <div class="chat">
+            <div class="chat-head"><span>Ask about this poll</span><button class="btn text small">Close</button></div>
+            <div class="bubble me">How much would the lights cost?</div>
+            <div class="bubble bot">The sample plan says about 40 solar lamps on the main loop. Solar lamps have no power bill, so most of the cost is putting them in.</div>
+            <div class="bubble me">Is the dog park cheaper?</div>
+            <div class="bubble bot" aria-label="Thinking"><span class="typing"><i></i><i></i><i></i></span></div>
+            <form class="chat-form" onsubmit="return false"><label class="sr-only" for="ask1">Your question</label><input id="ask1" class="field" placeholder="Ask a question…"><button class="btn primary small">Ask</button></form>
+          </div>
+        </article>
+        <p class="note">The chat opens under the row that opened it and closes back to one line. While the AI is thinking, the three dots show; the poll above stays usable.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════════ 3 REVEAL ═════════════ -->
+  <section class="sec" id="reveal">
+    <h2>3 · Reveal</h2>
+    <p class="why">Right after Lock it in. Bars grow in, then one short line appears. Your pick is the only blue bar and always has a "You" label with a check, so it never relies on colour. Every bar shows its number. "Change my answer" stays available until the poll closes.</p>
+    <div class="grid wide">
+      <!-- single -->
+      <div>
+        <p class="cap">Single choice · wording A</p>
+        <article class="card animate" aria-label="Results for Riverside Park Upgrade">
+          <div class="eyebrow">Riverside Park Upgrade <span class="dot"></span> 212 answers</div>
+          <p class="line">You're with <em>40%</em> of voters on Night trail lighting.</p>
+          <ul class="bars">
+            <li class="you" title="Night trail lighting: 40% (85 voters). Your pick."><div class="bar-top"><span class="nm">Night trail lighting <span class="you-pill"><svg width="10" height="10" aria-hidden="true"><use href="#i-check"/></svg>You</span></span><span class="val">40%</span></div><div class="track"><div class="fill" style="--w:40%"></div></div></li>
+            <li title="New kids playground: 33% (70 voters)"><div class="bar-top"><span class="nm">New kids playground</span><span class="val">33%</span></div><div class="track"><div class="fill" style="--w:33%"></div></div></li>
+            <li title="Fenced dog park: 18% (38 voters)"><div class="bar-top"><span class="nm">Fenced dog park</span><span class="val">18%</span></div><div class="track"><div class="fill" style="--w:18%"></div></div></li>
+            <li title="Other / Unsure: 9% (19 voters)"><div class="bar-top"><span class="nm">Other / Unsure</span><span class="val">9%</span></div><div class="track"><div class="fill" style="--w:9%"></div></div></li>
+          </ul>
+          <div class="chart-foot"><span>Share of voters who answered.</span><span><button class="linkish" data-replay>Replay</button> · <button class="linkish">Change my answer</button></span></div>
+        </article>
+      </div>
+      <div>
+        <p class="cap">Single choice · wording B (your pick is not on top)</p>
+        <article class="card animate" aria-label="Results for Riverside Park Upgrade">
+          <div class="eyebrow">Riverside Park Upgrade <span class="dot"></span> 212 answers</div>
+          <p class="line">You chose Fenced dog park. So did <em>18%</em> of voters.</p>
+          <ul class="bars">
+            <li title="Night trail lighting: 40%"><div class="bar-top"><span class="nm">Night trail lighting</span><span class="val">40%</span></div><div class="track"><div class="fill" style="--w:40%"></div></div></li>
+            <li title="New kids playground: 33%"><div class="bar-top"><span class="nm">New kids playground</span><span class="val">33%</span></div><div class="track"><div class="fill" style="--w:33%"></div></div></li>
+            <li class="you" title="Fenced dog park: 18%. Your pick."><div class="bar-top"><span class="nm">Fenced dog park <span class="you-pill"><svg width="10" height="10" aria-hidden="true"><use href="#i-check"/></svg>You</span></span><span class="val">18%</span></div><div class="track"><div class="fill" style="--w:18%"></div></div></li>
+            <li title="Other / Unsure: 9%"><div class="bar-top"><span class="nm">Other / Unsure</span><span class="val">9%</span></div><div class="track"><div class="fill" style="--w:9%"></div></div></li>
+          </ul>
+          <div class="chart-foot"><span>Options stay in the same order as the question.</span><span><button class="linkish" data-replay>Replay</button></span></div>
+        </article>
+        <p class="note">More line wordings for builders: "You chose New kids playground, like 33% of voters." Every line with a number uses {share} as a whole percentage and says "voters". Score polls and "Other / Unsure" get the thanks line instead (below).</p>
+      </div>
+
+      <!-- approval -->
+      <div>
+        <p class="cap">Approval</p>
+        <article class="card animate" aria-label="Results for Monthly Community Meetings">
+          <div class="eyebrow">Monthly Community Meetings <span class="dot"></span> 148 answers</div>
+          <p class="line"><em>64%</em> of voters also said yes to In-person + Zoom.</p>
+          <ul class="bars">
+            <li class="you" title="In-person + Zoom: 64% said yes. You said yes."><div class="bar-top"><span class="nm">In-person + Zoom <span class="you-pill"><svg width="10" height="10" aria-hidden="true"><use href="#i-check"/></svg>You</span></span><span class="val">64%</span></div><div class="track"><div class="fill" style="--w:64%"></div></div></li>
+            <li class="you" title="Async online forum: 41% said yes. You said yes."><div class="bar-top"><span class="nm">Async online forum <span class="you-pill"><svg width="10" height="10" aria-hidden="true"><use href="#i-check"/></svg>You</span></span><span class="val">41%</span></div><div class="track"><div class="fill" style="--w:41%"></div></div></li>
+            <li title="In-person only: 27% said yes"><div class="bar-top"><span class="nm">In-person only</span><span class="val">27%</span></div><div class="track"><div class="fill" style="--w:27%"></div></div></li>
+            <li title="Other / Unsure: 6% said yes"><div class="bar-top"><span class="nm">Other / Unsure</span><span class="val">6%</span></div><div class="track"><div class="fill" style="--w:6%"></div></div></li>
+          </ul>
+          <div class="chart-foot"><span>Share of voters who said yes to each. Voters could pick more than one, so it adds up to more than 100%.</span></div>
+        </article>
+      </div>
+
+      <!-- ranked -->
+      <div>
+        <p class="cap">Ranked: final round plus the elimination rounds</p>
+        <article class="card animate" aria-label="Results for Local Transit Priority" id="ranked">
+          <div class="eyebrow">Local Transit Priority <span class="dot"></span> 176 answers</div>
+          <p class="line">Your 1st choice, More frequent buses, <em>won in the last round</em>.</p>
+          <div class="stepper" role="group" aria-label="Counting rounds">
+            <button aria-pressed="false" data-round="0">Round 1</button>
+            <button aria-pressed="false" data-round="1">Round 2</button>
+            <button aria-pressed="true" data-round="2">Final</button>
+          </div>
+          <p class="round-note" aria-live="polite" data-note>Downtown parking was out, so its votes went to each person's next choice.</p>
+          <ul class="bars" data-bars>
+            <li class="you" data-v="38,41,54"><div class="bar-top"><span class="nm">More frequent buses <span class="you-pill"><svg width="10" height="10" aria-hidden="true"><use href="#i-check"/></svg>You · 1st</span></span><span class="val">54%</span></div><div class="track"><div class="fill" style="--w:54%"></div></div></li>
+            <li data-v="33,35,46"><div class="bar-top"><span class="nm">Protected bike lanes</span><span class="val">46%</span></div><div class="track"><div class="fill" style="--w:46%"></div></div></li>
+            <li class="out" data-v="21,24,0"><div class="bar-top"><span class="nm">Downtown parking</span><span class="val">out in round 2</span></div><div class="track"><div class="fill" style="--w:0%"></div></div></li>
+            <li class="out" data-v="8,0,0"><div class="bar-top"><span class="nm">Other / Unsure</span><span class="val">out in round 1</span></div><div class="track"><div class="fill" style="--w:0%"></div></div></li>
+          </ul>
+          <div class="chart-foot"><span>Each round, the option with the fewest votes is out.</span></div>
+        </article>
+      </div>
+
+      <!-- score -->
+      <div>
+        <p class="cap">Score: averages with a spread strip (thanks line, no numbers)</p>
+        <article class="card animate" aria-label="Results for Neighborhood Amenities Check-In">
+          <div class="eyebrow">Neighborhood Amenities Check-In <span class="dot"></span> 131 answers</div>
+          <p class="line">Thanks — your answer is in.</p>
+          <div class="avg-row" title="Parks and green space: average 4.1 out of 5. You gave 5.">
+            <div class="bar-top"><span class="nm"><b>Parks &amp; green space</b> <span class="you-pill">You gave 5</span></span><span class="val">avg 4.1</span></div>
+            <div class="avg-track"><div class="fill" style="width:77%"></div><span class="me" style="left:100%" aria-hidden="true"></span></div>
+            <div class="avg-meta"><div><div class="dist" aria-hidden="true"><span style="--h:6%"></span><span style="--h:10%"></span><span style="--h:22%"></span><span style="--h:70%"></span><span class="mine" style="--h:100%"></span></div><div class="dist-axis" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span class="mine">5</span></div></div><span class="note" style="margin:0">How voters rated it, 1 to 5</span></div>
+          </div>
+          <div class="avg-row" title="Walking and bike trails: average 3.4 out of 5. You gave 4.">
+            <div class="bar-top"><span class="nm"><b>Walking &amp; bike trails</b> <span class="you-pill">You gave 4</span></span><span class="val">avg 3.4</span></div>
+            <div class="avg-track"><div class="fill" style="width:60%"></div><span class="me" style="left:75%" aria-hidden="true"></span></div>
+            <div class="avg-meta"><div><div class="dist" aria-hidden="true"><span style="--h:10%"></span><span style="--h:26%"></span><span style="--h:80%"></span><span class="mine" style="--h:100%"></span><span style="--h:45%"></span></div><div class="dist-axis" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span class="mine">4</span><span>5</span></div></div></div>
+          </div>
+          <div class="avg-row" title="Library and community rooms: average 2.8 out of 5. You gave 2.">
+            <div class="bar-top"><span class="nm"><b>Library &amp; community rooms</b> <span class="you-pill">You gave 2</span></span><span class="val">avg 2.8</span></div>
+            <div class="avg-track"><div class="fill" style="width:45%"></div><span class="me" style="left:25%" aria-hidden="true"></span></div>
+            <div class="avg-meta"><div><div class="dist" aria-hidden="true"><span style="--h:30%"></span><span class="mine" style="--h:70%"></span><span style="--h:100%"></span><span style="--h:55%"></span><span style="--h:24%"></span></div><div class="dist-axis" aria-hidden="true"><span>1</span><span class="mine">2</span><span>3</span><span>4</span><span>5</span></div></div></div>
+          </div>
+          <div class="chart-foot"><span>Grey bar: average, 1 at the left to 5 at the right. Blue tick: your score.</span></div>
+          <table class="sr-only"><caption>Average scores</caption><tr><th>Place</th><th>Average</th><th>You</th></tr><tr><td>Parks &amp; green space</td><td>4.1</td><td>5</td></tr><tr><td>Walking &amp; bike trails</td><td>3.4</td><td>4</td></tr><tr><td>Library &amp; community rooms</td><td>2.8</td><td>2</td></tr></table>
+        </article>
+      </div>
+      <div>
+        <p class="cap">"Other / Unsure" chosen (thanks line, no numbers)</p>
+        <article class="card animate" aria-label="Results for Riverside Park Upgrade">
+          <div class="eyebrow">Riverside Park Upgrade <span class="dot"></span> 212 answers</div>
+          <p class="line">Thanks — your answer is in.</p>
+          <ul class="bars">
+            <li title="Night trail lighting: 40%"><div class="bar-top"><span class="nm">Night trail lighting</span><span class="val">40%</span></div><div class="track"><div class="fill" style="--w:40%"></div></div></li>
+            <li title="New kids playground: 33%"><div class="bar-top"><span class="nm">New kids playground</span><span class="val">33%</span></div><div class="track"><div class="fill" style="--w:33%"></div></div></li>
+            <li title="Fenced dog park: 18%"><div class="bar-top"><span class="nm">Fenced dog park</span><span class="val">18%</span></div><div class="track"><div class="fill" style="--w:18%"></div></div></li>
+            <li class="you" title="Other / Unsure: 9%. Your pick."><div class="bar-top"><span class="nm">Other / Unsure <span class="you-pill"><svg width="10" height="10" aria-hidden="true"><use href="#i-check"/></svg>You</span></span><span class="val">9%</span></div><div class="track"><div class="fill" style="--w:9%"></div></div></li>
+          </ul>
+          <div class="chart-foot"><span>Share of voters who answered.</span><span><button class="linkish">Change my answer</button></span></div>
+        </article>
+      </div>
+    </div>
+
+    <p class="cap" style="margin-top:28px">Reveal: loading, empty, error</p>
+    <div class="grid">
+      <article class="card" aria-label="Results loading" aria-busy="true">
+        <p class="cap">Loading</p>
+        <div class="load-line"><span class="spin" aria-hidden="true"></span>Counting answers…</div>
+        <div class="skel l"></div><div class="skel b"></div>
+        <div class="skel l" style="width:30%"></div><div class="skel b" style="width:75%"></div>
+        <div class="skel l" style="width:35%"></div><div class="skel b" style="width:45%"></div>
+      </article>
+      <article class="card" aria-label="No results yet">
+        <p class="cap">Empty (you're the first)</p>
+        <div class="state">
+          <span class="ico"><svg width="18" height="18" aria-hidden="true"><use href="#i-bars"/></svg></span>
+          <p><b>You're the first to answer.</b></p>
+          <p class="sub">Your answer is saved. Results show once a few more voters answer.</p>
+          <button class="btn quiet small">Next poll</button>
+        </div>
+      </article>
+      <article class="card" aria-label="Results did not load">
+        <p class="cap">Error</p>
+        <div class="state err">
+          <span class="ico"><svg width="18" height="18" aria-hidden="true"><use href="#i-warn"/></svg></span>
+          <p><b>Your answer is saved, but the results didn't load.</b></p>
+          <p class="sub">Try again, or move on and come back later.</p>
+          <div class="row" style="justify-content:center"><button class="btn primary small">Try again</button><button class="btn quiet small">Next poll</button></div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ═════════════ 4 LEARN ═════════════ -->
+  <section class="sec" id="learn">
+    <h2>4 · Learn</h2>
+    <p class="why">One or two short reads about this poll. The first opens inline; the second opens on tap. "Read more ↗" is optional and only shows when there is a source page.</p>
+    <div class="grid wide">
+      <div>
+        <p class="cap">Two articles, first one open</p>
+        <article class="card" aria-label="Learn more">
+          <div class="eyebrow"><svg width="14" height="14" aria-hidden="true"><use href="#i-book"/></svg>Good to know</div>
+          <div class="art">
+            <button class="art-head" aria-expanded="true"><span class="ttl"><b>What solar trail lights cost to run</b><span>Sample Parks Explainer · 2 min read</span></span><svg class="chev" width="16" height="16" aria-hidden="true"><use href="#i-chev"/></svg></button>
+            <div class="art-body">
+              <p>Solar lamps charge in daylight and switch on at dusk, so there is no power bill. Most of the cost is putting them in. Batteries last about five to seven years.</p>
+              <a href="#learn">Read more ↗</a>
+            </div>
+          </div>
+          <div class="art">
+            <button class="art-head" aria-expanded="false"><span class="ttl"><b>Do lit paths get used more after dark?</b><span>Example Town Gazette · 3 min read</span></span><svg class="chev" width="16" height="16" aria-hidden="true"><use href="#i-chev"/></svg></button>
+            <div class="art-body"><p>Towns that added path lights often saw more evening walkers in the first year, mostly in winter when it gets dark early.</p></div>
+          </div>
+        </article>
+      </div>
+      <div>
+        <p class="cap">One article, no source link</p>
+        <article class="card" aria-label="Learn more">
+          <div class="eyebrow"><svg width="14" height="14" aria-hidden="true"><use href="#i-book"/></svg>Good to know</div>
+          <div class="art">
+            <button class="art-head" aria-expanded="true"><span class="ttl"><b>How ranked voting is counted</b><span>Poll Agent guide · 1 min read</span></span><svg class="chev" width="16" height="16" aria-hidden="true"><use href="#i-chev"/></svg></button>
+            <div class="art-body"><p>Everyone's 1st choice is counted. If nothing has more than half, the option with the fewest is out and those votes move to each person's next choice. This repeats until one option has more than half.</p></div>
+          </div>
+        </article>
+      </div>
+    </div>
+    <p class="cap" style="margin-top:28px">Learn: loading, empty, error</p>
+    <div class="grid">
+      <article class="card" aria-label="Loading articles" aria-busy="true">
+        <p class="cap">Loading</p>
+        <div class="load-line"><span class="spin" aria-hidden="true"></span>Finding something worth a read…</div>
+        <div class="art" style="padding:12px 14px"><div class="skel l" style="width:80%;height:12px"></div><div class="skel l" style="width:45%;margin:0"></div></div>
+        <div class="art" style="padding:12px 14px"><div class="skel l" style="width:65%;height:12px"></div><div class="skel l" style="width:40%;margin:0"></div></div>
+      </article>
+      <article class="card" aria-label="No articles">
+        <p class="cap">Empty</p>
+        <div class="state">
+          <span class="ico"><svg width="18" height="18" aria-hidden="true"><use href="#i-book"/></svg></span>
+          <p><b>Nothing to read on this one yet.</b></p>
+          <p class="sub">You can still ask a question about it.</p>
+          <button class="ask-btn" style="margin:0 auto"><svg width="16" height="16" aria-hidden="true"><use href="#i-chat"/></svg>Ask about this</button>
+        </div>
+      </article>
+      <article class="card" aria-label="Articles did not load">
+        <p class="cap">Error</p>
+        <div class="state err">
+          <span class="ico"><svg width="18" height="18" aria-hidden="true"><use href="#i-warn"/></svg></span>
+          <p><b>The reading didn't load.</b></p>
+          <p class="sub">Try again, or skip it. Your answer is already saved.</p>
+          <div class="row" style="justify-content:center"><button class="btn primary small">Try again</button><button class="btn quiet small">Skip</button></div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ═════════════ 5 VOICES ═════════════ -->
+  <section class="sec" id="voices">
+    <h2>5 · Voices</h2>
+    <p class="why">The top three comments, most upvoted first. One tap to upvote; tap again to take it back. The comment box is inline, with an Anonymous switch.</p>
+    <div class="grid wide">
+      <div>
+        <article class="card" aria-label="Comments">
+          <div class="eyebrow">What voters say <span class="dot"></span> 24 comments</div>
+          <ul class="cmts">
+            <li class="cmt"><span class="av" aria-hidden="true">A</span><div class="body"><div class="who"><b>Anonymous</b> · 2 days ago</div><p>I run the loop after work and it's pitch dark by 5 in winter. Lights would help a lot.</p></div><button class="up" aria-pressed="true" aria-label="Upvote, 18 upvotes, you upvoted"><svg width="16" height="16" aria-hidden="true"><use href="#i-up"/></svg>18</button></li>
+            <li class="cmt"><span class="av" aria-hidden="true">V7</span><div class="body"><div class="who"><b>Voter 7</b> · 1 day ago</div><p>The old swings are broken. Kids need somewhere safe to play.</p></div><button class="up" aria-pressed="false" aria-label="Upvote, 11 upvotes"><svg width="16" height="16" aria-hidden="true"><use href="#i-up"/></svg>11</button></li>
+            <li class="cmt"><span class="av" aria-hidden="true">V2</span><div class="body"><div class="who"><b>Voter 2</b> · 5 hours ago</div><p>A dog park would keep dogs off the soccer field.</p></div><button class="up" aria-pressed="false" aria-label="Upvote, 6 upvotes"><svg width="16" height="16" aria-hidden="true"><use href="#i-up"/></svg>6</button></li>
+          </ul>
+          <form class="compose" onsubmit="return false">
+            <label class="lab" for="c1">Add your comment</label>
+            <textarea id="c1" class="field" placeholder="What should others know?"></textarea>
+            <div class="row between">
+              <button type="button" class="toggle" role="switch" aria-checked="true"><span class="sw" aria-hidden="true"></span>Post as Anonymous</button>
+              <button class="btn primary small">Post</button>
+            </div>
+          </form>
+        </article>
+      </div>
+      <div>
+        <p class="cap">No comments yet</p>
+        <article class="card" aria-label="Comments">
+          <div class="eyebrow">What voters say</div>
+          <p style="margin:0 0 12px;color:var(--text-muted);font-size:0.9rem">No comments yet. Be the first to say why you picked what you did.</p>
+          <form class="compose" onsubmit="return false" style="border-top:0;padding-top:0">
+            <label class="lab" for="c2">Add your comment</label>
+            <textarea id="c2" class="field">Solar lights make sense here, the loop is busy at dusk.</textarea>
+            <div class="row between">
+              <button type="button" class="toggle" role="switch" aria-checked="false"><span class="sw" aria-hidden="true"></span>Post as Anonymous</button>
+              <button class="btn primary small">Post</button>
+            </div>
+          </form>
+          <p class="note">With Anonymous off, the comment shows the voter's display name.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════════ 6 NEXT ═════════════ -->
+  <section class="sec" id="next">
+    <h2>6 · Next</h2>
+    <p class="why">Where you are in today's set, the day streak, and one button to the next poll. When the set is done, a small celebration and nothing more to do.</p>
+    <div class="grid">
+      <div>
+        <p class="cap">Next</p>
+        <article class="card" aria-label="Next poll">
+          <div class="next-meta">
+            <div class="row" style="gap:10px">
+              <ul class="dots" aria-hidden="true"><li class="done"></li><li class="done"></li><li class="done"></li><li class="now"></li><li></li><li></li></ul>
+              <span class="count">3 of 6</span>
+            </div>
+            <span class="streak"><svg width="14" height="14" aria-hidden="true" style="color:var(--accent)"><use href="#i-sun"/></svg>3 days in a row</span>
+          </div>
+          <p class="up-next">Up next: <b>Monthly Community Meetings</b></p>
+          <button class="btn primary block">Next poll</button>
+        </article>
+      </div>
+      <div>
+        <p class="cap">Finished set</p>
+        <article class="card done-card" aria-label="All done" id="done">
+          <div class="confetti" aria-hidden="true">
+            <i style="left:12%;background:var(--accent);animation-delay:0ms"></i><i style="left:24%;background:#94a3b8;animation-delay:120ms"></i><i style="left:38%;background:var(--accent);animation-delay:60ms"></i><i style="left:52%;background:#cbd5e1;animation-delay:200ms"></i><i style="left:66%;background:var(--accent);animation-delay:100ms"></i><i style="left:78%;background:#94a3b8;animation-delay:30ms"></i><i style="left:90%;background:var(--accent);animation-delay:160ms"></i>
+          </div>
+          <span class="check-big"><svg width="26" height="26" aria-hidden="true"><use href="#i-check"/></svg></span>
+          <h3>All done for today!</h3>
+          <p style="margin:0 0 6px;color:var(--text-muted);font-size:0.9rem">You answered 6 of 6. That's 3 days in a row.</p>
+          <p style="margin:0 0 16px;color:var(--text-muted);font-size:0.9rem">New polls come in tomorrow.</p>
+          <ul class="dots" aria-label="6 of 6 answered" style="justify-content:center;margin-bottom:16px"><li class="done"></li><li class="done"></li><li class="done"></li><li class="done"></li><li class="done"></li><li class="done"></li></ul>
+          <div class="row" style="justify-content:center"><button class="btn quiet small">See my answers</button><button class="btn text small" data-replay-done>Replay</button></div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════════ PHONE ═════════════ -->
+  <section class="sec" id="phone">
+    <h2>Phone width (390 px)</h2>
+    <p class="why">The same cards, full width. One active card at a time: when you move on, the card above folds into one line you can tap to look again. The top bar holds the progress dots so they are always in view.</p>
+    <div class="phones">
+      <div>
+        <div class="phone" aria-label="Phone: first visit">
+          <div class="phone-bar"><span>Poll Agent</span><ul class="dots" aria-label="1 of 6"><li class="now"></li><li></li><li></li><li></li><li></li><li></li></ul></div>
+          <div class="phone-body">
+            <article class="card"><p class="hello"><b>Hi.</b> Answer quick polls about your area, then see what others picked.</p></article>
+            <article class="card" aria-labelledby="pq">
+              <div class="eyebrow">Poll 1 of 6</div>
+              <h3 id="pq">What should we fund first at Riverside Park?</h3>
+              <p class="hint">Tap one.</p>
+              <div class="choices" role="radiogroup" aria-labelledby="pq">
+                <button class="choice" role="radio" aria-checked="false"><span class="mark round"></span><span class="lbl"><b>New kids playground</b></span></button>
+                <button class="choice" role="radio" aria-checked="true"><span class="mark round"><svg width="12" height="12" aria-hidden="true"><use href="#i-check"/></svg></span><span class="lbl"><b>Night trail lighting</b></span></button>
+                <button class="choice" role="radio" aria-checked="false"><span class="mark round"></span><span class="lbl"><b>Fenced dog park</b></span></button>
+                <button class="choice other" role="radio" aria-checked="false"><span class="mark round"></span><span class="lbl"><b>Other / Unsure</b></span></button>
+                <button class="add-row"><svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg>Add an option</button>
+              </div>
+              <button class="btn primary block" style="margin-top:14px">Lock it in</button>
+              <div class="ask"><button class="ask-btn"><svg width="16" height="16" aria-hidden="true"><use href="#i-chat"/></svg>Ask about this</button></div>
+            </article>
+          </div>
+        </div>
+        <p class="phone-cap">First visit: Hello, then the first poll.</p>
+      </div>
+
+      <div>
+        <div class="phone" aria-label="Phone: after locking in">
+          <div class="phone-bar"><span>Poll Agent</span><ul class="dots" aria-label="1 of 6"><li class="now"></li><li></li><li></li><li></li><li></li><li></li></ul></div>
+          <div class="phone-body">
+            <div class="done-line"><span>You picked <b>Night trail lighting</b></span><button class="linkish">Change</button></div>
+            <article class="card animate" aria-label="Results">
+              <p class="line">You're with <em>40%</em> of voters on Night trail lighting.</p>
+              <ul class="bars">
+                <li class="you"><div class="bar-top"><span class="nm">Night trail lighting <span class="you-pill"><svg width="10" height="10" aria-hidden="true"><use href="#i-check"/></svg>You</span></span><span class="val">40%</span></div><div class="track"><div class="fill" style="--w:40%"></div></div></li>
+                <li><div class="bar-top"><span class="nm">New kids playground</span><span class="val">33%</span></div><div class="track"><div class="fill" style="--w:33%"></div></div></li>
+                <li><div class="bar-top"><span class="nm">Fenced dog park</span><span class="val">18%</span></div><div class="track"><div class="fill" style="--w:18%"></div></div></li>
+                <li><div class="bar-top"><span class="nm">Other / Unsure</span><span class="val">9%</span></div><div class="track"><div class="fill" style="--w:9%"></div></div></li>
+              </ul>
+            </article>
+            <article class="card" aria-label="Learn more">
+              <div class="eyebrow"><svg width="14" height="14" aria-hidden="true"><use href="#i-book"/></svg>Good to know</div>
+              <div class="art">
+                <button class="art-head" aria-expanded="true"><span class="ttl"><b>What solar trail lights cost to run</b><span>Sample Parks Explainer · 2 min read</span></span><svg class="chev" width="16" height="16" aria-hidden="true"><use href="#i-chev"/></svg></button>
+                <div class="art-body"><p>Solar lamps charge in daylight, so there is no power bill. Most of the cost is putting them in.</p><a href="#phone">Read more ↗</a></div>
+              </div>
+            </article>
+          </div>
+        </div>
+        <p class="phone-cap">After Lock it in: the question folds to one line; Reveal and Learn follow. Scrolling down reaches Voices and Next.</p>
+      </div>
+
+      <div>
+        <div class="phone" aria-label="Phone: next poll">
+          <div class="phone-bar"><span>Poll Agent</span><ul class="dots" aria-label="1 of 6 answered"><li class="done"></li><li class="now"></li><li></li><li></li><li></li><li></li></ul></div>
+          <div class="phone-body">
+            <article class="card" aria-label="Comments">
+              <div class="eyebrow">What voters say</div>
+              <ul class="cmts" style="margin-bottom:0">
+                <li class="cmt"><span class="av" aria-hidden="true">A</span><div class="body"><div class="who"><b>Anonymous</b></div><p>It's pitch dark by 5 in winter. Lights would help.</p></div><button class="up" aria-pressed="true" aria-label="Upvote, 18 upvotes, you upvoted"><svg width="16" height="16" aria-hidden="true"><use href="#i-up"/></svg>18</button></li>
+              </ul>
+            </article>
+            <article class="card ai" aria-label="Suggestion">
+              <div class="ai-tag"><svg width="14" height="14" aria-hidden="true"><use href="#i-spark"/></svg>Suggestion</div>
+              <p class="say">Sounds like a new idea: add "Community garden"?</p>
+              <div class="row"><button class="btn primary small">Accept</button><button class="btn quiet small">Dismiss</button></div>
+            </article>
+            <article class="card" aria-label="Next poll">
+              <div class="next-meta" style="margin-bottom:12px"><span class="count">1 of 6</span><span class="streak"><svg width="14" height="14" aria-hidden="true" style="color:var(--accent)"><use href="#i-sun"/></svg>3 days in a row</span></div>
+              <p class="up-next">Up next: <b>Monthly Community Meetings</b></p>
+              <button class="btn primary block">Next poll</button>
+            </article>
+          </div>
+        </div>
+        <p class="phone-cap">End of a poll: Voices, any suggestion, then Next.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+  /* Mockup-only behaviour: replay animations, ranked rounds, toggles. */
+  (function () {
+    function replay(el) { el.classList.remove("animate"); void el.offsetWidth; el.classList.add("animate"); }
+    document.querySelectorAll("[data-replay]").forEach(function (b) {
+      b.addEventListener("click", function () { replay(b.closest(".card")); });
+    });
+    var done = document.getElementById("done");
+    document.querySelector("[data-replay-done]").addEventListener("click", function () {
+      var c = done.querySelector(".confetti"); var n = c.cloneNode(true); c.replaceWith(n);
+      var k = done.querySelector(".check-big"); var m = k.cloneNode(true); k.replaceWith(m);
+    });
+    var notes = [
+      "Everyone's 1st choice is counted. Other / Unsure has the fewest, so it's out.",
+      "Downtown parking has the fewest now, so it's out. Its votes go to each person's next choice.",
+      "Downtown parking was out, so its votes went to each person's next choice."
+    ];
+    var outAt = ["out in round 1", "out in round 2"];
+    var ranked = document.getElementById("ranked");
+    ranked.querySelectorAll("[data-round]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var r = Number(btn.dataset.round);
+        ranked.querySelectorAll("[data-round]").forEach(function (b) { b.setAttribute("aria-pressed", String(b === btn)); });
+        ranked.querySelector("[data-note]").textContent = notes[r];
+        ranked.querySelectorAll("[data-bars] li").forEach(function (li) {
+          var v = Number(li.dataset.v.split(",")[r]);
+          var isOut = v === 0;
+          li.classList.toggle("out", isOut);
+          li.querySelector(".fill").style.setProperty("--w", v + "%");
+          var outRound = li.dataset.v.split(",").indexOf("0");
+          li.querySelector(".val").textContent = isOut ? outAt[outRound - 1] : v + "%";
+        });
+        replay(ranked);
+      });
+    });
+    document.querySelectorAll(".toggle").forEach(function (t) {
+      t.addEventListener("click", function () { t.setAttribute("aria-checked", String(t.getAttribute("aria-checked") !== "true")); });
+    });
+    document.querySelectorAll(".up").forEach(function (u) {
+      u.addEventListener("click", function () { u.setAttribute("aria-pressed", String(u.getAttribute("aria-pressed") !== "true")); });
+    });
+    document.querySelectorAll(".art-head").forEach(function (h) {
+      h.addEventListener("click", function () { h.setAttribute("aria-expanded", String(h.getAttribute("aria-expanded") !== "true")); });
+    });
+  })();
+</script>
+</body>
+</html>
