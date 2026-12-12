@@ -1,0 +1,339 @@
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  MethodParams,
+  PollSession,
+  PollResults,
+  VotePair,
+  VotingMethodName,
+} from "../src/api.js";
+import { PollCard, type SaveOutcome } from "../src/PollCard.js";
+
+const THEMES = [
+  { optionId: "lighting", label: "Night trail lighting", summary: "" },
+  { optionId: "dog-park", label: "Fenced dog park", summary: "" },
+  { optionId: "benches", label: "Shaded benches", summary: "" },
+  { optionId: "other", label: "Other / Unsure", summary: "" },
+];
+
+const COPY = {
+  hello: "Hi",
+  reveal: "You're with {share} of voters on {option}.",
+  thanks: "Thanks for voting.",
+  next: "Ready for the next poll?",
+};
+
+const SESSION: PollSession = {
+  id: "sess-1",
+  pollId: "poll",
+  state: "conversing",
+  turnCount: 0,
+  maxTurns: 6,
+  messages: [],
+  proposal: null,
+  recordedOptionId: null,
+};
+
+function renderCard(
+  method: VotingMethodName,
+  opts: {
+    params?: MethodParams;
+    onLockIn?: (pairs: VotePair[]) => Promise<SaveOutcome>;
+    draftPairs?: VotePair[];
+    savedBallot?: VotePair[];
+    results?: PollResults | null;
+    noSession?: boolean;
+  } = {},
+) {
+  const onLockIn =
+    opts.onLockIn ?? vi.fn(async (): Promise<SaveOutcome> => ({ ok: true }));
+  const onAddOption = vi.fn(async () => ({
+    ok: true as const,
+    optionId: "benches",
+  }));
+  render(
+    <PollCard
+      poll={{
+        id: `poll-${method}`,
+        title: "Riverside Park",
+        prompt: "What should we fund first?",
+        method,
+        ...(opts.params ? { methodParams: opts.params } : {}),
+        optionCount: THEMES.length,
+        themes: THEMES,
+      }}
+      session={opts.noSession ? null : SESSION}
+      savedBallot={opts.savedBallot ?? null}
+      results={opts.results ?? null}
+      copy={COPY}
+      draftPairs={opts.draftPairs ?? null}
+      suggestedOption={null}
+      focusRequest={0}
+      busy={false}
+      onLockIn={onLockIn}
+      onAddOption={onAddOption}
+    />,
+  );
+  return { onLockIn, onAddOption };
+}
+
+const lockIn = () => screen.getByRole("button", { name: /Lock it in/ });
+const status = () => document.querySelector(".pc-status")!;
+const checked = (el: HTMLElement) =>
+  el.getAttribute("aria-checked") ?? el.getAttribute("aria-pressed");
+
+afterEach(cleanup);
+
+describe("Poll card answers", () => {
+  it("single: radios, one tap replaces the last, pointer saves that pick", async () => {
+    const user = userEvent.setup();
+    const { onLockIn } = renderCard("single");
+    expect(screen.getByRole("radiogroup")).toBeTruthy();
+    expect(lockIn()).toHaveProperty("disabled", true);
+    expect(status().textContent).toBe("Pick an answer to lock it in.");
+    expect(status().getAttribute("aria-live")).toBe("polite");
+
+    await user.click(screen.getByRole("radio", { name: /Fenced dog park/ }));
+    expect(status().textContent).toBe("You picked Fenced dog park.");
+    await user.click(screen.getByRole("radio", { name: /Shaded benches/ }));
+    await user.click(lockIn());
+    expect(onLockIn).toHaveBeenCalledWith([{ optionId: "benches", value: 1 }]);
+  });
+
+  it("approval: checkboxes by keyboard, and a tap past the limit explains itself", async () => {
+    const user = userEvent.setup();
+    const { onLockIn } = renderCard("approval", {
+      params: { maxSelections: 2 },
+    });
+    screen.getByRole("checkbox", { name: /Night trail lighting/ }).focus();
+    await user.keyboard("{Enter}");
+    await user.tab();
+    await user.keyboard(" ");
+    await user.tab();
+    await user.keyboard(" ");
+    expect(status().textContent).toBe(
+      "2 of 2 picked. Untick one to pick another.",
+    );
+    expect(
+      checked(screen.getByRole("checkbox", { name: /Shaded benches/ })),
+    ).toBe("false");
+    await user.tab(); // Other / Unsure
+    await user.tab(); // + Add an answer
+    await user.tab(); // Lock it in
+    expect(document.activeElement).toBe(lockIn());
+    await user.keyboard("{Enter}");
+    expect(onLockIn).toHaveBeenCalledWith([
+      { optionId: "lighting", value: 1 },
+      { optionId: "dog-park", value: 1 },
+    ]);
+  });
+
+  it("ranked: shows 1st/2nd and the next number, re-numbers on undo, saves ranks", async () => {
+    const user = userEvent.setup();
+    const { onLockIn } = renderCard("ranked");
+    const row = (name: RegExp) => screen.getByRole("button", { name });
+    expect(row(/Shaded benches Tap to make it 1st/)).toBeTruthy();
+    await user.click(row(/Fenced dog park/));
+    await user.click(row(/Night trail/));
+    await user.click(row(/Shaded benches/));
+    expect(row(/Shaded benches Your 3rd choice/)).toBeTruthy();
+
+    await user.click(row(/Fenced dog park/));
+    expect(row(/Night trail lighting Your 1st choice/)).toBeTruthy();
+    expect(row(/Fenced dog park Tap to make it 3rd/)).toBeTruthy();
+    await user.click(lockIn());
+    expect(onLockIn).toHaveBeenCalledWith([
+      { optionId: "lighting", value: 1 },
+      { optionId: "benches", value: 2 },
+    ]);
+  });
+
+  it("score: line faces from the poll's own range, by pointer and keyboard", async () => {
+    const user = userEvent.setup();
+    const { onLockIn } = renderCard("score", {
+      params: { minScore: 1, maxScore: 5 },
+    });
+    expect(status().textContent).toBe("Rate at least one to lock it in.");
+    const rate = (label: string) =>
+      screen.getByRole("radiogroup", { name: `Rate ${label}` });
+    const lighting = rate("Night trail lighting");
+    expect(within(lighting).getAllByRole("radio")).toHaveLength(5);
+    expect(lighting.querySelector("svg")).toBeTruthy();
+    await user.click(
+      within(lighting).getByRole("radio", { name: "4 out of 5" }),
+    );
+    within(rate("Shaded benches"))
+      .getByRole("radio", { name: "2 out of 5" })
+      .focus();
+    await user.keyboard("{Enter}");
+    expect(status().textContent).toBe("2 of 3 rated.");
+    await user.click(lockIn());
+    expect(onLockIn).toHaveBeenCalledWith([
+      { optionId: "lighting", value: 4 },
+      { optionId: "benches", value: 2 },
+    ]);
+  });
+
+  it("score 0 to 10: eleven faces, and Other / Unsure saves the minimum", async () => {
+    const user = userEvent.setup();
+    const { onLockIn } = renderCard("score", {
+      params: { minScore: 0, maxScore: 10 },
+    });
+    const group = screen.getByRole("radiogroup", {
+      name: "Rate Fenced dog park",
+    });
+    const faces = within(group).getAllByRole("radio");
+    expect(faces).toHaveLength(11);
+    expect(faces[0]!.getAttribute("aria-label")).toBe("0 out of 10");
+    expect(faces[10]!.getAttribute("aria-label")).toBe("10 out of 10");
+    await user.click(faces[7]!);
+    await user.click(screen.getByRole("checkbox", { name: /Other \/ Unsure/ }));
+    expect(checked(faces[7]!)).toBe("false");
+    await user.click(lockIn());
+    expect(onLockIn).toHaveBeenCalledWith([{ optionId: "other", value: 0 }]);
+  });
+
+  it("keeps the taps and shows a plain retry message when saving fails", async () => {
+    const user = userEvent.setup();
+    const onLockIn = vi
+      .fn<(pairs: VotePair[]) => Promise<SaveOutcome>>()
+      .mockResolvedValueOnce({ ok: false, error: "Request failed (500)" })
+      .mockResolvedValueOnce({ ok: true });
+    renderCard("approval", { onLockIn });
+    await user.click(screen.getByRole("checkbox", { name: /Fenced dog park/ }));
+    await user.click(lockIn());
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "Your vote didn't save. Check your connection and tap Lock it in again.",
+    );
+    expect(
+      checked(screen.getByRole("checkbox", { name: /Fenced dog park/ })),
+    ).toBe("true");
+    await user.click(lockIn());
+    expect(onLockIn).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("describes a chat suggestion without saving it", () => {
+    const { onLockIn } = renderCard("single", {
+      draftPairs: [{ optionId: "dog-park", value: 1 }],
+    });
+    const note = screen.getByText(/We filled this in from the chat/);
+    expect(
+      screen.getByRole("radiogroup").getAttribute("aria-describedby"),
+    ).toContain(note.id);
+    expect(
+      checked(screen.getByRole("radio", { name: /Fenced dog park/ })),
+    ).toBe("true");
+    expect(onLockIn).not.toHaveBeenCalled();
+  });
+
+  it("shows a saved ballot as results; Change my vote focuses the first ticked answer", async () => {
+    const user = userEvent.setup();
+    renderCard("ranked", {
+      savedBallot: [
+        { optionId: "benches", value: 2 },
+        { optionId: "dog-park", value: 1 },
+      ],
+      results: {
+        pollId: "poll-ranked",
+        totalVotes: 4,
+        counts: [
+          { optionId: "dog-park", label: "Fenced dog park", count: 3 },
+          { optionId: "benches", label: "Shaded benches", count: 1 },
+        ],
+      },
+    });
+    expect(screen.getByText("Thanks for voting.")).toBeTruthy();
+    expect(screen.getByText("4 votes")).toBeTruthy();
+    const region = screen.getByRole("region", { name: "Poll results" });
+    expect(region.textContent).toContain("Fenced dog park · your 1st");
+    expect(screen.queryByRole("button", { name: /Lock it in/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Change my vote" }));
+    expect(document.activeElement?.textContent).toContain(
+      "Fenced dog park1Your 1st choice",
+    );
+  });
+
+  it("reveals the share agreeing with a single pick, with bars and the pick marked", () => {
+    renderCard("single", {
+      savedBallot: [{ optionId: "lighting", value: 1 }],
+      results: {
+        pollId: "poll-single",
+        totalVotes: 3,
+        counts: [
+          {
+            optionId: "lighting",
+            label: "Night trail lighting",
+            count: 2,
+            share: 0.6667,
+          },
+          {
+            optionId: "dog-park",
+            label: "Fenced dog park",
+            count: 1,
+            share: 0.3333,
+          },
+        ],
+      },
+    });
+    expect(
+      screen.getByText("You're with 67% of voters on Night trail lighting."),
+    ).toBeTruthy();
+    const mine = document.querySelector(".pc-bar.mine")!;
+    expect(mine.textContent).toContain("Night trail lighting · your pick67%");
+    expect(
+      document.querySelector<HTMLElement>(".pc-bar.mine .pc-bar-fill")!.style
+        .width,
+    ).toBe("67%");
+  });
+
+  it("ticks and focuses a newly added answer", async () => {
+    const user = userEvent.setup();
+    const { onAddOption } = renderCard("approval");
+    await user.click(screen.getByRole("button", { name: "+ Add an answer" }));
+    await user.type(screen.getByLabelText("New answer"), "Pickleball courts");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    expect(onAddOption).toHaveBeenCalledWith("Pickleball courts", undefined);
+    const added = screen.getByRole("checkbox", { name: /Shaded benches/ });
+    expect(document.activeElement).toBe(added);
+    expect(checked(added)).toBe("true");
+  });
+
+  it("says the question, then the results, are loading", () => {
+    renderCard("single", { noSession: true });
+    expect(lockIn()).toHaveProperty("disabled", true);
+    expect(status().textContent).toBe("Getting the question ready…");
+    cleanup();
+    renderCard("single", { savedBallot: [{ optionId: "other", value: 1 }] });
+    expect(screen.getByText("Thanks for voting.")).toBeTruthy();
+    expect(screen.getByText("Loading results…")).toBeTruthy();
+  });
+});
+
+describe("Other / Unsure", () => {
+  it.each(["single", "approval", "ranked"] as const)(
+    "%s: shown once, last, clears the others and saves alone",
+    async (method) => {
+      const user = userEvent.setup();
+      const { onLockIn } = renderCard(method);
+      const rows = Array.from(document.querySelectorAll(".pc-answers button"));
+      expect(rows.at(-1)!.textContent).toContain(
+        "Other / UnsurePicking this clears the others.",
+      );
+      const other = rows.at(-1) as HTMLElement;
+      await user.click(rows[1] as HTMLElement);
+      await user.click(other);
+      expect(
+        document.querySelectorAll("[aria-checked=true],[aria-pressed=true]"),
+      ).toHaveLength(1);
+      await user.click(lockIn());
+      expect(onLockIn).toHaveBeenLastCalledWith([
+        { optionId: "other", value: 1 },
+      ]);
+      await user.click(rows[2] as HTMLElement);
+      expect(checked(other)).toBe("false");
+    },
+  );
+});
