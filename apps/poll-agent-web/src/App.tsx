@@ -30,7 +30,6 @@ import {
 } from "./api.js";
 import { ConversationFeed } from "./ConversationFeed.js";
 import { EmbedChatPane, preloadOnStepSdk } from "./EmbedChatPane.js";
-import { getPollReference } from "./pollReferences.js";
 import { VotePanel } from "./VotePanel.js";
 
 const EMBED_TOKEN_CACHE_KEY = "odc_poll_agent_embed_token_v1";
@@ -783,11 +782,6 @@ export function App() {
   const pollForEmbed = activePoll ?? polls[0] ?? null;
   const showHome = view === "home";
   const showEmbedPane = !showHome && chatMode === "embed" && embedReady;
-  const activeReference = activePoll ? getPollReference(activePoll) : null;
-  const matchedResults =
-    results && activePoll && results.pollId === activePoll.id ? results : null;
-  const briefCounts = matchedResults?.counts?.slice(0, 3) ?? [];
-  const briefTotal = matchedResults?.totalVotes ?? 0;
 
   const query = searchQuery.trim().toLowerCase();
   const filteredPolls = query
@@ -963,54 +957,6 @@ export function App() {
             )}
           </div>
         </header>
-
-        {activePoll && activeReference && (
-          <section
-            className="poll-brief-strip"
-            aria-label="Poll snapshot and reference"
-          >
-            <div className="poll-brief-bars">
-              {briefCounts.length > 0
-                ? briefCounts.map((row) => {
-                    const pct =
-                      briefTotal > 0
-                        ? Math.round((row.count / briefTotal) * 100)
-                        : 0;
-                    return (
-                      <div key={row.optionId} className="poll-brief-bar-item">
-                        <span className="poll-brief-bar-label">
-                          {row.label}
-                        </span>
-                        <span
-                          className="poll-brief-bar-track"
-                          aria-hidden="true"
-                        >
-                          <span
-                            className="poll-brief-bar-fill"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </span>
-                        <span className="poll-brief-bar-pct">{pct}%</span>
-                      </div>
-                    );
-                  })
-                : activePoll.themes.slice(0, 3).map((theme) => (
-                    <span key={theme.optionId} className="theme-chip">
-                      {theme.label}
-                    </span>
-                  ))}
-            </div>
-            <a
-              className="poll-ref-link"
-              href={activeReference.url}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Learn more: {activeReference.label}{" "}
-              <span aria-hidden="true">↗</span>
-            </a>
-          </section>
-        )}
 
         {error && !voteModalOpen && (
           <div className="error-banner" role="alert">
