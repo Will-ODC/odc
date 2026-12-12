@@ -35,8 +35,9 @@ share a welcome across polls and leave the cookie unset.
 Use `copy.reveal` only after a single or approval ballot whose pick is
 something other than `other` ("Other / Unsure"). Fill `{option}` with the
 label of the voter's single choice or first selected approval option. Fill
-`{share}` with the matching option's `counts[].share` from the results,
-formatted as a whole percentage, such as `40%`.
+`{share}` with the matching option's `counts[].share` from the results.
+That value is a fraction from 0 to 1: multiply by 100 and round to a whole
+percentage, such as `40%`.
 
 Use `copy.thanks` after ranked or score ballots and after an `other` ballot.
 This line has no placeholders.
@@ -170,7 +171,7 @@ transcripts. Ranked polls include IRV `rounds` and `winnerOptionId` in
 `methodResults`. Score polls include
 `minScore` and `maxScore` in `methodResults` and report `average` and
 `distribution` on each scored option in `counts`. The `other` row contains
-only `optionId`, `label`, and `count` and is excluded from rankings by average.
+only `optionId`, `label`, and `count` and is listed last in theme rankings.
 
 - **200 OK:** `{ "results": { "pollId", "method", "methodParams"?, "totalVotes", "counts": [{ "optionId", "label", "count", "share"?, "average"?, "distribution"? }], "methodResults"?: { ... } } }`
 - **404 Not Found:** Unknown `pollId`.

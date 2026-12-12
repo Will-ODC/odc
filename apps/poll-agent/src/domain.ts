@@ -639,7 +639,7 @@ export class InMemoryPollStore {
     session.messages = [
       {
         role: "assistant",
-        content: `Saved: ${labels.join(", ")}.`,
+        content: `Saved: ${labels.join(", ")}. Your chat text was deleted.`,
         createdAt: new Date().toISOString(),
       },
     ];

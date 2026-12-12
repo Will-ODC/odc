@@ -121,7 +121,10 @@ describe("InMemoryPollStore", () => {
     assert.equal(recorded.state, "recorded");
     assert.equal(recorded.recordedOptionId, "playground");
     assert.equal(recorded.messages.length, 1);
-    assert.equal(recorded.messages[0]?.content, "Saved: New kids playground.");
+    assert.equal(
+      recorded.messages[0]?.content,
+      "Saved: New kids playground. Your chat text was deleted.",
+    );
 
     // Same voter starts a new chat and changes vote to lighting.
     const second = store.createSession("park-upgrade", "voter-1");

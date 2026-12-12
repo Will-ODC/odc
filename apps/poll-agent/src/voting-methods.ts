@@ -69,12 +69,6 @@ function validateCommonPairs(
   if (!Array.isArray(pairs) || pairs.length === 0) {
     return { ok: false, error: "Ballot must include at least one choice" };
   }
-  if (pairs.length > 1 && pairs.some((p) => p.optionId === "other")) {
-    return {
-      ok: false,
-      error: "Other / Unsure can't be combined with other answers.",
-    };
-  }
   const validIds = new Set(options.map((o) => o.id));
   const seen = new Set<string>();
   for (const p of pairs) {
@@ -91,6 +85,12 @@ function validateCommonPairs(
       };
     }
     seen.add(p.optionId);
+  }
+  if (pairs.length > 1 && pairs.some((p) => p.optionId === "other")) {
+    return {
+      ok: false,
+      error: "Other / Unsure can't be combined with other answers.",
+    };
   }
   return { ok: true };
 }
