@@ -860,6 +860,126 @@ describe("Poll Agent Web UI", () => {
     ).toBeTruthy();
   });
 
+  it("keeps the new poll's card and session when a previous poll's save finishes late", async () => {
+    const secondPoll = {
+      ...SAMPLE_POLL,
+      id: "transit-priority",
+      title: "Local Transit Priority",
+      prompt: "Which transit upgrade should come first?",
+    };
+    const parkSession = makeSession();
+    const transitSession = makeSession({
+      id: "sess-2",
+      pollId: secondPoll.id,
+    });
+    const savedVote = (session: typeof parkSession, optionId: string) =>
+      jsonResponse({
+        session: {
+          ...session,
+          state: "recorded",
+          recordedBallot: [{ optionId, value: 1 }],
+        },
+        results: { pollId: session.pollId, totalVotes: 1, counts: [] },
+      });
+    let resolveParkSave!: (res: Response) => void;
+    const pendingParkSave = new Promise<Response>((resolve) => {
+      resolveParkSave = resolve;
+    });
+    let resolveTransitSession!: (res: Response) => void;
+    const pendingTransitSession = new Promise<Response>((resolve) => {
+      resolveTransitSession = resolve;
+    });
+    let parkSaves = 0;
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/polls") {
+          return jsonResponse({ polls: [SAMPLE_POLL, secondPoll] });
+        }
+        if (url === "/api/embed/token") return jsonResponse({ enabled: false });
+        if (url === "/api/polls/park-upgrade/sessions") {
+          return jsonResponse({ session: parkSession }, 201);
+        }
+        if (url === "/api/polls/transit-priority/sessions") {
+          return pendingTransitSession;
+        }
+        if (url === "/api/sessions/sess-1/ballot" && init?.method === "POST") {
+          parkSaves += 1;
+          return parkSaves === 1
+            ? savedVote(parkSession, "lighting")
+            : pendingParkSave;
+        }
+        if (url === "/api/sessions/sess-2/ballot" && init?.method === "POST") {
+          return savedVote(transitSession, "lighting");
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    render(<App />);
+    const parkCard = within(
+      await screen.findByRole("region", { name: SAMPLE_POLL.prompt }),
+    );
+    const parkOption = parkCard.getByRole("radio", {
+      name: /^Night trail lighting/,
+    });
+    await waitFor(() =>
+      expect(parkOption.hasAttribute("disabled")).toBe(false),
+    );
+    await user.click(parkOption);
+    await user.click(parkCard.getByRole("button", { name: "Lock it in" }));
+    await user.click(
+      await parkCard.findByRole("button", { name: "Change my vote" }),
+    );
+    await user.click(parkCard.getByRole("radio", { name: /^Fenced dog park/ }));
+    await user.click(parkCard.getByRole("button", { name: "Lock it in" }));
+    expect(parkSaves).toBe(2);
+
+    await user.click(screen.getByRole("button", { name: "Feed" }));
+    await user.click(screen.getByRole("button", { name: "Polls" }));
+    await user.click(
+      screen.getByRole("button", { name: /Local Transit Priority/i }),
+    );
+    const transitCard = within(
+      screen.getByRole("region", { name: secondPoll.prompt }),
+    );
+    expect(transitCard.getByText("Getting the question ready…")).toBeTruthy();
+    expect(
+      transitCard.queryByRole("button", { name: "Change my vote" }),
+    ).toBeNull();
+    const transitOption = transitCard.getByRole("radio", {
+      name: /^Night trail lighting/,
+    });
+    expect(transitOption.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => {
+      resolveTransitSession(jsonResponse({ session: transitSession }, 201));
+    });
+    expect(transitCard.queryByText("Saving your vote…")).toBeNull();
+    await act(async () => {
+      resolveParkSave(savedVote(parkSession, "dog-park"));
+    });
+    expect(
+      transitCard.queryByRole("region", { name: "Poll results" }),
+    ).toBeNull();
+    expect(
+      transitCard.queryByRole("button", { name: "Change my vote" }),
+    ).toBeNull();
+
+    await user.click(transitOption);
+    await user.click(transitCard.getByRole("button", { name: "Lock it in" }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/sessions/sess-2/ballot",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ pairs: [{ optionId: "lighting", value: 1 }] }),
+      }),
+    );
+    expect(parkSaves).toBe(2);
+  });
+
   it("ignores stale comment responses when switching polls rapidly from the feed", async () => {
     const secondPoll = {
       ...SAMPLE_POLL,

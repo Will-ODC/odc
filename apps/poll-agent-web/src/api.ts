@@ -138,34 +138,6 @@ export function sendMessage(
   );
 }
 
-export function confirmProposal(
-  sessionId: string,
-  action: "confirm" | "revise",
-): Promise<{
-  session: PollSession;
-  results: PollResults | null;
-  themes?: PollTheme[];
-}> {
-  return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/confirm`, {
-    method: "POST",
-    body: JSON.stringify({ action }),
-  });
-}
-
-export function selectOption(
-  sessionId: string,
-  optionId: string,
-): Promise<{
-  session: PollSession;
-  results?: PollResults | null;
-  themes?: PollTheme[];
-}> {
-  return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/select`, {
-    method: "POST",
-    body: JSON.stringify({ optionId }),
-  });
-}
-
 export interface EmbedTokenResponse {
   enabled: boolean;
   embedToken?: string;

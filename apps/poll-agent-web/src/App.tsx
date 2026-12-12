@@ -157,7 +157,8 @@ export function App() {
   } | null>(null);
   const [questionFocus, setQuestionFocus] = useState(0);
   const [thinking, setThinking] = useState(false);
-  const myVote = useMyVote(activePollId, session?.id ?? null);
+  const activeSession = session?.pollId === activePollId ? session : null;
+  const myVote = useMyVote(activePollId, activeSession?.id ?? null);
   const cards = useCards(activePollId);
   const [feedDrawerOpen, setFeedDrawerOpen] = useState(false);
   const [comments, setComments] = useState<PollComment[]>([]);
@@ -325,6 +326,7 @@ export function App() {
       setCommentDraftFromAgent(null);
       setDraft("");
       setIsFirstVisit(Boolean(opts?.firstVisit));
+      setSession(null);
       setActivePollId(pollId);
       setView("poll");
       void loadComments(pollId, "balanced");
@@ -539,20 +541,26 @@ export function App() {
   const handleSubmitBallot = async (
     pairs: VotePair[],
   ): Promise<SaveOutcome> => {
-    if (!session || busy) {
+    if (!activeSession || busy) {
       return { ok: false, error: "Please wait a moment" };
     }
+    const pollId = activeSession.pollId;
+    const sessionReqId = sessionReqRef.current;
     setBusy(true);
     try {
-      const res = await submitBallot(session.id, pairs);
+      const res = await submitBallot(activeSession.id, pairs);
+      if (
+        sessionReqRef.current !== sessionReqId ||
+        res.session.pollId !== pollId
+      ) {
+        return { ok: false, error: "Poll changed" };
+      }
       setSession(res.session);
       setResults(res.results);
-      if (activePollId) {
-        resultsCacheRef.current.set(activePollId, res.results);
-      }
+      resultsCacheRef.current.set(pollId, res.results);
       setDraftBallot(null);
-      if (res.themes && activePollId) {
-        updatePollThemes(activePollId, res.themes, res.results.totalVotes);
+      if (res.themes) {
+        updatePollThemes(pollId, res.themes, res.results.totalVotes);
       }
       return { ok: true };
     } catch (err) {
@@ -562,7 +570,9 @@ export function App() {
           err instanceof Error ? err.message : "Could not record your vote",
       };
     } finally {
-      setBusy(false);
+      if (sessionReqRef.current === sessionReqId) {
+        setBusy(false);
+      }
     }
   };
 
@@ -755,7 +765,7 @@ export function App() {
       ? "Your vote is saved. Use Change my vote above to change it."
       : atTurnCap
         ? session?.state === "confirming"
-          ? `Limit reached (${session.maxTurns} / ${session.maxTurns}). Confirm above or start a new chat.`
+          ? `Limit reached (${session.maxTurns} / ${session.maxTurns}). Tap Lock it in to vote, or start a new chat.`
           : `Limit reached (${session?.maxTurns} / ${session?.maxTurns}). Start a new chat to try again.`
         : "Share your view in your own words…";
 
@@ -932,9 +942,14 @@ export function App() {
           <div className="poll-workspace">
             {activePoll && (
               <PollCard
+                key={activePoll.id}
                 poll={activePoll}
-                session={session}
-                savedBallot={session?.recordedBallot ?? myVote}
+                session={activeSession}
+                savedBallot={
+                  activeSession
+                    ? (activeSession.recordedBallot ?? myVote)
+                    : null
+                }
                 results={results}
                 copy={cards.status === "ready" ? cards.cards.copy : null}
                 draftPairs={draftBallot}
