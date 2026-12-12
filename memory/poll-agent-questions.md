@@ -12,12 +12,6 @@ words, simple, concise, and immediately understandable.
 
 ### UI & Conversation Experience
 
-- **Q-005** (`mobile-layout`) — How should the poll list and tally appear on small screens?
-  - `(Recommended)` Slide-out drawer
-  - Tabs at top
-  - Below the chat
-  - _Active MVP default:_ Slide-out drawer
-
 - **Q-006** (`streaming-indicator`) — How should agent replies appear?
   - `(Recommended)` Stream word by word
   - Typing dots then full reply
@@ -48,12 +42,6 @@ words, simple, concise, and immediately understandable.
   - No, keep lightweight custom CSS
   - _Active MVP default:_ Yes, after MVP features land
 
-- **Q-039** (`landing-view`) — What should visitors see first when opening the app?
-  - `(Recommended)` Home page with open polls
-  - Straight into featured poll
-  - Last poll they visited
-  - _Active MVP default:_ Home page with open polls
-
 - **Q-040** (`poll-search-filter`) — Should the home page let voters search or filter polls?
   - `(Recommended)` Search bar + Active/Closed tabs
   - Topic tags only
@@ -68,29 +56,11 @@ words, simple, concise, and immediately understandable.
 
 ### Agent Behaviour & Categorization
 
-- **Q-007** (`agent-tone`) — What tone should the poll agent use?
-  - `(Recommended)` Neutral and concise
-  - Warm and conversational
-  - Ultra-brief (1–2 sentences max)
-  - _Active MVP default:_ Neutral and concise
-
 - **Q-008** (`unclear-response`) — What if a user's answer doesn't clearly match any option?
   - `(Recommended)` Ask one short follow-up question
   - Pick closest and confirm
   - Map to "Unsure / Other" immediately
   - _Active MVP default:_ Ask one short follow-up question
-
-- **Q-009** (`other-bucket`) — Should every poll include an "Other / Unsure" fallback category?
-  - `(Recommended)` Yes, always available
-  - Only when poll author adds it
-  - No, force a defined choice
-  - _Active MVP default:_ Yes, always available
-
-- **Q-010** (`off-topic-handling`) — How should the agent handle off-topic chat?
-  - `(Recommended)` Politely redirect back to the poll
-  - Briefly answer then redirect
-  - Block message with a short notice
-  - _Active MVP default:_ Politely redirect back to the poll
 
 - **Q-011** (`explain-reasoning`) — Should the agent explain why it picked a category?
   - `(Recommended)` One-sentence summary on confirm card
@@ -109,18 +79,6 @@ words, simple, concise, and immediately understandable.
   - Show all categories to pick
   - Restart the poll chat
   - _Active MVP default:_ Ask what to adjust in chat
-
-- **Q-021** (`llm-error-fallback`) — If the AI service fails mid-chat, what should the voter see?
-  - `(Recommended)` Retry button with short notice
-  - Switch to manual option picker
-  - Pause until service returns
-  - _Active MVP default:_ Retry button with short notice
-
-- **Q-022** (`post-vote-screen`) — Right after confirming a vote, what should appear next?
-  - `(Recommended)` Confirmation + live results
-  - Confirmation only, tap for results
-  - Confirmation + next poll button
-  - _Active MVP default:_ Confirmation + live results
 
 - **Q-030** (`ll-lamb-mode`) — How should LL-Lamb power the poll chat?
   - `(Recommended)` Backend engine behind our UI
@@ -251,3 +209,10 @@ words, simple, concise, and immediately understandable.
 - **Q-028** (`home-page-cards`, 2026-12-08) — **Title, question, votes, top themes** _(confirmed during live demo: "poll cards are good")_
 - **Q-026** (`new-option-creation`, 2026-12-08) — **Both chat and `+ Add option` button** _(matches live MVP)_
 - **Q-012** (`vote-change`, 2026-12-08) — **Yes, switch directly from live results or trending sidebar** _(implemented in PR 6)_
+- **Q-005** (`mobile-layout`, 2026-12-10) — **Slide-out drawer** _(AI moderator panel opens as a drawer on phones; poll + conversation fill the screen)_
+- **Q-022** (`post-vote-screen`, 2026-12-10) — **Results + comments** _(live tally plus the conversation feed)_
+- **Q-021** (`llm-error-fallback`, 2026-12-10) — **Retry + vote still works** _(short notice and retry; native vote panel keeps working)_
+- **Q-007** (`agent-tone`, 2026-12-10) — **Neutral and concise** _(operator: as simple to understand as possible — this is paramount)_
+- **Q-009** (`other-bucket`, 2026-12-10) — **Yes, always available**
+- **Q-010** (`off-topic-handling`, 2026-12-10) — **Politely redirect back to the poll**
+- **Q-039** (`landing-view`, 2026-12-10) — **Signed-out visitors: the AI agent introduces ODC, explains how it works, and suggests an action (likely trending votes)** _(operator's own answer, not one of the listed options)_
