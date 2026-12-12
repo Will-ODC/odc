@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -57,6 +58,9 @@ function makeSession(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+const questionCard = () =>
+  screen.getByRole("region", { name: SAMPLE_POLL.prompt });
 
 afterEach(() => {
   cleanup();
@@ -121,7 +125,8 @@ describe("Poll Agent Web UI", () => {
     expect(screen.getByLabelText("Search open polls")).toBeTruthy();
   });
 
-  it("auto-lands on the trending poll with welcome intro, visual snapshot, reference link, and confirms inline results", async () => {
+  it("auto-lands on the trending poll with welcome intro, visual snapshot, reference link, and locks in an answer inline", async () => {
+    const ballots: unknown[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -134,25 +139,6 @@ describe("Poll Agent Web UI", () => {
           init?.method === "POST"
         ) {
           return jsonResponse({ session: makeSession() }, 201);
-        }
-        if (url === "/api/sessions/sess-1/select" && init?.method === "POST") {
-          const body = JSON.parse(String(init.body ?? "{}")) as {
-            optionId: string;
-          };
-          const label =
-            body.optionId === "pickleball"
-              ? "Pickleball courts"
-              : "Night trail lighting";
-          return jsonResponse({
-            session: makeSession({
-              state: "confirming",
-              proposal: {
-                optionId: body.optionId,
-                optionLabel: label,
-                summary: `Selected directly: ${label}`,
-              },
-            }),
-          });
         }
         if (
           url === "/api/polls/park-upgrade/options" &&
@@ -173,7 +159,8 @@ describe("Poll Agent Web UI", () => {
             201,
           );
         }
-        if (url === "/api/sessions/sess-1/confirm" && init?.method === "POST") {
+        if (url === "/api/sessions/sess-1/ballot" && init?.method === "POST") {
+          ballots.push(JSON.parse(String(init.body ?? "{}")));
           return jsonResponse({
             session: makeSession({
               state: "recorded",
@@ -185,6 +172,7 @@ describe("Poll Agent Web UI", () => {
                 },
               ],
               recordedOptionId: "pickleball",
+              recordedBallot: [{ optionId: "pickleball", value: 1 }],
             }),
             results: {
               pollId: "park-upgrade",
@@ -225,52 +213,45 @@ describe("Poll Agent Web UI", () => {
       (await screen.findAllByText(SAMPLE_POLL.prompt)).length,
     ).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/token|cost|\$/i)).toBeNull();
-    // Left panel is pure feed; Vote opens the native selector popup.
-    expect(
-      screen.queryByRole("region", { name: "Trending options" }),
-    ).toBeNull();
+    // Vote scrolls to the inline Question card; there is no vote dialog.
     await user.click(await screen.findByRole("button", { name: "Vote" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const card = questionCard();
+    expect(document.activeElement).toBe(card);
 
-    // Click an option directly in the native Vote popup.
+    // Tap an option, then add a new one inline: the new one becomes the pick.
     await user.click(
-      screen.getByRole("button", { name: "Night trail lighting" }),
+      within(card).getByRole("button", { name: "Night trail lighting" }),
     );
-    expect(
-      await screen.findByRole("region", {
-        name: "Confirm your categorized vote",
-      }),
-    ).toBeTruthy();
-
-    // Add an arbitrary new option inline below VotePanel.
-    await user.click(screen.getByRole("button", { name: "+ Add new option" }));
-    await user.type(
-      screen.getByLabelText("New option name"),
-      "Pickleball courts",
-    );
-    await user.click(screen.getByRole("button", { name: "Add & select" }));
-
-    expect(
-      (await screen.findAllByText("Pickleball courts")).length,
-    ).toBeGreaterThanOrEqual(1);
-    await user.click(screen.getByRole("button", { name: "Confirm vote" }));
-
-    expect(
-      await screen.findByRole("region", { name: "Live poll results" }),
-    ).toBeTruthy();
-    expect(screen.getByText("Your vote")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Switch" })).toBeNull();
-
-    // Clicking another result row directly triggers selection and includes tally in aria-label.
     await user.click(
-      screen.getByRole("button", {
-        name: "Switch vote to Night trail lighting, 0 votes (0%)",
-      }),
+      within(card).getByRole("button", { name: "+ Add an answer" }),
+    );
+    await user.type(within(card).getByLabelText("New answer"), "Pickleball");
+    await user.type(within(card).getByLabelText("New answer"), " courts");
+    await user.click(within(card).getByRole("button", { name: "Add" }));
+    const added = await within(card).findByRole("button", {
+      name: /Pickleball courts/,
+    });
+    expect(added.getAttribute("aria-pressed")).toBe("true");
+    expect(ballots).toEqual([]);
+
+    await user.click(within(card).getByRole("button", { name: "Lock it in" }));
+    expect(ballots).toEqual([
+      { pairs: [{ optionId: "pickleball", value: 1 }] },
+    ]);
+    expect(
+      await within(card).findByRole("region", { name: "Live poll results" }),
+    ).toBeTruthy();
+    expect(within(card).getByText("Your vote")).toBeTruthy();
+    expect(document.activeElement).toBe(card);
+    await user.click(
+      within(card).getByRole("button", { name: "Change my answer" }),
     );
     expect(
-      await screen.findByRole("region", {
-        name: "Confirm your categorized vote",
-      }),
-    ).toBeTruthy();
+      within(card)
+        .getByRole("button", { name: /Pickleball courts/ })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
   });
 
   it("mounts LL-Lamb Embedded Chat Bridge with mode switcher when /api/embed/token is enabled", async () => {
@@ -410,7 +391,7 @@ describe("Poll Agent Web UI", () => {
     expect(sentMessages[1]).toContain("Local Transit Priority");
   });
 
-  it("casts an approval ballot from the native Vote selector popup in Embed mode", async () => {
+  it("pre-fills the inline card from the propose_vote bridge tool and saves only on Lock it in", async () => {
     const approvalPoll = {
       ...SAMPLE_POLL,
       id: "meeting-format",
@@ -418,6 +399,24 @@ describe("Poll Agent Web UI", () => {
       method: "approval" as const,
     };
     let submittedPairs: unknown = null;
+    let tools: Array<{ name: string; handler?: (a: unknown) => unknown }> = [];
+    window.OnStep = {
+      defineTool: (def) => def,
+      embed: vi.fn(() => {
+        const ctrl = {
+          setContext: vi.fn(() => ctrl),
+          defineAgent: vi.fn((def: { tools: typeof tools }) => {
+            tools = def.tools;
+            return ctrl;
+          }),
+          on: vi.fn(() => ctrl),
+          openSession: vi.fn(() => ctrl),
+          sendMessage: vi.fn(() => ctrl),
+          destroy: vi.fn(),
+        };
+        return ctrl;
+      }) as unknown as NonNullable<typeof window.OnStep>["embed"],
+    };
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -474,17 +473,22 @@ describe("Poll Agent Web UI", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Open the native Vote selector popup and select both options.
-    await user.click(await screen.findByRole("button", { name: "Vote" }));
-    const panel = await screen.findByRole("complementary", {
-      name: "Vote and live results",
+    // The agent proposes one answer: the card is pre-filled and focused, nothing saved.
+    await waitFor(() => expect(tools.length).toBeGreaterThan(0));
+    const proposeVote = tools.find((t) => t.name === "propose_vote")!;
+    await act(async () => {
+      await proposeVote.handler!({ optionLabels: ["Night trail lighting"] });
     });
-    expect(panel.textContent).toContain("Pick any");
+    const card = questionCard();
+    expect(document.activeElement).toBe(card);
+    expect(card.textContent).toContain("Tap every answer you like.");
+    expect(submittedPairs).toBeNull();
+
+    // The voter adds a second answer and locks it in.
     await user.click(
-      screen.getByRole("button", { name: "Night trail lighting" }),
+      within(card).getByRole("button", { name: "Fenced dog park" }),
     );
-    await user.click(screen.getByRole("button", { name: "Fenced dog park" }));
-    await user.click(screen.getByRole("button", { name: "Cast vote" }));
+    await user.click(within(card).getByRole("button", { name: "Lock it in" }));
 
     expect(submittedPairs).toEqual({
       pairs: [
@@ -495,10 +499,12 @@ describe("Poll Agent Web UI", () => {
     expect(
       await screen.findByRole("region", { name: "Live poll results" }),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Change vote" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Change my answer" }),
+    ).toBeTruthy();
   });
 
-  it("ranks options, shows IRV winner, and keeps edit mode open if Change vote fails", async () => {
+  it("ranks options, shows IRV winner, and keeps the taps with an inline retry if Change my answer fails", async () => {
     const rankedPoll = {
       ...SAMPLE_POLL,
       id: "transit-priority",
@@ -568,29 +574,30 @@ describe("Poll Agent Web UI", () => {
 
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Vote" }));
     await user.click(
       await screen.findByRole("button", { name: "Fenced dog park" }),
     );
     await user.click(
       screen.getByRole("button", { name: "Night trail lighting" }),
     );
-    await user.click(screen.getByRole("button", { name: "Cast vote" }));
+    await user.click(screen.getByRole("button", { name: "Lock it in" }));
 
     const results = await screen.findByRole("region", {
       name: "Live poll results",
     });
     expect(results.textContent).toContain("Winner: Fenced dog park");
 
-    // Enter Change vote and trigger a failed save: edit form must remain open,
-    // and the alert must render inside the open dialog (not occluded behind it).
-    await user.click(screen.getByRole("button", { name: "Change vote" }));
-    await user.click(screen.getByRole("button", { name: "Cast vote" }));
-    const dialog = screen.getByRole("dialog");
-    expect((await within(dialog).findByRole("alert")).textContent).toContain(
+    // Change my answer and fail the save: taps stay, the alert is inside the card.
+    await user.click(screen.getByRole("button", { name: "Change my answer" }));
+    await user.click(screen.getByRole("button", { name: "Lock it in" }));
+    const card = questionCard();
+    expect((await within(card).findByRole("alert")).textContent).toContain(
       "Save failed",
     );
-    expect(screen.getByRole("button", { name: "Cast vote" })).toBeTruthy();
+    expect(
+      within(card).getByRole("button", { name: /Fenced dog park.*#1/ }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Lock it in" })).toBeTruthy();
   });
 
   it("loads Conversation feed with Balanced/Trending/Random sort, anonymous posting, and moderation error retention", async () => {
@@ -735,7 +742,7 @@ describe("Poll Agent Web UI", () => {
     expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
     expect(document.activeElement).toBe(feedBtn);
 
-    // Opening Vote from inside the Feed drawer closes the drawer and moves focus into the Vote dialog.
+    // Vote from inside the Feed drawer closes the drawer and focuses the Question card.
     await user.click(feedBtn);
     const drawerForVote = screen.getByRole("dialog", {
       name: "Community feed",
@@ -743,72 +750,11 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       within(drawerForVote).getByRole("button", { name: "Vote on this poll" }),
     );
-    expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
-    const voteDialog = screen.getByRole("dialog", {
-      name: /Vote on Riverside Park Upgrade/i,
-    });
-    expect(voteDialog.contains(document.activeElement)).toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(questionCard());
   });
 
-  it("manages vote modal lifecycle, Escape/backdrop/Close dismiss, focus restoration, and add-option reset", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url === "/api/polls") return jsonResponse({ polls: [SAMPLE_POLL] });
-        if (url === "/api/polls/park-upgrade/sessions") {
-          return jsonResponse({ session: makeSession() }, 201);
-        }
-        if (url === "/api/embed/token") return jsonResponse({ enabled: false });
-        if (url.startsWith("/api/polls/park-upgrade/comments")) {
-          return jsonResponse({
-            pollId: "park-upgrade",
-            sort: "balanced",
-            framing: "",
-            comments: [],
-          });
-        }
-        return jsonResponse({ error: "Not found" }, 404);
-      }),
-    );
-
-    const user = userEvent.setup();
-    render(<App />);
-    const voteBtn = await screen.findByRole("button", { name: "Vote" });
-    expect(screen.queryByRole("dialog")).toBeNull();
-
-    // Open modal: focus moves inside dialog; Escape closes and restores focus.
-    await user.click(voteBtn);
-    const dialog = screen.getByRole("dialog");
-    expect(dialog.getAttribute("aria-modal")).toBe("true");
-    expect(dialog.contains(document.activeElement)).toBe(true);
-
-    // Open "+ Add new option" then dismiss with Escape; reopening resets it.
-    await user.click(
-      within(dialog).getByRole("button", { name: "+ Add new option" }),
-    );
-    expect(within(dialog).getByLabelText("New option name")).toBeTruthy();
-    await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(voteBtn);
-
-    // Reopen and dismiss via Close button.
-    await user.click(voteBtn);
-    const reopened = screen.getByRole("dialog");
-    expect(within(reopened).queryByLabelText("New option name")).toBeNull();
-    await user.click(within(reopened).getByRole("button", { name: "Close" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(voteBtn);
-
-    // Reopen and dismiss via backdrop click.
-    await user.click(voteBtn);
-    const backdrop = screen.getByRole("dialog").parentElement!;
-    await user.click(backdrop);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(voteBtn);
-  });
-
-  it("auto-opens vote modal when chat proposes a vote and updates header button after recording", async () => {
+  it("pre-fills the inline card when chat proposes a vote and updates the header button after Lock it in", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -835,14 +781,13 @@ describe("Poll Agent Web UI", () => {
               state: "confirming",
               proposal: {
                 optionId: "lighting",
-                label: "Night trail lighting",
-                confidence: "high",
-                reasoning: "You prioritized evening safety.",
+                optionLabel: "Night trail lighting",
+                summary: "You prioritized evening safety.",
               },
             }),
           });
         }
-        if (url === "/api/sessions/sess-1/confirm" && init?.method === "POST") {
+        if (url === "/api/sessions/sess-1/ballot" && init?.method === "POST") {
           return jsonResponse({
             session: makeSession({
               state: "recorded",
@@ -877,17 +822,18 @@ describe("Poll Agent Web UI", () => {
     await user.type(composer, "I want night trail lighting for safety");
     await user.click(screen.getByRole("button", { name: "Send" }));
 
-    // Modal auto-opens with the confirmation card.
-    const dialog = await screen.findByRole("dialog");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Confirm vote" }),
-    );
+    // The card is pre-filled and focused; the voter still taps Lock it in.
+    await waitFor(() => expect(document.activeElement).toBe(questionCard()));
+    const card = questionCard();
     expect(
-      await within(dialog).findByRole("region", { name: "Live poll results" }),
+      within(card)
+        .getByRole("button", { name: "Night trail lighting" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    await user.click(within(card).getByRole("button", { name: "Lock it in" }));
+    expect(
+      await within(card).findByRole("region", { name: "Live poll results" }),
     ).toBeTruthy();
-
-    // Header button updates from "Vote" to "Vote / Results".
-    await user.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(screen.getByRole("button", { name: "Vote / Results" })).toBeTruthy();
   });
 
@@ -1117,7 +1063,10 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       screen.getByRole("button", { name: /Local Transit Priority/i }),
     );
-    expect(await screen.findByText("Dedicated bus lanes")).toBeTruthy();
+    const strip = await screen.findByRole("region", {
+      name: "Poll snapshot and reference",
+    });
+    expect(await within(strip).findByText("Dedicated bus lanes")).toBeTruthy();
 
     // Resolve stale park-upgrade results: must NOT overwrite transit-priority snapshot strip.
     resolveParkResults(
@@ -1139,7 +1088,7 @@ describe("Poll Agent Web UI", () => {
     await waitFor(() =>
       expect(screen.queryByText("Stale Park Option")).toBeNull(),
     );
-    expect(screen.getByText("Dedicated bus lanes")).toBeTruthy();
+    expect(within(strip).getByText("Dedicated bus lanes")).toBeTruthy();
 
     // Emit an auth error from the embed: clears state/cache and fetches tok_fresh_2.
     for (const fn of handlers.error ?? []) {
