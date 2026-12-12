@@ -81,6 +81,21 @@ describe("InMemoryPollStore", () => {
     }
   });
 
+  it("rejects an unknown option before applying the mixed Other / Unsure rule", () => {
+    const store = new InMemoryPollStore();
+    const session = store.createSession("park-upgrade", "voter-1");
+    assert.ok(session);
+    assert.throws(
+      () =>
+        store.recordBallot(session.id, [
+          { optionId: "other", value: 1 },
+          { optionId: "nope", value: 1 },
+        ]),
+      { message: /^Invalid option "nope"$/ },
+    );
+    assert.equal(store.getVoterBallot("park-upgrade", "voter-1"), null);
+  });
+
   it("keeps Other / Unsure below scored options even with negative scores", () => {
     const scorePoll = new InMemoryPollStore().getPoll("park-satisfaction");
     assert.ok(scorePoll);
