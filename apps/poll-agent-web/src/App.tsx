@@ -37,24 +37,30 @@ const EMBED_TOKEN_CACHE_KEY = "odc_poll_agent_embed_token_v1";
 const SEEN_INTRO_KEY = "odc_poll_agent_seen_intro_v1";
 const EMBED_TOKEN_REFRESH_BUFFER_MS = 5 * 60_000;
 
+function isEmbedTokenFresh(
+  token: EmbedTokenResponse | null | undefined,
+): token is EmbedTokenResponse & {
+  enabled: true;
+  embedToken: string;
+  appOrigin: string;
+} {
+  if (!token?.enabled || !token.embedToken || !token.appOrigin) {
+    return false;
+  }
+  if (!token.expiresAt) return true;
+  const expiresAtMs = Date.parse(token.expiresAt);
+  return (
+    Number.isFinite(expiresAtMs) &&
+    expiresAtMs - Date.now() > EMBED_TOKEN_REFRESH_BUFFER_MS
+  );
+}
+
 function readCachedEmbedToken(): EmbedTokenResponse | null {
   try {
     const raw = window.sessionStorage.getItem(EMBED_TOKEN_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as EmbedTokenResponse;
-    if (
-      !parsed.enabled ||
-      !parsed.embedToken ||
-      !parsed.appOrigin ||
-      !parsed.expiresAt
-    ) {
-      return null;
-    }
-    const expiresAtMs = Date.parse(parsed.expiresAt);
-    if (
-      !Number.isFinite(expiresAtMs) ||
-      expiresAtMs - Date.now() <= EMBED_TOKEN_REFRESH_BUFFER_MS
-    ) {
+    if (!parsed.expiresAt || !isEmbedTokenFresh(parsed)) {
       window.sessionStorage.removeItem(EMBED_TOKEN_CACHE_KEY);
       return null;
     }
@@ -185,6 +191,12 @@ export function App() {
       { comments: PollComment[]; framing?: string; endorsedIds: string[] }
     >
   >(new Map());
+  const initialFirstVisitRef = useRef<boolean | null>(null);
+  if (initialFirstVisitRef.current === null) {
+    initialFirstVisitRef.current = !hasSeenIntro();
+  }
+  const resultsReqRef = useRef(0);
+  const sessionReqRef = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const voteModalRef = useRef<HTMLDivElement | null>(null);
   const feedDrawerRef = useRef<HTMLElement | null>(null);
@@ -267,12 +279,12 @@ export function App() {
   const ensureEmbedToken =
     useCallback(async (): Promise<EmbedTokenResponse> => {
       const existing = embedInfoRef.current;
-      if (existing?.enabled && existing.embedToken && existing.appOrigin) {
+      if (isEmbedTokenFresh(existing)) {
         preloadOnStepSdk(existing.appOrigin);
         return existing;
       }
       const cached = readCachedEmbedToken();
-      if (cached?.enabled && cached.embedToken && cached.appOrigin) {
+      if (isEmbedTokenFresh(cached)) {
         preloadOnStepSdk(cached.appOrigin);
         embedInfoRef.current = cached;
         setEmbedInfo(cached);
@@ -283,7 +295,7 @@ export function App() {
           .then((res) => {
             embedInfoRef.current = res;
             setEmbedInfo(res);
-            if (res.enabled && res.embedToken && res.appOrigin) {
+            if (isEmbedTokenFresh(res)) {
               writeCachedEmbedToken(res);
               preloadOnStepSdk(res.appOrigin);
             }
@@ -304,6 +316,8 @@ export function App() {
 
   const openPollSession = useCallback(
     async (pollId: string, opts?: { firstVisit?: boolean }) => {
+      const sessionReqId = (sessionReqRef.current += 1);
+      const resultsReqId = (resultsReqRef.current += 1);
       setBusy(true);
       setError(null);
       setResults(resultsCacheRef.current.get(pollId) ?? null);
@@ -320,7 +334,9 @@ export function App() {
       void fetchResults(pollId)
         .then((res) => {
           resultsCacheRef.current.set(pollId, res.results);
-          setResults(res.results);
+          if (resultsReqRef.current === resultsReqId) {
+            setResults(res.results);
+          }
         })
         .catch(() => {
           // Results graphic is best-effort on load.
@@ -330,19 +346,23 @@ export function App() {
           startSession(pollId),
           ensureEmbedToken(),
         ]);
+        if (sessionReqRef.current !== sessionReqId) return;
         setSession(created);
-        if (tokenRes.enabled && tokenRes.embedToken && tokenRes.appOrigin) {
+        if (isEmbedTokenFresh(tokenRes)) {
           setChatMode("embed");
         } else {
           setChatMode("builtin");
         }
       } catch (err) {
+        if (sessionReqRef.current !== sessionReqId) return;
         setSession(null);
         setError(
           err instanceof Error ? err.message : "Could not start poll chat.",
         );
       } finally {
-        setBusy(false);
+        if (sessionReqRef.current === sessionReqId) {
+          setBusy(false);
+        }
       }
     },
     [ensureEmbedToken, loadComments],
@@ -358,7 +378,7 @@ export function App() {
       setPolls(loaded);
       const trending = pickTrendingPoll(loaded);
       if (trending) {
-        const firstVisit = !hasSeenIntro();
+        const firstVisit = Boolean(initialFirstVisitRef.current);
         if (firstVisit) markSeenIntro();
         await tokenPromise;
         void openPollSession(trending.id, { firstVisit });
@@ -498,6 +518,9 @@ export function App() {
       const res = await confirmProposal(session.id, action);
       setSession(res.session);
       setResults(res.results);
+      if (res.results && activePollId) {
+        resultsCacheRef.current.set(activePollId, res.results);
+      }
       if (res.themes && activePollId) {
         updatePollThemes(activePollId, res.themes, res.results?.totalVotes);
       }
@@ -574,6 +597,9 @@ export function App() {
       const res = await submitBallot(session.id, pairs);
       setSession(res.session);
       setResults(res.results);
+      if (activePollId) {
+        resultsCacheRef.current.set(activePollId, res.results);
+      }
       setDraftBallot(null);
       if (res.themes && activePollId) {
         updatePollThemes(activePollId, res.themes, res.results.totalVotes);
@@ -593,6 +619,7 @@ export function App() {
     if (!activePollId) return null;
     try {
       const res = await fetchResults(activePollId);
+      resultsCacheRef.current.set(activePollId, res.results);
       setResults(res.results);
       return res.results;
     } catch {
@@ -615,6 +642,7 @@ export function App() {
         activePollId,
         commentId,
       );
+      commentsCacheRef.current.delete(activePollId);
       setComments((prev) =>
         prev.map((c) => (c.id === comment.id ? comment : c)),
       );
@@ -641,6 +669,7 @@ export function App() {
     if (!activePollId) return { ok: false, error: "No active poll" };
     try {
       const { comment } = await postComment(activePollId, input);
+      commentsCacheRef.current.delete(activePollId);
       setComments((prev) => [comment, ...prev]);
       setCommentDraftFromAgent(null);
       return { ok: true };
@@ -750,15 +779,15 @@ export function App() {
     );
   }
 
-  const embedReady = Boolean(
-    embedInfo?.enabled && embedInfo.embedToken && embedInfo.appOrigin,
-  );
+  const embedReady = isEmbedTokenFresh(embedInfo);
   const pollForEmbed = activePoll ?? polls[0] ?? null;
   const showHome = view === "home";
   const showEmbedPane = !showHome && chatMode === "embed" && embedReady;
   const activeReference = activePoll ? getPollReference(activePoll) : null;
-  const briefCounts = results?.counts?.slice(0, 3) ?? [];
-  const briefTotal = results?.totalVotes ?? 0;
+  const matchedResults =
+    results && activePoll && results.pollId === activePoll.id ? results : null;
+  const briefCounts = matchedResults?.counts?.slice(0, 3) ?? [];
+  const briefTotal = matchedResults?.totalVotes ?? 0;
 
   const query = searchQuery.trim().toLowerCase();
   const filteredPolls = query
@@ -977,7 +1006,8 @@ export function App() {
               target="_blank"
               rel="noreferrer"
             >
-              Learn more: {activeReference.label} ↗
+              Learn more: {activeReference.label}{" "}
+              <span aria-hidden="true">↗</span>
             </a>
           </section>
         )}
@@ -1025,6 +1055,8 @@ export function App() {
                     onAuthError={() => {
                       clearCachedEmbedToken();
                       embedInfoRef.current = null;
+                      setEmbedInfo(null);
+                      void ensureEmbedToken();
                     }}
                     onSelectOption={handleSelectTrending}
                     onProposeBallot={handleBridgeProposeBallot}

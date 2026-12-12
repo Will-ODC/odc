@@ -990,4 +990,162 @@ describe("Poll Agent Web UI", () => {
       screen.getByText("Bus signal priority helps commuters."),
     ).toBeTruthy();
   });
+
+  it("ignores stale fetchResults across poll switches and refreshes expired/rejected embed tokens", async () => {
+    const secondPoll = {
+      ...SAMPLE_POLL,
+      id: "transit-priority",
+      title: "Local Transit Priority",
+      prompt: "Which transit upgrade should come first?",
+      totalVotes: 1,
+      themes: [
+        {
+          optionId: "bus-lanes",
+          label: "Dedicated bus lanes",
+          summary: "Faster buses",
+          rank: 1,
+        },
+      ],
+    };
+    let resolveParkResults!: (res: Response) => void;
+    const parkResultsPromise = new Promise<Response>((resolve) => {
+      resolveParkResults = resolve;
+    });
+
+    // Seed an expired token in sessionStorage so ensureEmbedToken must refresh immediately.
+    window.sessionStorage.setItem(
+      "odc_poll_agent_embed_token_v1",
+      JSON.stringify({
+        enabled: true,
+        embedToken: "tok_expired",
+        appOrigin: "https://ll-lamb.com",
+        expiresAt: new Date(Date.now() - 60_000).toISOString(),
+        mode: "bridge",
+      }),
+    );
+
+    const handlers: Record<string, Array<(...args: unknown[]) => void>> = {};
+    const seenTokens: string[] = [];
+    window.OnStep = {
+      defineTool: (def) => def,
+      embed: vi.fn(({ token }: { token: string }) => {
+        seenTokens.push(token);
+        const ctrl = {
+          setContext: vi.fn(() => ctrl),
+          defineAgent: vi.fn(() => ctrl),
+          setAppearance: vi.fn(() => ctrl),
+          on: vi.fn((ev: string, fn: (...args: unknown[]) => void) => {
+            handlers[ev] = handlers[ev] ?? [];
+            handlers[ev]!.push(fn);
+            return ctrl;
+          }),
+          openSession: vi.fn(() => ctrl),
+          sendMessage: vi.fn(() => ctrl),
+          destroy: vi.fn(),
+        };
+        return ctrl;
+      }) as unknown as NonNullable<typeof window.OnStep>["embed"],
+    };
+
+    let tokenCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/polls") {
+          return jsonResponse({ polls: [SAMPLE_POLL, secondPoll] });
+        }
+        if (url === "/api/polls/park-upgrade/sessions") {
+          return jsonResponse({ session: makeSession() }, 201);
+        }
+        if (url === "/api/polls/transit-priority/sessions") {
+          return jsonResponse(
+            { session: makeSession({ pollId: "transit-priority" }) },
+            201,
+          );
+        }
+        if (url === "/api/polls/park-upgrade/results") {
+          return parkResultsPromise;
+        }
+        if (url === "/api/polls/transit-priority/results") {
+          return jsonResponse({
+            results: {
+              pollId: "transit-priority",
+              method: "single",
+              totalVotes: 2,
+              counts: [
+                {
+                  optionId: "bus-lanes",
+                  label: "Dedicated bus lanes",
+                  count: 2,
+                },
+              ],
+            },
+          });
+        }
+        if (url === "/api/embed/token" && init?.method === "POST") {
+          tokenCalls += 1;
+          return jsonResponse({
+            enabled: true,
+            embedToken: `tok_fresh_${tokenCalls}`,
+            appOrigin: "https://ll-lamb.com",
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+            mode: "bridge",
+          });
+        }
+        if (url.includes("/comments")) {
+          return jsonResponse({
+            pollId: "transit-priority",
+            sort: "balanced",
+            framing: "",
+            comments: [],
+          });
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Expired cached token was discarded and refreshed to tok_fresh_1.
+    await waitFor(() => expect(seenTokens).toEqual(["tok_fresh_1"]));
+
+    // Switch immediately to transit-priority while park-upgrade results are still pending.
+    await user.click(await screen.findByRole("button", { name: "Feed" }));
+    await user.click(screen.getByRole("button", { name: "Polls" }));
+    await user.click(
+      screen.getByRole("button", { name: /Local Transit Priority/i }),
+    );
+    expect(await screen.findByText("Dedicated bus lanes")).toBeTruthy();
+
+    // Resolve stale park-upgrade results: must NOT overwrite transit-priority snapshot strip.
+    resolveParkResults(
+      jsonResponse({
+        results: {
+          pollId: "park-upgrade",
+          method: "single",
+          totalVotes: 5,
+          counts: [
+            {
+              optionId: "lighting",
+              label: "Stale Park Option",
+              count: 5,
+            },
+          ],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Stale Park Option")).toBeNull(),
+    );
+    expect(screen.getByText("Dedicated bus lanes")).toBeTruthy();
+
+    // Emit an auth error from the embed: clears state/cache and fetches tok_fresh_2.
+    for (const fn of handlers.error ?? []) {
+      fn({ message: "Embed token expired (401)" });
+    }
+    await waitFor(() => expect(tokenCalls).toBe(2));
+    await waitFor(() => expect(seenTokens).toContain("tok_fresh_2"));
+  });
 });
