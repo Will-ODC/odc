@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
-import { InMemoryContributionsStore } from "../src/contributions/memory-store.js";
-import { PostgresContributionsStore } from "../src/contributions/pg-store.js";
+import {
+  InMemoryContributionsStore,
+  MemoryContributionRepository,
+} from "../src/contributions/memory-store.js";
+import {
+  PostgresContributionsStore,
+  PostgresContributionRepository,
+} from "../src/contributions/pg-store.js";
+import { ContributionsStore } from "../src/contributions/store.js";
 import { InMemoryVoterStore } from "../src/identity/store.js";
 import { PostgresVoterStore } from "../src/identity/pg-store.js";
 import { InMemoryVotingStore } from "../src/voting/store.js";
@@ -19,6 +26,7 @@ import {
   parse,
   listQuery,
 } from "../src/contributions/input.js";
+import { atBarrier } from "./support/barrier.js";
 import { databaseSkip, migratedSchema } from "./support/database.js";
 const at = new Date("2026-11-10T12:00:00.000Z");
 const owner = { voterId: "private-owner", sessionGeneration: 0 };
@@ -55,18 +63,21 @@ async function setup(t: TestContext, kind: "memory" | "postgres") {
       },
       { kind: "email", value: `${actor.voterId}@example.test`, verifiedAt: at },
     );
-  const store = pool
-    ? new PostgresContributionsStore(pool, () => clock)
-    : new InMemoryContributionsStore(voters as InMemoryVoterStore, votes, {
-        clock: () => clock,
-        communityLabels: new Map([["campus", "Campus"]]),
-      });
+  const repository = pool
+    ? new PostgresContributionRepository(pool)
+    : new MemoryContributionRepository(
+        voters as InMemoryVoterStore,
+        votes,
+        new Map([["campus", "Campus"]]),
+      );
+  const store = new ContributionsStore(repository, () => clock);
   const other = pool
     ? new PostgresContributionsStore(pool, () => clock)
     : store;
   return {
     store,
     other,
+    repository,
     images: pool
       ? new PostgresImageStore(pool, { clock: () => clock })
       : new InMemoryImageStore(voters as InMemoryVoterStore, votes, {
@@ -348,17 +359,34 @@ for (const kind of ["memory", "postgres"] as const) {
     `${kind}: private messages survive other writes and are visible only to the organizer`,
     opts,
     async (t) => {
-      const { store, other } = await setup(t, kind);
+      const { store, other, setTime } = await setup(t, kind);
       const { contribution } = await store.create(owner, randomUUID(), project);
       const { id } = contribution;
-      const key = randomUUID();
+      const key = "1234aBcD-eF56-4a78-90bC-def234567890";
       const input = { message: "Private question" };
       const first = await store.sendMessage(helper, id, key, input);
       assert.equal(first.replayed, false);
-      assert.deepEqual(await other.sendMessage(helper, id, key, input), {
-        id: first.id,
-        replayed: true,
+      assert.deepEqual(
+        await other.sendMessage(helper, id, key.toLowerCase(), input),
+        {
+          id: first.id,
+          replayed: true,
+        },
+      );
+      await assert.rejects(
+        other.sendMessage(helper, id, key.toUpperCase(), {
+          message: "Changed",
+        }),
+        { message: "idempotency_conflict" },
+      );
+      // A different sender may reuse the key, and a backwards clock must
+      // leave the entries in append order.
+      const earlier = new Date(at.getTime() - 1);
+      setTime(earlier);
+      const second = await other.sendMessage(otherHelper, id, key, {
+        message: "Another question",
       });
+      assert.equal(second.replayed, false);
       await assert.rejects(store.messages(helper, id), {
         message: "organizer_required",
       });
@@ -368,6 +396,11 @@ for (const kind of ["memory", "postgres"] as const) {
       });
       assert.deepEqual((await store.messages(owner, id)).messages, [
         { id: first.id, message: input.message, createdAt: at.toISOString() },
+        {
+          id: second.id,
+          message: "Another question",
+          createdAt: earlier.toISOString(),
+        },
       ]);
       assert.doesNotMatch(
         JSON.stringify(await store.detail(id)),
@@ -453,6 +486,131 @@ for (const kind of ["memory", "postgres"] as const) {
         (await store.messages(owner, contribution.id)).messages.length,
         21,
       );
+    },
+  );
+  test(
+    `${kind}: competing senders share the final inbox slot and can retry at capacity`,
+    opts,
+    async (t) => {
+      const { store, other, repository, pool, voters } = await setup(t, kind);
+      const {
+        contribution: { id },
+      } = await store.create(owner, randomUUID(), project);
+      await repository.transaction(owner, async (tx) => {
+        await tx.lockOwner(id);
+        for (let i = 0; i < 499; i++)
+          await tx.appendMessage(id, {
+            id: randomUUID(),
+            message: `Seed ${i}`,
+            key: randomUUID(),
+            senderId: `seed-${Math.floor(i / 20)}`,
+            createdAt: at.toISOString(),
+          });
+      });
+      const attempts = [helper, otherHelper].map((actor, index) => ({
+        actor,
+        senderStore: index === 0 ? store : other,
+        key: randomUUID(),
+        input: { message: `Final slot ${index}` },
+      }));
+      const send = () =>
+        Promise.allSettled(
+          attempts.map(({ actor, senderStore, key, input }) =>
+            senderStore.sendMessage(actor, id, key, input),
+          ),
+        );
+
+      let results;
+      if (pool) {
+        results = await atBarrier(
+          pool,
+          "select id from contribution where id=$1 for update",
+          [id],
+          2,
+          send,
+          /^select .* from contribution .* for (?:no key )?update$/,
+        );
+      } else {
+        // Keep the memory transaction queue closed until both sends start.
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const held = (voters as InMemoryVoterStore).exclusive(() => gate);
+        let settled = false;
+        const pending = send().then((value) => {
+          settled = true;
+          return value;
+        });
+        try {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          assert.equal(settled, false);
+        } finally {
+          release();
+          await held;
+        }
+        results = await pending;
+      }
+
+      const winner = results.findIndex(
+        (result) => result.status === "fulfilled",
+      );
+      assert.notEqual(winner, -1);
+      const accepted = results[winner]!;
+      const refused = results[1 - winner]!;
+      assert.ok(accepted.status === "fulfilled");
+      assert.equal(accepted.value.replayed, false);
+      assert.ok(refused.status === "rejected");
+      assert.equal(refused.reason.message, "record_full");
+      const { actor, senderStore, key, input } = attempts[winner]!;
+      assert.deepEqual(await senderStore.sendMessage(actor, id, key, input), {
+        id: accepted.value.id,
+        replayed: true,
+      });
+      await assert.rejects(
+        senderStore.sendMessage(actor, id, key, {
+          message: "Changed at capacity",
+        }),
+        { message: "idempotency_conflict" },
+      );
+      const { messages } = await store.messages(owner, id);
+      assert.equal(messages.length, 500);
+      assert.equal(messages.at(-1)?.id, accepted.value.id);
+    },
+  );
+
+  test(
+    `${kind}: a failed transaction discards its staged inbox append`,
+    opts,
+    async (t) => {
+      const { store, repository } = await setup(t, kind);
+      const {
+        contribution: { id },
+      } = await store.create(owner, randomUUID(), project);
+      const input = { message: "Prior message" };
+      await store.sendMessage(helper, id, randomUUID(), input);
+      const before = await store.messages(owner, id);
+      const failed = {
+        id: randomUUID(),
+        message: "Rolled back",
+        key: randomUUID(),
+        senderId: helper.voterId,
+        createdAt: at.toISOString(),
+      };
+      await assert.rejects(
+        repository.transaction(helper, async (tx) => {
+          await tx.lockOwner(id);
+          await tx.appendMessage(id, failed);
+          assert.deepEqual((await tx.readMessages(id)).at(-1), failed);
+          throw new Error("test inbox transaction failure");
+        }),
+        /test inbox transaction failure/,
+      );
+      assert.deepEqual(await store.messages(owner, id), before);
+      const retried = await store.sendMessage(helper, id, failed.key, {
+        message: failed.message,
+      });
+      assert.equal(retried.replayed, false);
     },
   );
   test(
@@ -705,6 +863,44 @@ test("input rejects unsafe links, invalid Unicode and invalid cursors", () => {
   });
   assert.throws(() => listQuery({ limit: "500" }), { message: "bad_request" });
 });
+test(
+  "postgres public updates and private sends write only their own columns",
+  { skip: databaseSkip },
+  async (t) => {
+    const { store, pool } = await setup(t, "postgres");
+    const {
+      contribution: { id },
+    } = await store.create(owner, randomUUID(), project);
+    await pool!.query(`
+      create table contribution_write (column_name text);
+      create function record_contribution_write() returns trigger language plpgsql as $$
+      begin
+        insert into contribution_write values (TG_ARGV[0]);
+        return new;
+      end $$;
+      create trigger write_private after update of private_messages on contribution
+        for each row execute function record_contribution_write('private_messages');
+      create trigger write_public after update of public_record on contribution
+        for each row execute function record_contribution_write('public_record');
+    `);
+
+    await store.sendMessage(helper, id, randomUUID(), { message: "Private" });
+    const sent = await pool!.query(
+      "delete from contribution_write returning column_name",
+    );
+    await store.update(owner, id, randomUUID(), {
+      message: "Public",
+      status: "in_progress",
+    });
+    const updated = await pool!.query(
+      "select column_name from contribution_write",
+    );
+    assert.deepEqual(
+      [sent, updated].map(({ rows }) => rows.map((row) => row.column_name)),
+      [["private_messages"], ["public_record"]],
+    );
+  },
+);
 test(
   "postgres rolls back publication if replay persistence fails",
   { skip: databaseSkip },
