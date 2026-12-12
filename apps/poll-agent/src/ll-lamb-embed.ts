@@ -22,9 +22,18 @@ export interface EmbedService {
   }): Promise<EmbedTokenResult>;
 }
 
+const DEFAULT_EMBED_MODEL = "carbon";
+const TOKEN_CACHE_REFRESH_BUFFER_MS = 5 * 60_000;
+
 export class LlLambEmbedService implements EmbedService {
   // Maps voterId -> in-flight or settled child_id promise so concurrent requests never create duplicate children.
   private readonly childPromises = new Map<string, Promise<string>>();
+  // Caches minted 24h bridge tokens per (voterId, allowedOrigin) to avoid slow upstream re-mints on page reload.
+  private readonly tokenCache = new Map<
+    string,
+    { result: EmbedTokenResult; expiresAtMs: number }
+  >();
+  private readonly tokenPromises = new Map<string, Promise<EmbedTokenResult>>();
 
   constructor(private readonly config: EmbedServiceConfig) {}
 
@@ -70,6 +79,41 @@ export class LlLambEmbedService implements EmbedService {
   }
 
   async mintBridgeToken(input: {
+    voterId: string;
+    allowedOrigin: string;
+  }): Promise<EmbedTokenResult> {
+    const cacheKey = `${input.voterId}\0${input.allowedOrigin}`;
+    const cached = this.tokenCache.get(cacheKey);
+    if (cached) {
+      if (cached.expiresAtMs - Date.now() > TOKEN_CACHE_REFRESH_BUFFER_MS) {
+        return cached.result;
+      }
+      this.tokenCache.delete(cacheKey);
+    }
+
+    const inFlight = this.tokenPromises.get(cacheKey);
+    if (inFlight) return inFlight;
+
+    const pending = this.fetchBridgeToken(input)
+      .then((result) => {
+        const expiresAtMs = Date.parse(result.expiresAt);
+        if (
+          Number.isFinite(expiresAtMs) &&
+          expiresAtMs - Date.now() > TOKEN_CACHE_REFRESH_BUFFER_MS
+        ) {
+          this.tokenCache.set(cacheKey, { result, expiresAtMs });
+        }
+        return result;
+      })
+      .finally(() => {
+        this.tokenPromises.delete(cacheKey);
+      });
+
+    this.tokenPromises.set(cacheKey, pending);
+    return pending;
+  }
+
+  private async fetchBridgeToken(input: {
     voterId: string;
     allowedOrigin: string;
   }): Promise<EmbedTokenResult> {
@@ -134,11 +178,16 @@ export function createDefaultEmbedService(
   const rawAllowance = Number(env.ON_STEP_CHILD_ALLOWANCE ?? 1.0);
   const childAllowance =
     Number.isFinite(rawAllowance) && rawAllowance >= 0 ? rawAllowance : 1.0;
+  const rawPinnedModel = env.ON_STEP_EMBED_MODEL?.trim();
+  const pinnedModel =
+    rawPinnedModel && rawPinnedModel.toLowerCase() === "none"
+      ? undefined
+      : rawPinnedModel || DEFAULT_EMBED_MODEL;
   return new LlLambEmbedService({
     apiKey,
     baseUrl: env.ON_STEP_BASE_URL?.trim() || "https://ll.lambapi.com",
     appOrigin: env.ON_STEP_APP_ORIGIN?.trim() || "https://ll-lamb.com",
     childAllowance,
-    pinnedModel: env.ON_STEP_EMBED_MODEL?.trim() || undefined,
+    pinnedModel,
   });
 }

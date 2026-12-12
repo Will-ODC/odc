@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { buildServer, LlLambEmbedService } from "../src/index.js";
+import {
+  buildServer,
+  createDefaultEmbedService,
+  LlLambEmbedService,
+} from "../src/index.js";
 
 const originalFetch = globalThis.fetch;
 
@@ -70,7 +74,7 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
         return new Response(
           JSON.stringify({
             embed_token: `tok_${tokenMints}`,
-            expires_at: "2026-12-09T22:00:00Z",
+            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
@@ -104,7 +108,7 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
       assert.equal(body1.appOrigin, "https://ll-lamb.com");
       assert.equal(body1.mode, "bridge");
 
-      // Second page load for same voter reuses child_abc and mints a fresh token.
+      // Second page load for same voter + origin reuses both child_abc and the cached bridge token.
       const second = await app.inject({
         method: "POST",
         url: "/api/embed/token",
@@ -113,10 +117,10 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
       assert.equal(second.statusCode, 200);
       assert.equal(
         (second.json() as { embedToken: string }).embedToken,
-        "tok_2",
+        "tok_1",
       );
       assert.equal(childCreates, 1);
-      assert.equal(tokenMints, 2);
+      assert.equal(tokenMints, 1);
 
       // Untrusted origin is rejected with 403.
       const badOrigin = await app.inject({
@@ -182,6 +186,156 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
         suggestions: [],
       },
     });
+  });
+
+  it("defaults createDefaultEmbedService to pinning carbon and supports ON_STEP_EMBED_MODEL=none", async () => {
+    const capturedConfigs: Array<Record<string, unknown> | undefined> = [];
+    globalThis.fetch = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/children")) {
+        return new Response(JSON.stringify({ id: "child_default" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/auth/embed-token")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          config?: Record<string, unknown>;
+        };
+        capturedConfigs.push(body.config);
+        return new Response(
+          JSON.stringify({
+            embed_token: `tok_def_${capturedConfigs.length}`,
+            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const defaultSvc = createDefaultEmbedService({
+      ON_STEP_API_KEY: "secret",
+    });
+    assert.ok(defaultSvc);
+    await defaultSvc.mintBridgeToken({
+      voterId: "v-default",
+      allowedOrigin: "http://127.0.0.1:5174",
+    });
+    assert.deepEqual(capturedConfigs[0]?.allowed_models, ["carbon"]);
+    assert.equal(
+      (capturedConfigs[0]?.ui as { model_picker?: boolean } | undefined)
+        ?.model_picker,
+      false,
+    );
+
+    const unpinnedSvc = createDefaultEmbedService({
+      ON_STEP_API_KEY: "secret",
+      ON_STEP_EMBED_MODEL: "none",
+    });
+    assert.ok(unpinnedSvc);
+    await unpinnedSvc.mintBridgeToken({
+      voterId: "v-unpinned",
+      allowedOrigin: "http://127.0.0.1:5174",
+    });
+    assert.equal(capturedConfigs[1]?.allowed_models, undefined);
+    assert.equal(
+      (capturedConfigs[1]?.ui as { model_picker?: boolean } | undefined)
+        ?.model_picker,
+      undefined,
+    );
+  });
+
+  it("deduplicates concurrent token mints, refreshes near-expired entries, isolates origins, and recovers after failure", async () => {
+    let mintCalls = 0;
+    let shouldFail = false;
+    let nextExpiresMs = 3_600_000;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/children")) {
+        return new Response(JSON.stringify({ id: "child_edge" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/auth/embed-token")) {
+        mintCalls += 1;
+        if (shouldFail) {
+          return new Response("upstream error", { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({
+            embed_token: `tok_edge_${mintCalls}`,
+            expires_at: new Date(Date.now() + nextExpiresMs).toISOString(),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const embed = new LlLambEmbedService({
+      apiKey: "server-secret",
+      baseUrl: "https://ll.lambapi.com",
+      appOrigin: "https://ll-lamb.com",
+      childAllowance: 1.0,
+    });
+
+    // (a) Concurrent in-flight deduplication for same voter + origin.
+    const [r1, r2] = await Promise.all([
+      embed.mintBridgeToken({
+        voterId: "v1",
+        allowedOrigin: "http://127.0.0.1:5174",
+      }),
+      embed.mintBridgeToken({
+        voterId: "v1",
+        allowedOrigin: "http://127.0.0.1:5174",
+      }),
+    ]);
+    assert.equal(r1.embedToken, "tok_edge_1");
+    assert.equal(r2.embedToken, "tok_edge_1");
+    assert.equal(mintCalls, 1);
+
+    // (c) Cache isolation across distinct allowedOrigins for same voter.
+    const otherOrigin = await embed.mintBridgeToken({
+      voterId: "v1",
+      allowedOrigin: "http://localhost:5174",
+    });
+    assert.equal(otherOrigin.embedToken, "tok_edge_2");
+    assert.equal(mintCalls, 2);
+
+    // (b) Near-expired token (within 5-minute buffer) is not reused and refreshes.
+    nextExpiresMs = 60_000;
+    const shortLived = await embed.mintBridgeToken({
+      voterId: "v-short",
+      allowedOrigin: "http://127.0.0.1:5174",
+    });
+    assert.equal(shortLived.embedToken, "tok_edge_3");
+    nextExpiresMs = 3_600_000;
+    const refreshed = await embed.mintBridgeToken({
+      voterId: "v-short",
+      allowedOrigin: "http://127.0.0.1:5174",
+    });
+    assert.equal(refreshed.embedToken, "tok_edge_4");
+    assert.equal(mintCalls, 4);
+
+    // (d) Recovery after an upstream mint failure.
+    shouldFail = true;
+    await assert.rejects(() =>
+      embed.mintBridgeToken({
+        voterId: "v-recover",
+        allowedOrigin: "http://127.0.0.1:5174",
+      }),
+    );
+    shouldFail = false;
+    const recovered = await embed.mintBridgeToken({
+      voterId: "v-recover",
+      allowedOrigin: "http://127.0.0.1:5174",
+    });
+    assert.equal(recovered.embedToken, "tok_edge_6");
   });
 
   it("returns 502 on upstream embed error and proxies /api/media/:fileId with nosniff + sandbox CSP", async () => {
