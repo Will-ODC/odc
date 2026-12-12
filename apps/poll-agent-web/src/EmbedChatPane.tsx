@@ -120,7 +120,7 @@ function writePreloadedKeys(keys: Set<string>): void {
 
 function sanitizePromptData(raw: string, maxLen = 100): string {
   return raw
-    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[\r\n\t<>]+/g, " ")
     .replace(/\s{2,}/g, " ")
     .trim()
     .slice(0, maxLen);
