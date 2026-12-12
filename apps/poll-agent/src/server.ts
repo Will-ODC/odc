@@ -5,6 +5,7 @@ import Fastify, {
   type FastifyRequest,
 } from "fastify";
 import { z } from "zod";
+import { getPollCards } from "./cards.js";
 import {
   COLLECTIVE_ACTION_FRAMING,
   DefaultModerationService,
@@ -577,6 +578,19 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           err instanceof Error ? err.message : "Invalid ballot for this poll";
         return reply.code(400).send({ error: message });
       }
+    },
+  );
+
+  app.get<{ Params: { pollId: string } }>(
+    "/api/polls/:pollId/cards",
+    async (req, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const poll = store.getPoll(req.params.pollId);
+      if (!poll) {
+        return reply.code(404).send({ error: "Poll not found" });
+      }
+      const voterId = readCallerVoterId(req, allowHeaderVoterId) ?? "";
+      return getPollCards(poll.id, voterId);
     },
   );
 

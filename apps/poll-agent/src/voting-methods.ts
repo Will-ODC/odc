@@ -86,6 +86,12 @@ function validateCommonPairs(
     }
     seen.add(p.optionId);
   }
+  if (pairs.length > 1 && pairs.some((p) => p.optionId === "other")) {
+    return {
+      ok: false,
+      error: "Other / Unsure can't be combined with other answers.",
+    };
+  }
   return { ok: true };
 }
 
@@ -265,6 +271,12 @@ const scoreMethod: VoteMethodSpec = {
     const minScore = params?.minScore ?? 1;
     const maxScore = params?.maxScore ?? 5;
     for (const p of pairs) {
+      if (p.optionId === "other" && p.value !== minScore) {
+        return {
+          ok: false,
+          error: `The score for Other / Unsure must be ${minScore}.`,
+        };
+      }
       if (p.value < minScore || p.value > maxScore) {
         return {
           ok: false,
@@ -280,19 +292,22 @@ const scoreMethod: VoteMethodSpec = {
   tally(ballots, options, params) {
     const minScore = params?.minScore ?? 1;
     const maxScore = params?.maxScore ?? 5;
-    const sums = new Map<string, number>(options.map((o) => [o.id, 0]));
+    const sums = new Map<string, number>();
     const counts = new Map<string, number>(options.map((o) => [o.id, 0]));
     const dists = new Map<string, Record<number, number>>();
     for (const opt of options) {
+      if (opt.id === "other") continue;
+      sums.set(opt.id, 0);
       const dist: Record<number, number> = {};
       for (let s = minScore; s <= maxScore; s += 1) dist[s] = 0;
       dists.set(opt.id, dist);
     }
     for (const ballot of ballots) {
       for (const p of ballot) {
-        if (!sums.has(p.optionId)) continue;
-        sums.set(p.optionId, (sums.get(p.optionId) ?? 0) + p.value);
+        if (!counts.has(p.optionId)) continue;
         counts.set(p.optionId, (counts.get(p.optionId) ?? 0) + 1);
+        if (p.optionId === "other") continue;
+        sums.set(p.optionId, (sums.get(p.optionId) ?? 0) + p.value);
         const dist = dists.get(p.optionId)!;
         dist[p.value] = (dist[p.value] ?? 0) + 1;
       }
@@ -301,11 +316,11 @@ const scoreMethod: VoteMethodSpec = {
       totalVotes: ballots.length,
       counts: options.map((opt) => {
         const count = counts.get(opt.id) ?? 0;
+        const row = { optionId: opt.id, label: opt.label, count };
+        if (opt.id === "other") return row;
         const sum = sums.get(opt.id) ?? 0;
         return {
-          optionId: opt.id,
-          label: opt.label,
-          count,
+          ...row,
           average: count > 0 ? Math.round((sum / count) * 100) / 100 : 0,
           distribution: dists.get(opt.id),
         };
