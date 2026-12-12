@@ -249,6 +249,95 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
     );
   });
 
+  it("deduplicates concurrent token mints, refreshes near-expired entries, isolates origins, and recovers after failure", async () => {
+    let mintCalls = 0;
+    let shouldFail = false;
+    let nextExpiresMs = 3_600_000;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/children")) {
+        return new Response(JSON.stringify({ id: "child_edge" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/auth/embed-token")) {
+        mintCalls += 1;
+        if (shouldFail) {
+          return new Response("upstream error", { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({
+            embed_token: `tok_edge_${mintCalls}`,
+            expires_at: new Date(Date.now() + nextExpiresMs).toISOString(),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const embed = new LlLambEmbedService({
+      apiKey: "server-secret",
+      baseUrl: "https://ll.lambapi.com",
+      appOrigin: "https://ll-lamb.com",
+      childAllowance: 1.0,
+    });
+
+    // (a) Concurrent in-flight deduplication for same voter + origin.
+    const [r1, r2] = await Promise.all([
+      embed.mintBridgeToken({
+        voterId: "v1",
+        allowedOrigin: "http://127.0.0.1:5174",
+      }),
+      embed.mintBridgeToken({
+        voterId: "v1",
+        allowedOrigin: "http://127.0.0.1:5174",
+      }),
+    ]);
+    assert.equal(r1.embedToken, "tok_edge_1");
+    assert.equal(r2.embedToken, "tok_edge_1");
+    assert.equal(mintCalls, 1);
+
+    // (c) Cache isolation across distinct allowedOrigins for same voter.
+    const otherOrigin = await embed.mintBridgeToken({
+      voterId: "v1",
+      allowedOrigin: "http://localhost:5174",
+    });
+    assert.equal(otherOrigin.embedToken, "tok_edge_2");
+    assert.equal(mintCalls, 2);
+
+    // (b) Near-expired token (within 5-minute buffer) is not reused and refreshes.
+    nextExpiresMs = 60_000;
+    const shortLived = await embed.mintBridgeToken({
+      voterId: "v-short",
+      allowedOrigin: "http://127.0.0.1:5174",
+    });
+    assert.equal(shortLived.embedToken, "tok_edge_3");
+    nextExpiresMs = 3_600_000;
+    const refreshed = await embed.mintBridgeToken({
+      voterId: "v-short",
+      allowedOrigin: "http://127.0.0.1:5174",
+    });
+    assert.equal(refreshed.embedToken, "tok_edge_4");
+    assert.equal(mintCalls, 4);
+
+    // (d) Recovery after an upstream mint failure.
+    shouldFail = true;
+    await assert.rejects(() =>
+      embed.mintBridgeToken({
+        voterId: "v-recover",
+        allowedOrigin: "http://127.0.0.1:5174",
+      }),
+    );
+    shouldFail = false;
+    const recovered = await embed.mintBridgeToken({
+      voterId: "v-recover",
+      allowedOrigin: "http://127.0.0.1:5174",
+    });
+    assert.equal(recovered.embedToken, "tok_edge_6");
+  });
+
   it("returns 502 on upstream embed error and proxies /api/media/:fileId with nosniff + sandbox CSP", async () => {
     globalThis.fetch = (async () =>
       new Response("down", { status: 503 })) as typeof fetch;

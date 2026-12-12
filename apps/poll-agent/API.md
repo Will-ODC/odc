@@ -49,11 +49,14 @@ returns updated `results` and `themes` (`Q-012`).
 
 ### `POST /api/embed/token`
 
-Mints a per-page-load LL-Lamb Bridge embed token (`config.mode: "bridge"`) for
-the caller's voter session cookie, validating `Origin` against
+Mints (and caches for up to 24h per `(voterId, allowedOrigin)` with a 5-minute
+refresh buffer) an LL-Lamb Bridge embed token (`config.mode: "bridge"`) for the
+caller's voter session cookie, validating `Origin` against
 `POLL_AGENT_ALLOWED_ORIGINS` (defaults to `http://127.0.0.1:5174`,
-`http://localhost:5174`). Returns `{ "enabled": false }` when `ON_STEP_API_KEY`
-is unset.
+`http://localhost:5174`). Defaults to pinning `carbon`
+(`allowed_models: ["carbon"]`, `ui.model_picker: false`); override via
+`ON_STEP_EMBED_MODEL` or set `ON_STEP_EMBED_MODEL=none` to unpin. Returns
+`{ "enabled": false }` when `ON_STEP_API_KEY` is unset.
 
 - **200 OK:** `{ "enabled": false }` or `{ "enabled": true, "embedToken", "appOrigin", "expiresAt", "mode": "bridge" }`
 - **403 Forbidden:** Untrusted `Origin` header.

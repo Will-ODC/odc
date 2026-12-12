@@ -84,11 +84,11 @@ export class LlLambEmbedService implements EmbedService {
   }): Promise<EmbedTokenResult> {
     const cacheKey = `${input.voterId}\0${input.allowedOrigin}`;
     const cached = this.tokenCache.get(cacheKey);
-    if (
-      cached &&
-      cached.expiresAtMs - Date.now() > TOKEN_CACHE_REFRESH_BUFFER_MS
-    ) {
-      return cached.result;
+    if (cached) {
+      if (cached.expiresAtMs - Date.now() > TOKEN_CACHE_REFRESH_BUFFER_MS) {
+        return cached.result;
+      }
+      this.tokenCache.delete(cacheKey);
     }
 
     const inFlight = this.tokenPromises.get(cacheKey);
