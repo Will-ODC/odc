@@ -172,6 +172,27 @@ test(
 );
 
 test(
+  "the_database_fills_the_poll_for_legacy_ballot_choice_inserts",
+  { skip: databaseSkip },
+  async (t) => {
+    const { pool, store } = await fresh(t);
+    await store.castVote("p1", "voter-a", [0]);
+    const legacyInsert =
+      "insert into vote_choice (vote_id, choice_id)" +
+      " select v.id, c.id from vote v, poll_choice c" +
+      " where v.poll_id = 'p1' and c.poll_id = $1 and c.position = 1";
+    const { rows } = await pool.query(legacyInsert + " returning poll_id", [
+      "p1",
+    ]);
+    assert.deepEqual(rows, [{ poll_id: "p1" }]);
+    await assert.rejects(pool.query(legacyInsert, ["p2"]), {
+      code: "23503",
+      constraint: "vote_choice_choice_poll_fkey",
+    });
+  },
+);
+
+test(
   "the_database_rejects_a_ballot_choice_from_another_poll",
   { skip: databaseSkip },
   async (t) => {
@@ -190,7 +211,11 @@ test(
         { code: "23503", constraint },
       );
     }
+    await assert.rejects(pool.query("update vote_choice set poll_id = null"), {
+      code: "23502",
+    });
     for (const sql of [
+      "update vote_choice set poll_id = 'p2'",
       "update vote_choice set choice_id = (select id from poll_choice where poll_id = 'p2' and position = 1)",
       "update vote set poll_id = 'p2' where poll_id = 'p1'",
       "update poll_choice set poll_id = 'p2', position = 2 where poll_id = 'p1' and position = 0",

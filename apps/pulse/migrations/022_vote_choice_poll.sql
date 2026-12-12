@@ -27,3 +27,17 @@ alter table vote_choice
     foreign key (choice_id, poll_id) references poll_choice (id, poll_id) on delete cascade,
   drop constraint vote_choice_vote_id_fkey,
   drop constraint vote_choice_choice_id_fkey;
+
+-- Older writers omit poll_id. Derive it from the vote, then let the same
+-- foreign keys validate both parents. Explicit values go straight to the keys.
+create function fill_vote_choice_poll_id() returns trigger
+language plpgsql as $$
+begin
+  select v.poll_id into new.poll_id from vote v where v.id = new.vote_id;
+  return new;
+end $$;
+
+create trigger fill_vote_choice_poll_id
+  before insert on vote_choice
+  for each row when (new.poll_id is null)
+  execute function fill_vote_choice_poll_id();
