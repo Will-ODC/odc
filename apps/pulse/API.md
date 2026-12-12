@@ -1240,7 +1240,8 @@ for it or set. Every response, errors included, carries `Cache-Control: no-store
   polls included. `null` means the voter has no profile: clients show it as
   "Verified voter" in a distinct style, with no link. Names are self-chosen and not
   unique.
-- `choices` are poll-order indices, ascending, matched on `ChoiceResult.index`.
+- `choices` are indices of choices in this poll, sorted in ascending order. Match
+  them on `ChoiceResult.index`.
 - Nothing else is sent: no email address, account id, ballot, vote id, cast time,
   profile `publicId` or bio, and no profile link.
 - Order is fixed at each vote's first cast and is **not chronological**; a re-cast

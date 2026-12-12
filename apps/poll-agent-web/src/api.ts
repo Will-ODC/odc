@@ -138,34 +138,6 @@ export function sendMessage(
   );
 }
 
-export function confirmProposal(
-  sessionId: string,
-  action: "confirm" | "revise",
-): Promise<{
-  session: PollSession;
-  results: PollResults | null;
-  themes?: PollTheme[];
-}> {
-  return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/confirm`, {
-    method: "POST",
-    body: JSON.stringify({ action }),
-  });
-}
-
-export function selectOption(
-  sessionId: string,
-  optionId: string,
-): Promise<{
-  session: PollSession;
-  results?: PollResults | null;
-  themes?: PollTheme[];
-}> {
-  return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/select`, {
-    method: "POST",
-    body: JSON.stringify({ optionId }),
-  });
-}
-
 export interface EmbedTokenResponse {
   enabled: boolean;
   embedToken?: string;
@@ -205,6 +177,41 @@ export function submitBallot(
     method: "POST",
     body: JSON.stringify({ pairs }),
   });
+}
+
+export function fetchMyVote(
+  pollId: string,
+): Promise<{ pollId: string; ballot: VotePair[] | null }> {
+  return requestJson(`/api/polls/${encodeURIComponent(pollId)}/my-vote`);
+}
+
+export interface PollArticle {
+  id: string;
+  title: string;
+  source: string;
+  readTime: string;
+  summary: string;
+  body: string;
+  url?: string;
+}
+
+/** Short lines of copy for each card slot (`GET /api/polls/:id/cards`). */
+export interface CardCopy {
+  hello: string;
+  reveal: string;
+  thanks: string;
+  next: string;
+}
+
+export interface PollCards {
+  pollId: string;
+  articles: PollArticle[];
+  reference: { label: string; url: string; note: string } | null;
+  copy: CardCopy;
+}
+
+export function fetchCards(pollId: string): Promise<PollCards> {
+  return requestJson(`/api/polls/${encodeURIComponent(pollId)}/cards`);
 }
 
 export function fetchResults(

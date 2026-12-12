@@ -8,14 +8,12 @@ import {
 } from "react";
 import {
   addPollOption,
-  confirmProposal,
   endorseComment,
   fetchComments,
   fetchEmbedToken,
   fetchPolls,
   fetchResults,
   postComment,
-  selectOption,
   sendMessage,
   startSession,
   submitBallot,
@@ -30,7 +28,11 @@ import {
 } from "./api.js";
 import { ConversationFeed } from "./ConversationFeed.js";
 import { EmbedChatPane, preloadOnStepSdk } from "./EmbedChatPane.js";
-import { VotePanel } from "./VotePanel.js";
+import { PollCard, type SaveOutcome } from "./PollCard.js";
+import { keepOrder } from "./pollThemes.js";
+import { draftForOption } from "./questionAnswer.js";
+import { useCards } from "./useCards.js";
+import { useMyVote } from "./useMyVote.js";
 
 const EMBED_TOKEN_CACHE_KEY = "odc_poll_agent_embed_token_v1";
 const SEEN_INTRO_KEY = "odc_poll_agent_seen_intro_v1";
@@ -149,7 +151,15 @@ export function App() {
   const [session, setSession] = useState<PollSession | null>(null);
   const [results, setResults] = useState<PollResults | null>(null);
   const [draftBallot, setDraftBallot] = useState<VotePair[] | null>(null);
-  const [voteModalOpen, setVoteModalOpen] = useState(false);
+  const [suggestedOption, setSuggestedOption] = useState<{
+    label: string;
+    summary?: string;
+  } | null>(null);
+  const [questionFocus, setQuestionFocus] = useState(0);
+  const [thinking, setThinking] = useState(false);
+  const activeSession = session?.pollId === activePollId ? session : null;
+  const myVote = useMyVote(activePollId, activeSession?.id ?? null);
+  const cards = useCards(activePollId);
   const [feedDrawerOpen, setFeedDrawerOpen] = useState(false);
   const [comments, setComments] = useState<PollComment[]>([]);
   const [endorsedCommentIds, setEndorsedCommentIds] = useState<Set<string>>(
@@ -167,9 +177,6 @@ export function App() {
     anonymous?: boolean;
   } | null>(null);
   const [draft, setDraft] = useState("");
-  const [showAddOption, setShowAddOption] = useState(false);
-  const [newOptionLabel, setNewOptionLabel] = useState("");
-  const [newOptionDesc, setNewOptionDesc] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -197,22 +204,15 @@ export function App() {
   const resultsReqRef = useRef(0);
   const sessionReqRef = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const voteModalRef = useRef<HTMLDivElement | null>(null);
   const feedDrawerRef = useRef<HTMLElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const feedPreviousFocusRef = useRef<HTMLElement | null>(null);
-  const voteModalOpenRef = useRef(voteModalOpen);
-  voteModalOpenRef.current = voteModalOpen;
   const commentsReqRef = useRef(0);
 
-  const openVoteModal = useCallback(() => {
+  // Scroll to the inline Question card and move focus to it. Nothing is
+  // saved until the voter taps Lock it in (ADR-0036).
+  const focusQuestion = useCallback(() => {
     setFeedDrawerOpen(false);
-    setVoteModalOpen(true);
-  }, []);
-
-  const closeVoteModal = useCallback(() => {
-    setVoteModalOpen(false);
-    setShowAddOption(false);
+    setQuestionFocus((n) => n + 1);
   }, []);
 
   const loadComments = useCallback(
@@ -265,7 +265,7 @@ export function App() {
             ? {
                 ...p,
                 optionCount: themes.length,
-                themes,
+                themes: keepOrder(p.themes, themes),
                 ...(totalVotes !== undefined ? { totalVotes } : {}),
               }
             : p,
@@ -321,12 +321,12 @@ export function App() {
       setError(null);
       setResults(resultsCacheRef.current.get(pollId) ?? null);
       setDraftBallot(null);
-      setVoteModalOpen(false);
+      setSuggestedOption(null);
       setFeedDrawerOpen(false);
       setCommentDraftFromAgent(null);
       setDraft("");
-      setShowAddOption(false);
       setIsFirstVisit(Boolean(opts?.firstVisit));
+      setSession(null);
       setActivePollId(pollId);
       setView("poll");
       void loadComments(pollId, "balanced");
@@ -400,33 +400,6 @@ export function App() {
   }, [loadInitialPolls]);
 
   useEffect(() => {
-    if (!voteModalOpen) return;
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    voteModalRef.current?.focus();
-
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeVoteModal();
-        return;
-      }
-      handleDialogTabTrap(e, voteModalRef.current);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      const prev = previousFocusRef.current;
-      previousFocusRef.current = null;
-      if (prev && prev.isConnected) {
-        prev.focus();
-      }
-    };
-  }, [voteModalOpen, closeVoteModal]);
-
-  useEffect(() => {
     if (!feedDrawerOpen) return;
     feedPreviousFocusRef.current =
       document.activeElement instanceof HTMLElement
@@ -435,7 +408,6 @@ export function App() {
     feedDrawerRef.current?.focus();
 
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (voteModalOpenRef.current) return;
       if (e.key === "Escape") {
         e.preventDefault();
         setFeedDrawerOpen(false);
@@ -448,21 +420,25 @@ export function App() {
       window.removeEventListener("keydown", onKey);
       const prev = feedPreviousFocusRef.current;
       feedPreviousFocusRef.current = null;
-      if (!voteModalOpenRef.current && prev && prev.isConnected) {
+      if (prev && prev.isConnected) {
         prev.focus();
       }
     };
   }, [feedDrawerOpen]);
 
   useEffect(() => {
-    const el = messagesEndRef.current;
-    if (!el || typeof el.scrollIntoView !== "function") return;
+    // Scroll only the message list, so the Question card above stays in view.
+    const box = messagesEndRef.current?.parentElement;
+    if (!box || typeof box.scrollTo !== "function") return;
     const reduced =
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "end" });
-  }, [session?.messages.length, session?.state, busy, results]);
+    box.scrollTo({
+      top: box.scrollHeight,
+      behavior: reduced ? "auto" : "smooth",
+    });
+  }, [session?.messages.length, session?.state, thinking, results]);
 
   const activePoll = polls.find((p) => p.id === activePollId) ?? null;
 
@@ -478,19 +454,38 @@ export function App() {
       return;
     }
     setBusy(true);
+    setThinking(true);
     setError(null);
     try {
       const { session: updated } = await sendMessage(session.id, text);
       setSession(updated);
-      if (updated.state === "confirming") {
-        openVoteModal();
+      const proposal = updated.state === "confirming" ? updated.proposal : null;
+      if (proposal?.isNewOption) {
+        setSuggestedOption({
+          label: proposal.optionLabel,
+          summary: proposal.summary,
+        });
+        focusQuestion();
+      } else if (proposal) {
+        prefillOption(proposal.optionId);
       }
       setDraft("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not send message.");
     } finally {
       setBusy(false);
+      setThinking(false);
     }
+  };
+
+  // Pre-fill one suggested option and focus the card. A score poll cannot be
+  // answered by one option, so the voter's taps and focus are left alone.
+  const prefillOption = (optionId: string): boolean => {
+    const pairs = draftForOption(activePoll?.method ?? "single", optionId);
+    if (pairs.length === 0) return false;
+    setDraftBallot(pairs);
+    focusQuestion();
+    return true;
   };
 
   const handleSubmit = (event: FormEvent) => {
@@ -509,108 +504,75 @@ export function App() {
     }
   };
 
-  const handleConfirm = async (action: "confirm" | "revise") => {
-    if (!session || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await confirmProposal(session.id, action);
-      setSession(res.session);
-      setResults(res.results);
-      if (res.results && activePollId) {
-        resultsCacheRef.current.set(activePollId, res.results);
-      }
-      if (res.themes && activePollId) {
-        updatePollThemes(activePollId, res.themes, res.results?.totalVotes);
-      }
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not update your vote.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleSelectTrending = async (
     optionId: string,
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!session) return { ok: false, error: "No active poll session" };
-    if (busy) return { ok: false, error: "Another action is in progress" };
+    if (!activePoll?.themes.some((t) => t.optionId === optionId)) {
+      return { ok: false, error: "Unknown option for this poll" };
+    }
+    return prefillOption(optionId)
+      ? { ok: true }
+      : { ok: false, error: "Score polls need a rating for each answer" };
+  };
+
+  const handleAddOption = async (
+    label: string,
+    summary?: string,
+  ): Promise<{ ok: true; optionId: string } | { ok: false; error: string }> => {
+    if (!activePollId || busy) {
+      return { ok: false, error: "Please wait a moment and try again" };
+    }
     setBusy(true);
-    setError(null);
     try {
-      const res = await selectOption(session.id, optionId);
+      const added = await addPollOption(activePollId, label, summary);
+      updatePollThemes(activePollId, added.themes);
+      setSuggestedOption(null);
+      return { ok: true, optionId: added.option.optionId };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Could not add answer",
+      };
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSubmitBallot = async (
+    pairs: VotePair[],
+  ): Promise<SaveOutcome> => {
+    if (!activeSession || busy) {
+      return { ok: false, error: "Please wait a moment" };
+    }
+    const pollId = activeSession.pollId;
+    const sessionReqId = sessionReqRef.current;
+    setBusy(true);
+    try {
+      const res = await submitBallot(activeSession.id, pairs);
+      if (
+        sessionReqRef.current !== sessionReqId ||
+        res.session.pollId !== pollId
+      ) {
+        return { ok: false, error: "Poll changed" };
+      }
       setSession(res.session);
-      if (res.results) setResults(res.results);
-      openVoteModal();
-      if (res.themes && activePollId) {
-        updatePollThemes(activePollId, res.themes, res.results?.totalVotes);
+      setResults(res.results);
+      resultsCacheRef.current.set(pollId, res.results);
+      setDraftBallot(null);
+      if (res.themes) {
+        updatePollThemes(pollId, res.themes, res.results.totalVotes);
       }
       return { ok: true };
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Could not select that option.";
-      setError(message);
-      return { ok: false, error: message };
+      return {
+        ok: false,
+        error:
+          err instanceof Error ? err.message : "Could not record your vote",
+      };
     } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleAddOption = async (event: FormEvent) => {
-    event.preventDefault();
-    const label = newOptionLabel.trim();
-    if (!activePollId || !session || label.length < 2 || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const added = await addPollOption(
-        activePollId,
-        label,
-        newOptionDesc.trim() || undefined,
-      );
-      updatePollThemes(activePollId, added.themes);
-      setNewOptionLabel("");
-      setNewOptionDesc("");
-      setShowAddOption(false);
-      const res = await selectOption(session.id, added.option.optionId);
-      setSession(res.session);
-      openVoteModal();
-      if (res.results) setResults(res.results);
-      if (res.themes) {
-        updatePollThemes(activePollId, res.themes, res.results?.totalVotes);
+      if (sessionReqRef.current === sessionReqId) {
+        setBusy(false);
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not add option.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSubmitBallot = async (pairs: VotePair[]): Promise<boolean> => {
-    if (!session || busy) return false;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await submitBallot(session.id, pairs);
-      setSession(res.session);
-      setResults(res.results);
-      if (activePollId) {
-        resultsCacheRef.current.set(activePollId, res.results);
-      }
-      setDraftBallot(null);
-      if (res.themes && activePollId) {
-        updatePollThemes(activePollId, res.themes, res.results.totalVotes);
-      }
-      return true;
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not record your vote.",
-      );
-      return false;
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -628,7 +590,7 @@ export function App() {
 
   const handleBridgeProposeBallot = (pairs: VotePair[]) => {
     setDraftBallot(pairs);
-    openVoteModal();
+    focusQuestion();
     return { ok: true };
   };
 
@@ -707,8 +669,8 @@ export function App() {
     label: string,
     summary?: string,
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!activePollId || !session) {
-      return { ok: false, error: "No active poll session" };
+    if (!activePollId || !activePoll) {
+      return { ok: false, error: "No active poll" };
     }
     if (busy) return { ok: false, error: "Another action is in progress" };
     const clean = label.trim();
@@ -720,13 +682,7 @@ export function App() {
     try {
       const added = await addPollOption(activePollId, clean, summary);
       updatePollThemes(activePollId, added.themes);
-      const res = await selectOption(session.id, added.option.optionId);
-      setSession(res.session);
-      openVoteModal();
-      if (res.results) setResults(res.results);
-      if (res.themes) {
-        updatePollThemes(activePollId, res.themes, res.results?.totalVotes);
-      }
+      prefillOption(added.option.optionId);
       return { ok: true };
     } catch (err) {
       const message =
@@ -806,10 +762,10 @@ export function App() {
 
   const composerPlaceholder =
     session?.state === "recorded"
-      ? "Vote recorded. Start a new chat to change your vote."
+      ? "Your vote is saved. Use Change my vote above to change it."
       : atTurnCap
         ? session?.state === "confirming"
-          ? `Limit reached (${session.maxTurns} / ${session.maxTurns}). Confirm above or start a new chat.`
+          ? `Limit reached (${session.maxTurns} / ${session.maxTurns}). Tap Lock it in to vote, or start a new chat.`
           : `Limit reached (${session?.maxTurns} / ${session?.maxTurns}). Start a new chat to try again.`
         : "Share your view in your own words…";
 
@@ -883,7 +839,6 @@ export function App() {
               className="back-link"
               onClick={() => {
                 setDraftBallot(null);
-                setVoteModalOpen(false);
                 setFeedDrawerOpen(false);
                 setCommentDraftFromAgent(null);
                 setView("home");
@@ -910,10 +865,10 @@ export function App() {
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => openVoteModal()}
-                disabled={busy || !session}
+                onClick={focusQuestion}
+                disabled={!session}
               >
-                {session?.state === "recorded" ? "Vote / Results" : "Vote"}
+                Vote
               </button>
             )}
             {embedReady && (
@@ -958,7 +913,7 @@ export function App() {
           </div>
         </header>
 
-        {error && !voteModalOpen && (
+        {error && (
           <div className="error-banner" role="alert">
             <span>{error}</span>
             <div className="card-actions">
@@ -985,6 +940,26 @@ export function App() {
 
         {(activePoll || embedReady) && (
           <div className="poll-workspace">
+            {activePoll && (
+              <PollCard
+                key={activePoll.id}
+                poll={activePoll}
+                session={activeSession}
+                savedBallot={
+                  activeSession
+                    ? (activeSession.recordedBallot ?? myVote)
+                    : null
+                }
+                results={results}
+                copy={cards.status === "ready" ? cards.cards.copy : null}
+                draftPairs={draftBallot}
+                suggestedOption={suggestedOption}
+                focusRequest={questionFocus}
+                busy={busy}
+                onLockIn={handleSubmitBallot}
+                onAddOption={handleAddOption}
+              />
+            )}
             <div className="ai-column">
               {embedReady &&
                 embedInfo?.embedToken &&
@@ -1024,44 +999,49 @@ export function App() {
                         <div>
                           Welcome to Online Democracy Commons! Neighbors use
                           this space to discuss local ideas and vote together.
-                          Share your view below or click Vote anytime.
+                          Answer the question above, or share your view below.
                         </div>
                       </div>
                     )}
-                    {session?.messages.map((msg, idx) => (
-                      <div
-                        key={`${msg.role}-${idx}`}
-                        className={`bubble ${msg.role}`}
-                      >
-                        <div>{msg.content}</div>
-                        {msg.attachments && msg.attachments.length > 0 && (
-                          <div className="bubble-media">
-                            {msg.attachments.map((att) =>
-                              att.mediaType.startsWith("image/") ? (
-                                <img
-                                  key={att.fileId}
-                                  className="chat-media-img"
-                                  src={att.url}
-                                  alt={att.name}
-                                />
-                              ) : (
-                                <a
-                                  key={att.fileId}
-                                  className="chat-media-link"
-                                  href={att.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  {att.name}
-                                </a>
-                              ),
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    ))}
+                    {session?.messages
+                      // The question is on the card above; don't repeat it.
+                      .filter((m) => m.content !== activePoll.prompt)
+                      .map((msg, idx) => (
+                        <div
+                          key={`${msg.role}-${idx}`}
+                          className={`bubble ${msg.role}`}
+                        >
+                          <div>{msg.content}</div>
+                          {msg.attachments && msg.attachments.length > 0 && (
+                            <div className="bubble-media">
+                              {msg.attachments.map((att) =>
+                                att.mediaType.startsWith("image/") ? (
+                                  <img
+                                    key={att.fileId}
+                                    className="chat-media-img"
+                                    src={att.url}
+                                    alt={att.name}
+                                  />
+                                ) : (
+                                  <a
+                                    key={att.fileId}
+                                    className="chat-media-link"
+                                    href={att.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                  >
+                                    {att.name}
+                                  </a>
+                                ),
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ))}
 
-                    {busy && <div className="bubble assistant">Thinking…</div>}
+                    {thinking && (
+                      <div className="bubble assistant">Thinking…</div>
+                    )}
                     <div ref={messagesEndRef} aria-hidden="true" />
                   </section>
 
@@ -1134,120 +1114,13 @@ export function App() {
                     setFeedDrawerOpen(false);
                     void openPollSession(pollId);
                   }}
-                  onOpenVote={openVoteModal}
+                  onOpenVote={focusQuestion}
                   onEndorseComment={handleEndorseComment}
                   draftFromAgent={commentDraftFromAgent}
                   onPostComment={handlePostComment}
                 />
               </div>
             </aside>
-          </div>
-        )}
-
-        {activePoll && voteModalOpen && (
-          <div
-            className="vote-modal-backdrop"
-            role="presentation"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) closeVoteModal();
-            }}
-          >
-            <div
-              ref={voteModalRef}
-              className="vote-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-label={`Vote on ${activePoll.title}`}
-              tabIndex={-1}
-            >
-              <div className="vote-modal-head">
-                <h2 className="vote-modal-title">{activePoll.title}</h2>
-                <button
-                  type="button"
-                  className="ghost-btn btn-sm"
-                  onClick={closeVoteModal}
-                >
-                  Close
-                </button>
-              </div>
-              {error && (
-                <div className="error-banner" role="alert">
-                  <span>{error}</span>
-                  <div className="card-actions">
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => setError(null)}
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                </div>
-              )}
-              <VotePanel
-                poll={activePoll}
-                session={session}
-                results={results}
-                draftPairs={draftBallot}
-                busy={busy}
-                onSelectSingle={handleSelectTrending}
-                onConfirmProposal={handleConfirm}
-                onSubmitBallot={handleSubmitBallot}
-              />
-              <div className="add-option-inline">
-                {showAddOption ? (
-                  <form
-                    className="add-option-form"
-                    onSubmit={(e) => void handleAddOption(e)}
-                  >
-                    <input
-                      type="text"
-                      className="add-option-input"
-                      aria-label="New option name"
-                      placeholder="New option (2–80 chars)"
-                      value={newOptionLabel}
-                      onChange={(e) => setNewOptionLabel(e.target.value)}
-                      maxLength={80}
-                      required
-                    />
-                    <input
-                      type="text"
-                      className="add-option-input"
-                      aria-label="Short description (optional)"
-                      placeholder="Short note (optional)"
-                      value={newOptionDesc}
-                      onChange={(e) => setNewOptionDesc(e.target.value)}
-                      maxLength={200}
-                    />
-                    <div className="add-option-actions">
-                      <button
-                        type="submit"
-                        className="btn btn-primary btn-sm"
-                        disabled={busy || newOptionLabel.trim().length < 2}
-                      >
-                        Add &amp; select
-                      </button>
-                      <button
-                        type="button"
-                        className="ghost-btn btn-sm"
-                        onClick={() => setShowAddOption(false)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <button
-                    type="button"
-                    className="add-option-trigger"
-                    disabled={busy || !session}
-                    onClick={() => setShowAddOption(true)}
-                  >
-                    + Add new option
-                  </button>
-                )}
-              </div>
-            </div>
           </div>
         )}
       </main>

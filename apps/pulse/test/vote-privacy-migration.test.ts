@@ -96,6 +96,7 @@ test(
       "019",
       "020",
       "021",
+      "022",
     ]);
     assert.deepEqual(
       (await pool.query("select id, vote_privacy from polls")).rows,
@@ -144,6 +145,7 @@ test(
       "019",
       "020",
       "021",
+      "022",
     ]);
     await assert.rejects(
       pool.query("update member_profile set display_name = 'verified voter'"),
@@ -325,6 +327,11 @@ test(
     );
     // Fixed by hand, it runs.
     await pool.query("update member_profile set display_name = 'Ada'");
-    assert.deepEqual((await migrate(pool)).applied, ["019", "020", "021"]);
+    assert.deepEqual((await migrate(pool)).applied, [
+      "019",
+      "020",
+      "021",
+      "022",
+    ]);
   },
 );
