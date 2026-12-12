@@ -8,6 +8,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
+import type { PollResults } from "../src/api.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -1025,12 +1026,20 @@ describe("Poll Agent Web UI", () => {
 
     const handlers: Record<string, Array<(...args: unknown[]) => void>> = {};
     const seenTokens: string[] = [];
+    // The latest context provider the page gave the embed; its liveResults is
+    // where results reach the AI now that the strip above the chat is gone.
+    let contextProvider: (() => { liveResults: PollResults | null }) | null =
+      null;
+    const liveResults = () => contextProvider?.().liveResults ?? null;
     window.OnStep = {
       defineTool: (def) => def,
       embed: vi.fn(({ token }: { token: string }) => {
         seenTokens.push(token);
         const ctrl = {
-          setContext: vi.fn(() => ctrl),
+          setContext: vi.fn((provider: typeof contextProvider) => {
+            contextProvider = provider;
+            return ctrl;
+          }),
           defineAgent: vi.fn(() => ctrl),
           setAppearance: vi.fn(() => ctrl),
           on: vi.fn((ev: string, fn: (...args: unknown[]) => void) => {
@@ -1117,8 +1126,14 @@ describe("Poll Agent Web UI", () => {
       screen.getByRole("button", { name: /Local Transit Priority/i }),
     );
     expect(
-      (await screen.findAllByText(/Local Transit Priority/i)).length,
-    ).toBeGreaterThanOrEqual(1);
+      await screen.findByRole("heading", { name: "Local Transit Priority" }),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(liveResults()).toMatchObject({
+        pollId: "transit-priority",
+        totalVotes: 2,
+      }),
+    );
 
     // Resolve stale park-upgrade results: they must not show for transit-priority.
     resolveParkResults(
@@ -1137,12 +1152,16 @@ describe("Poll Agent Web UI", () => {
         },
       }),
     );
-    await waitFor(() =>
-      expect(screen.queryByText("Stale Park Option")).toBeNull(),
-    );
+    // Let the stale response settle, then check the transit results survived.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(
-      screen.getAllByText(/Local Transit Priority/i).length,
-    ).toBeGreaterThanOrEqual(1);
+      screen.getByRole("heading", { name: "Local Transit Priority" }),
+    ).toBeTruthy();
+    expect(liveResults()).toMatchObject({
+      pollId: "transit-priority",
+      counts: [{ label: "Dedicated bus lanes", count: 2 }],
+    });
+    expect(screen.queryByText("Stale Park Option")).toBeNull();
 
     // Emit an auth error from the embed: clears state/cache and fetches tok_fresh_2.
     for (const fn of handlers.error ?? []) {
