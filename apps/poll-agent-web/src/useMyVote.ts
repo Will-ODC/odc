@@ -9,14 +9,17 @@ export function useMyVote(
   pollId: string | null,
   sessionId: string | null,
 ): VotePair[] | null {
-  const [ballot, setBallot] = useState<VotePair[] | null>(null);
+  const [saved, setSaved] = useState<{
+    pollId: string;
+    ballot: VotePair[] | null;
+  } | null>(null);
   useEffect(() => {
-    setBallot(null);
+    setSaved(null);
     if (!pollId || !sessionId) return;
     let live = true;
     fetchMyVote(pollId)
       .then((res) => {
-        if (live) setBallot(res.ballot);
+        if (live) setSaved({ pollId, ballot: res.ballot });
       })
       .catch(() => {
         // Best-effort; the voter can still answer.
@@ -25,5 +28,5 @@ export function useMyVote(
       live = false;
     };
   }, [pollId, sessionId]);
-  return ballot;
+  return saved && saved.pollId === pollId ? saved.ballot : null;
 }
