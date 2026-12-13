@@ -239,18 +239,18 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       }
       const isFresh = !verifiedEmbedId;
       const embedId = verifiedEmbedId ?? randomUUID();
+      if (isFresh) {
+        reply.header(
+          "Set-Cookie",
+          `${EMBED_SESSION_COOKIE}=${signEmbedId(embedId, cookieSecret)}; Path=/; HttpOnly; SameSite=Lax`,
+        );
+      }
       try {
         const minted = await embed.mintBridgeToken({
           voterId: embedId,
           allowedOrigin: candidateOrigin,
           forceRefresh,
         });
-        if (isFresh) {
-          reply.header(
-            "Set-Cookie",
-            `${EMBED_SESSION_COOKIE}=${signEmbedId(embedId, cookieSecret)}; Path=/; HttpOnly; SameSite=Lax`,
-          );
-        }
         return { enabled: true, ...minted };
       } catch (err) {
         if (err instanceof EmbedRefreshRateLimitError) {

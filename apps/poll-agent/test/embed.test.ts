@@ -369,20 +369,25 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
   it("invalidates cached tokens when forceRefresh is true and via POST /api/embed/token?refresh=1|true", async () => {
     let childCreates = 0;
     let tokenMints = 0;
+    let failMint = false;
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url = String(input);
       if (url.endsWith("/api/v1/children"))
         return jsonRes({ id: `child_${++childCreates}` });
-      if (url.endsWith("/api/v1/auth/embed-token"))
+      if (url.endsWith("/api/v1/auth/embed-token")) {
+        if (failMint) return new Response("down", { status: 503 });
         return jsonRes({
           embed_token: `tok_ref_${++tokenMints}`,
           expires_at: new Date(Date.now() + 3_600_000).toISOString(),
         });
+      }
       return new Response("not found", { status: 404 });
     }) as typeof fetch;
 
     const embed = makeTestEmbed();
     const origin = "http://127.0.0.1:5174";
+    const tokUrl = "/api/embed/token";
+    const refUrl = "/api/embed/token?refresh=1";
     const mintUnit = (forceRefresh = false) =>
       embed.mintBridgeToken({
         voterId: "v-unit",
@@ -391,19 +396,24 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
       });
 
     // Unit level: forceRefresh bypasses and replaces the cached token while normal calls still hit cache.
-    assert.equal((await mintUnit()).embedToken, "tok_ref_1");
-    assert.equal((await mintUnit()).embedToken, "tok_ref_1");
-    assert.equal((await mintUnit(true)).embedToken, "tok_ref_2");
-    assert.equal((await mintUnit()).embedToken, "tok_ref_2");
+    for (const [f, exp] of [
+      [false, "tok_ref_1"],
+      [false, "tok_ref_1"],
+      [true, "tok_ref_2"],
+      [false, "tok_ref_2"],
+    ] as const) {
+      assert.equal((await mintUnit(f)).embedToken, exp);
+    }
     assert.equal(tokenMints, 2);
+    childCreates = 0;
 
     const post = (
-      srv: ReturnType<typeof buildServer>,
+      s: ReturnType<typeof buildServer>,
       url: string,
       headers: Record<string, string> = { origin },
-    ) => srv.inject({ method: "POST", url, headers });
-    const tok = (res: Awaited<ReturnType<typeof post>>) =>
-      (res.json() as { embedToken: string }).embedToken;
+    ) => s.inject({ method: "POST", url, headers });
+    const tok = (r: Awaited<ReturnType<typeof post>>) =>
+      (r.json() as { embedToken: string }).embedToken;
     const store = new InMemoryPollStore();
     const secret = "shared-embed-secret";
     const app = buildServer({ embed, store, cookieSecret: secret });
@@ -411,7 +421,7 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
     let voterCookie = "";
     let sessionId = "";
     try {
-      const badOrigin = await post(app, "/api/embed/token?refresh=1", {
+      const badOrigin = await post(app, refUrl, {
         origin: "https://evil.example",
         cookie: "poll_voter_id=forged-id",
       });
@@ -425,8 +435,11 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
         "poll_voter_id=forged-id",
         "poll_voter_id=forged-id; poll_embed_session=forged.sig",
       ]) {
-        const hdrs = bad ? { origin, cookie: bad } : { origin };
-        const denied = await post(app, "/api/embed/token?refresh=1", hdrs);
+        const denied = await post(
+          app,
+          refUrl,
+          bad ? { origin, cookie: bad } : { origin },
+        );
         assert.equal(denied.statusCode, 403);
         assert.equal(denied.headers["set-cookie"], undefined);
       }
@@ -438,49 +451,44 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
       assert.ok(voterCookie.startsWith("poll_voter_id="));
       sessionId = (pollSess.json() as { session: { id: string } }).session.id;
 
-      // Plain POST with only poll_voter_id issues a fresh poll_embed_session without touching poll_voter_id.
-      const first = await post(app, "/api/embed/token", {
+      // Failed first mint after child creation still sets poll_embed_session; retry reuses the same child.
+      failMint = true;
+      const failFirst = await post(app, tokUrl, {
         origin,
         cookie: voterCookie,
       });
-      assert.equal(first.statusCode, 200);
-      const firstCookies = cookiesOf(first.headers["set-cookie"]);
+      assert.equal(failFirst.statusCode, 502);
+      const firstCookies = cookiesOf(failFirst.headers["set-cookie"]);
       assert.equal(firstCookies.length, 1);
       embedCookie = firstCookies[0] ?? "";
       assert.ok(embedCookie.startsWith("poll_embed_session="));
-      assert.equal(tok(first), "tok_ref_3");
+      failMint = false;
       const cookie = `${voterCookie}; ${embedCookie}`;
 
       for (const [url, expected] of [
-        ["/api/embed/token", "tok_ref_3"],
-        ["/api/embed/token?refresh=1", "tok_ref_4"],
-        ["/api/embed/token?refresh=true", "tok_ref_5"],
-        ["/api/embed/token", "tok_ref_5"],
+        [tokUrl, "tok_ref_3"],
+        [tokUrl, "tok_ref_3"],
+        [refUrl, "tok_ref_4"],
+        [`${tokUrl}?refresh=true`, "tok_ref_5"],
+        [tokUrl, "tok_ref_5"],
       ] as const) {
         const res = await post(app, url, { origin, cookie });
         assert.equal(res.statusCode, 200);
         assert.equal(res.headers["set-cookie"], undefined);
         assert.equal(tok(res), expected);
       }
-      assert.equal(childCreates, 2);
+      assert.equal(childCreates, 1);
       assert.equal(tokenMints, 5);
 
       // 3 more force-refreshes across both origins hit the 5-per-window budget; 6th returns 429.
-      for (const o of [
-        origin,
-        "http://localhost:5174",
-        "http://localhost:5174",
-      ]) {
-        const r = await post(app, "/api/embed/token?refresh=1", {
-          origin: o,
-          cookie,
-        });
-        assert.equal(r.statusCode, 200);
+      const alt = "http://localhost:5174";
+      for (const o of [origin, alt, alt]) {
+        assert.equal(
+          (await post(app, refUrl, { origin: o, cookie })).statusCode,
+          200,
+        );
       }
-      const lim = await post(app, "/api/embed/token?refresh=1", {
-        origin: "http://localhost:5174",
-        cookie,
-      });
+      const lim = await post(app, refUrl, { origin: alt, cookie });
       assert.equal(lim.statusCode, 429);
       assert.equal(lim.json().error, "Too many embed token refresh requests");
       assert.equal(tokenMints, 8);
@@ -489,45 +497,38 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
     }
 
     const both = `${voterCookie}; ${embedCookie}`;
-    const appSame = buildServer({
-      embed: makeTestEmbed(),
-      store,
-      cookieSecret: secret,
-    });
-    const appRot = buildServer({
-      embed: makeTestEmbed(),
-      store,
-      cookieSecret: "rotated-secret",
-    });
-    try {
-      const sameRes = await post(appSame, "/api/embed/token?refresh=1", {
-        origin,
-        cookie: both,
+    const prevKey = process.env.ON_STEP_API_KEY;
+    const prevSec = process.env.POLL_AGENT_COOKIE_SECRET;
+    const extraApps: Array<ReturnType<typeof buildServer>> = [];
+    const mk = (cookieSecret?: string) => {
+      const s = buildServer({
+        embed: makeTestEmbed(),
+        store,
+        ...(cookieSecret ? { cookieSecret } : {}),
       });
-      assert.equal(sameRes.statusCode, 200);
+      extraApps.push(s);
+      return s;
+    };
+    const ref = (s: ReturnType<typeof buildServer>, cookie: string) =>
+      post(s, refUrl, { origin, cookie });
+    const mintCookie = async (s: ReturnType<typeof buildServer>) =>
+      cookiesOf((await post(s, tokUrl)).headers["set-cookie"])[0] ?? "";
+    try {
+      const [appSame, appRot] = [mk(secret), mk("rotated-secret")];
+      assert.equal((await ref(appSame, both)).statusCode, 200);
 
       // Rotated secret: ?refresh=1 -> 403; plain POST recovers with fresh poll_embed_session; poll_voter_id + ballot intact.
-      const stale = await post(appRot, "/api/embed/token?refresh=1", {
-        origin,
-        cookie: both,
-      });
+      const stale = await ref(appRot, both);
       assert.equal(stale.statusCode, 403);
       assert.equal(stale.headers["set-cookie"], undefined);
 
-      const rec = await post(appRot, "/api/embed/token", {
-        origin,
-        cookie: both,
-      });
+      const rec = await post(appRot, tokUrl, { origin, cookie: both });
       assert.equal(rec.statusCode, 200);
       const newC = cookiesOf(rec.headers["set-cookie"]);
       assert.equal(newC.length, 1);
       assert.ok(newC[0]?.startsWith("poll_embed_session="));
       assert.notEqual(newC[0], embedCookie);
-
-      const afterRec = await post(appRot, "/api/embed/token?refresh=1", {
-        origin,
-        cookie: `${voterCookie}; ${newC[0]}`,
-      });
+      const afterRec = await ref(appRot, `${voterCookie}; ${newC[0]}`);
       assert.equal(afterRec.statusCode, 200);
       const ballot = await appRot.inject({
         method: "POST",
@@ -536,9 +537,23 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
         payload: { pairs: [{ optionId: "lighting", value: 1 }] },
       });
       assert.equal(ballot.statusCode, 200);
+
+      // Default env signing paths: ON_STEP_API_KEY alone, and POLL_AGENT_COOKIE_SECRET across key rotation.
+      delete process.env.POLL_AGENT_COOKIE_SECRET;
+      process.env.ON_STEP_API_KEY = "env-key-1";
+      const [e1, e2] = [mk(), mk()];
+      assert.equal((await ref(e2, await mintCookie(e1))).statusCode, 200);
+      process.env.POLL_AGENT_COOKIE_SECRET = "explicit-env-secret";
+      const s1 = mk();
+      process.env.ON_STEP_API_KEY = "env-key-rotated";
+      const s2 = mk();
+      assert.equal((await ref(s2, await mintCookie(s1))).statusCode, 200);
     } finally {
-      await appSame.close();
-      await appRot.close();
+      await Promise.all(extraApps.map((s) => s.close()));
+      if (prevKey === undefined) delete process.env.ON_STEP_API_KEY;
+      else process.env.ON_STEP_API_KEY = prevKey;
+      if (prevSec === undefined) delete process.env.POLL_AGENT_COOKIE_SECRET;
+      else process.env.POLL_AGENT_COOKIE_SECRET = prevSec;
     }
   });
 
@@ -547,8 +562,7 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
     let tokenMints = 0;
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url = String(input);
-      if (url.endsWith("/api/v1/children"))
-        return jsonRes({ id: "child_concurrent" });
+      if (url.endsWith("/api/v1/children")) return jsonRes({ id: "child_c" });
       if (url.endsWith("/api/v1/auth/embed-token")) {
         tokenMints += 1;
         return new Promise<Response>((resolve) => {
@@ -566,57 +580,53 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
     }) as typeof fetch;
 
     const embed = makeTestEmbed();
-    const origin = "http://127.0.0.1:5174";
     const mint = (voterId: string, forceRefresh = false) =>
-      embed.mintBridgeToken({ voterId, allowedOrigin: origin, forceRefresh });
+      embed.mintBridgeToken({
+        voterId,
+        allowedOrigin: "http://127.0.0.1:5174",
+        forceRefresh,
+      });
     const flush = () => new Promise<void>((r) => setImmediate(r));
 
     // Case 1: superseded first mint settles BEFORE the forceRefresh replacement settles.
-    const beforePlain1 = mint("v-race-before");
-    const beforeRefresh = mint("v-race-before", true);
-    const beforeRefreshCoalesced = mint("v-race-before", true);
-    const beforeJoiner = mint("v-race-before");
+    const [p1, r1, r2, j1] = [
+      mint("v-b"),
+      mint("v-b", true),
+      mint("v-b", true),
+      mint("v-b"),
+    ];
     await flush();
     assert.equal(tokenMints, 2);
     assert.equal(deferreds.length, 2);
 
     deferreds[0]!("tok_stale_before");
-    assert.equal((await beforePlain1).embedToken, "tok_stale_before");
+    assert.equal((await p1).embedToken, "tok_stale_before");
 
-    // Another plain caller must still join the in-flight replacement (not trigger a 3rd mint or read stale cache).
-    const beforeJoiner2 = mint("v-race-before");
+    // Another plain caller still joins the in-flight replacement (not a 3rd mint or stale cache).
+    const j2 = mint("v-b");
     await flush();
     assert.equal(tokenMints, 2);
 
     deferreds[1]!("tok_fresh_before");
-    for (const r of await Promise.all([
-      beforeRefresh,
-      beforeRefreshCoalesced,
-      beforeJoiner,
-      beforeJoiner2,
-    ])) {
+    for (const r of await Promise.all([r1, r2, j1, j2])) {
       assert.equal(r.embedToken, "tok_fresh_before");
     }
-    assert.equal((await mint("v-race-before")).embedToken, "tok_fresh_before");
+    assert.equal((await mint("v-b")).embedToken, "tok_fresh_before");
     assert.equal(tokenMints, 2);
 
     // Case 2: superseded first mint settles AFTER the forceRefresh replacement settles.
-    const afterPlain1 = mint("v-race-after");
-    const afterRefresh = mint("v-race-after", true);
-    const afterJoiner = mint("v-race-after");
+    const [a1, ar, aj] = [mint("v-a"), mint("v-a", true), mint("v-a")];
     await flush();
     assert.equal(tokenMints, 4);
     assert.equal(deferreds.length, 4);
 
     deferreds[3]!("tok_fresh_after");
-    for (const r of await Promise.all([afterRefresh, afterJoiner])) {
+    for (const r of await Promise.all([ar, aj])) {
       assert.equal(r.embedToken, "tok_fresh_after");
     }
     deferreds[2]!("tok_stale_after");
-    assert.equal((await afterPlain1).embedToken, "tok_stale_after");
-
-    // Cache must still serve the replacement token without re-minting.
-    assert.equal((await mint("v-race-after")).embedToken, "tok_fresh_after");
+    assert.equal((await a1).embedToken, "tok_stale_after");
+    assert.equal((await mint("v-a")).embedToken, "tok_fresh_after");
     assert.equal(tokenMints, 4);
   });
 
