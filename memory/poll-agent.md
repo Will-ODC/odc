@@ -46,6 +46,9 @@ updates) still applies in full.
   - **PR #858** (`b1955d7`, `#833`): One-tap voting on pick-one polls, `Confirm` for approval/ranked/score (`Lock it in` removed), folded rows show `Change`.
   - **PR #859** (`c61f171`, `#839`/`#833`): AI chat in a sidebar drawer (`Drawer.tsx`, docked ≥1100px / modal <1100px, Comments drawer migrated, `--embed-chrome-offset: 48px` top-bar crop).
   - **PR #861** (`5a155a8`, `#833`): Follow-up review nits from `#854`/`#858`/`#859` (wrapped neutral chips, repeat-visit prompt, unsaved pending vs saved pick distinction, saved-answer return results refresh, docked Escape focus return, mock LLM copy; 53 backend, 61 web tests).
+  - **PR #864** (`ed082c3`, `#833`): Raised Vitest `testTimeout` to 15 s in `apps/poll-agent-web/vite.config.ts` to stop full-suite CI timeout flakes.
+  - **PR #865** (`e217605`, `#839`/`#833`): Defaulted desktop AI drawer (`>= 1100px`) to expanded with Minimize (`sessionStorage`-persisted, no initial focus steal), added quiet `"Connecting AI assistant…"` state while `/api/embed/token` resolves, and restored automatic per-poll LL-Lamb briefing kickoff (`odc_poll_agent_preloaded_keys_v1` + 2.5 s fallback, aligned with poll card / ADR-0036; 62 web tests).
+  - **PR #866** (`a26efaa`, `#839`/`#833`): Removed `"Ask AI"` from `.path-header`, added right/left edge expand tabs when minimized, added `side="left"` + directional minimize chevrons to `Drawer.tsx`, moved Comments (`#community-feed-drawer`) to a collapsible left drawer (docked open at `>= 1280px` with auto-loaded comments, modal below `1280px`; 64 web tests).
 
 ## Pending code follow-ups & operator notes (2026-12-12)
 
@@ -60,6 +63,6 @@ updates) still applies in full.
 ## Next Steps (Handoff)
 
 1. Live demo on `http://127.0.0.1:5174/` (API `8081`) — runs in `mock-llm` out of the box or with `ON_STEP_API_KEY` for live LL-Lamb.
-2. Mockup (`odc-design`) for desktop feed column width + `#860` comments/community feed as a flat stream (Twitter/Reddit/Facebook style, LL-Lamb styling first) — operator approves before build.
+2. Mockup (`odc-design`) for desktop feed column width + `#860` comments/community feed as a flat stream (Twitter/Reddit/Facebook style, LL-Lamb styling first), plus a future **left navigation bar** (contents not yet decided by operator) in the backlog for desktop layout coordination — operator approves before build.
 3. Ticket hygiene: rewrite `#833`, `#834`, `#837`–`#840`; close `#836` and `#841` if covered by `#858`/`#859` + `docs/mockups/poll-agent-path.html`.
 4. Run `/poll` on the 30 open questions in `memory/poll-agent-questions.md` (`Q-042` Postgres vs SQLite, `Q-014`/`Q-041` poll creation, `Q-017` voter identity, pruning 5 superseded questions).
