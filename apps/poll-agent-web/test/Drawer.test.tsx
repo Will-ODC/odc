@@ -9,8 +9,13 @@ afterEach(() => {
   document.body.style.overflow = "";
 });
 
-function Harness(p: { docked?: boolean; refObj?: Ref<HTMLElement> }) {
-  const [open, setOpen] = useState(false);
+function Harness(p: {
+  docked?: boolean;
+  initiallyOpen?: boolean;
+  closeLabel?: string;
+  refObj?: Ref<HTMLElement>;
+}) {
+  const [open, setOpen] = useState(p.initiallyOpen ?? false);
   return (
     <div>
       <button type="button" onClick={() => setOpen((v) => !v)}>
@@ -23,6 +28,7 @@ function Harness(p: { docked?: boolean; refObj?: Ref<HTMLElement> }) {
         onClose={() => setOpen(false)}
         title="Side panel"
         docked={Boolean(p.docked)}
+        {...(p.closeLabel ? { closeLabel: p.closeLabel } : {})}
         {...(p.refObj ? { ref: p.refObj, "aria-label": "Custom panel" } : {})}
       >
         <input aria-label="First field" />
@@ -34,6 +40,22 @@ function Harness(p: { docked?: boolean; refObj?: Ref<HTMLElement> }) {
 }
 
 describe("Drawer", () => {
+  it("leaves focus outside an initially open docked drawer and labels its minimize button", () => {
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    input.focus();
+    try {
+      render(<Harness docked initiallyOpen closeLabel="Minimize AI drawer" />);
+      expect(document.activeElement).toBe(input);
+      const minimize = screen.getByRole("button", {
+        name: "Minimize AI drawer",
+      });
+      expect(minimize.getAttribute("title")).toBe("Minimize AI drawer");
+    } finally {
+      input.remove();
+    }
+  });
+
   it("keeps closed children mounted, traps modal focus, forwards ref, and restores focus", async () => {
     const user = userEvent.setup();
     const ref = createRef<HTMLElement>();

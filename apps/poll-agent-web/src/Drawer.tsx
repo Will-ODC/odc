@@ -39,6 +39,7 @@ function trapTab(e: KeyboardEvent, box: HTMLElement | null): void {
 export interface DrawerProps {
   open: boolean;
   onClose: () => void;
+  closeLabel?: string;
   side?: "right";
   title: string;
   id?: string;
@@ -51,11 +52,20 @@ export interface DrawerProps {
 }
 
 export function Drawer(props: DrawerProps) {
-  const { open, onClose, side = "right", title, id, docked = false } = props;
+  const {
+    open,
+    onClose,
+    closeLabel = "Close",
+    side = "right",
+    title,
+    id,
+    docked = false,
+  } = props;
   const autoTitleId = useId();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(open && docked);
   const openRef = useRef(open);
   openRef.current = open;
   const onCloseRef = useRef(onClose);
@@ -69,7 +79,9 @@ export function Drawer(props: DrawerProps) {
   };
 
   useEffect(() => {
-    if (!open) return;
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!open || wasOpen) return;
     const cur = document.activeElement;
     prevFocusRef.current = cur instanceof HTMLElement ? cur : null;
     panelRef.current?.focus({ preventScroll: true });
@@ -154,7 +166,8 @@ export function Drawer(props: DrawerProps) {
           <button
             type="button"
             className="drawer-close"
-            aria-label="Close"
+            aria-label={closeLabel}
+            title={closeLabel}
             onClick={() => onCloseRef.current()}
           >
             <span aria-hidden="true">×</span>
