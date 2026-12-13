@@ -12,12 +12,13 @@
 > "confirmed vote" means signed in with email; the social confirmation that
 > development votes require is not built.
 
-## Sol orchestrator handoff — Pulse architecture refactor (2026-12-12)
+## Sol orchestrator handoff — Pulse architecture refactor (2026-12-13)
 
-The operator requested a Pulse architecture and data-model refactor with Sol
-subagents and frequent memory checkpoints. Read this file after
-`memory/INDEX.md`, then load `odc-orchestration`. This pass covered vote-choice
-integrity and the contribution inbox. The next session starts with the inbox.
+The operator requested a whole-backend architecture and data-model refactor
+with Sol subagents and frequent memory checkpoints. The goal is to improve
+data integrity and make the backend easier to extend while preserving Pulse's
+API and product behavior. Deliver changes in small PRs. Read this file after
+`memory/INDEX.md`, then load `odc-orchestration`.
 
 **Merged — vote choices.** [PR #852](https://github.com/Will-ODC/odc/pull/852)
 landed on master as `e6a4751`. Independent GPT-6.2 Sol review of
@@ -42,27 +43,47 @@ Application rollback keeps 022 in place. Review nit: the README describes the
 window as conditional, while ADR-0054 calls for scheduling one. Align the
 wording at the next runbook edit.
 
-**Queued — isolate private contribution inbox access.** Start a separate
-branch from current master after #852 lands. No implementation has started.
-In `apps/pulse/src/contributions/`, remove private messages from the public
-aggregate and ordinary repository reads/saves. Give the transaction explicit
-inbox read and append operations. Keep the existing bounded JSONB column and
-use a separate transaction-staged inbox map in memory. This preserves message
-order and sender retention without another migration. Keep the account then
-contribution lock order, check organizer ownership before fetching inbox
-content, and resolve same-key retries before checking the limits.
+**Merged — isolate private contribution inbox access.**
+[PR #856](https://github.com/Will-ODC/odc/pull/856) landed as `1efd1db`.
+Independent GPT-6.2 Sol review approved `74bc004`, and all six CI checks
+passed, including the public-proxy smoke test. PostgreSQL 16 passed 1,330
+server tests with zero skips, and all 59 integration tests passed.
 
-Acceptance: public saves update only `public_record`; sending updates only
-`private_messages`. Reproduce the old coupling with PostgreSQL column-specific
-update triggers. Test both stores, including mixed-case UUID retries, conflicting
-retries, ordering, organizer-only reads, the 20-per-sender and 500-total caps,
-competing senders at the final slot and rollback. Keep existing API fields and
-public projections. Use a disposable PostgreSQL database with `PULSE_DATABASE_URL` and
-`PULSE_REQUIRE_DATABASE=1`. Run `pnpm --filter @odc/pulse build`, then
-`pnpm --filter @odc/pulse test`, `pnpm --filter @odc/pulse-integration test`,
-Pulse lint/typecheck and repo formatting. After green CI, obtain independent
-fresh review on the final SHA before squash-merging. Update this checkpoint
-after significant changes and at merge.
+Ordinary contribution reads and saves use the public record. The inbox has
+explicit transaction operations, and organizer ownership is checked before
+loading messages for display. PostgreSQL retains the bounded JSONB column,
+while the memory store stages inbox changes separately until commit. The
+tests cover column isolation, retries, caps, rollback and account-before-
+contribution lock order.
+
+**Next backend steps.**
+
+1. **Require a matching account record for every public ballot.** A
+   PostgreSQL 16 reproduction showed that a public ballot can be counted
+   without a matching account record if a writer commits the ballot alone
+   or deletes just its link. The current server already writes both in one
+   transaction. Prototype validation supports a deferred foreign key with
+   a nullable helper column and a public-only backfill. Draft the ADR and
+   verify that PostgreSQL rejects a public ballot committed without its
+   account record and a deletion of that record on its own. Keep anonymous
+   ballots unlinked and preserve valid vote and poll deletion cascades.
+   Exercise the upgrade, current writers and fixtures.
+   Use a counts-only preflight and stop for operator investigation if the
+   database has unpaired records. Measure lock duration on representative
+   data before production scheduling.
+2. **Share PostgreSQL store setup between development and production.**
+   Use one factory for the existing adapters and keep each startup path's
+   configuration, migrations, seeding, cleanup and security settings.
+3. **Consolidate sign-in completion after the password web and audit
+   gate.** Email-link and password sign-in repeat vote confirmation and
+   session setup. Share that sequence before adding more providers. Keep
+   the current session and anonymous ballot boundaries. Consider sharing
+   the database account-generation check where callers already use the
+   same semantics.
+4. **Revisit picture ownership when another owner kind requires it.**
+   Existing code has a shared visibility check. The next relevant picture
+   feature can make shared storage dependencies explicit and verify poll
+   and contribution parity.
 
 **Other lanes.** Public-poll creation #739/#740 and password screens #820
 are separate work. No production data was inspected or changed in this run.
