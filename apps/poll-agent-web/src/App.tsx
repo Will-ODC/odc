@@ -1074,6 +1074,7 @@ export function App() {
               focusRequest={questionFocus}
               busy={busy}
               onSaveVote={handleSubmitBallot}
+              onClearDraft={() => setDraftBallot(null)}
               onAddOption={handleAddOption}
             />
             {article && <ArticleCard key={article.id} article={article} />}

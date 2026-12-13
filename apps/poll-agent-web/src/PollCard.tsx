@@ -48,6 +48,7 @@ export interface PollCardProps {
   focusRequest: number;
   busy: boolean;
   onSaveVote: (pairs: VotePair[]) => Promise<SaveOutcome>;
+  onClearDraft: () => void;
   onAddOption: (label: string, summary?: string) => Promise<AddOutcome>;
 }
 
@@ -72,6 +73,7 @@ export function PollCard({
   focusRequest,
   busy,
   onSaveVote,
+  onClearDraft,
   onAddOption,
 }: PollCardProps) {
   const method: VotingMethodName = poll.method ?? "single";
@@ -151,6 +153,7 @@ export function PollCard({
           answer,
           (id) => poll.themes.find((t) => t.optionId === id)?.label ?? id,
           choices.length,
+          ballot[0]?.optionId,
         ));
   const fromSuggestion =
     editing &&
@@ -170,6 +173,7 @@ export function PollCard({
     if (singleOption !== undefined) {
       setAnswer({ ...EMPTY_ANSWER, picked: [singleOption] });
       if (savedBallot?.[0]?.optionId === singleOption) {
+        onClearDraft();
         setEditing(false);
         sectionRef.current?.focus();
         return;
@@ -236,11 +240,9 @@ export function PollCard({
     const ranked = method === "ranked" && !isOther;
     const next = answer.picked.filter((id) => id !== UNSURE_ID).length + 1;
     const a11y =
-      method === "single"
-        ? { role: "radio", "aria-checked": on }
-        : method === "ranked"
-          ? { "aria-pressed": on }
-          : { role: "checkbox", "aria-checked": on };
+      method === "single" || method === "ranked"
+        ? { "aria-pressed": on }
+        : { role: "checkbox", "aria-checked": on };
     const sub = isOther
       ? "Picking this clears the others."
       : ranked
@@ -377,7 +379,7 @@ export function PollCard({
           )}
           <div
             className={`pc-answers${method === "score" ? " scores" : ""}`}
-            role={method === "single" ? "radiogroup" : "group"}
+            role="group"
             aria-labelledby={`${ids}-q`}
             aria-describedby={describedBy}
           >

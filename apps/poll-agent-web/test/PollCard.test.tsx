@@ -72,6 +72,7 @@ function renderCard(
       focusRequest={0}
       busy={false}
       onSaveVote={onSaveVote}
+      onClearDraft={() => {}}
       onAddOption={onAddOption}
     />,
   );
@@ -86,20 +87,30 @@ const checked = (el: HTMLElement) =>
 afterEach(cleanup);
 
 describe("Poll card answers", () => {
-  it("single: the keyboard saves the activated tile without Confirm", async () => {
-    const user = userEvent.setup();
-    const { onSaveVote } = renderCard("single");
-    expect(screen.getByRole("radiogroup")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
-    expect(screen.getByText("Tap an answer to vote.")).toBeTruthy();
+  it.each(["{Enter}", "[Space]"])(
+    "single: %s saves the tabbed-to tile",
+    async (key) => {
+      const user = userEvent.setup();
+      const { onSaveVote } = renderCard("single");
+      const group = screen.getByRole("group", {
+        name: "What should we fund first?",
+        description: "Tap an answer to vote.",
+      });
+      expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
 
-    screen.getByRole("radio", { name: /Shaded benches/ }).focus();
-    await user.keyboard("{Enter}");
-    expect(onSaveVote).toHaveBeenCalledWith([
-      { optionId: "benches", value: 1 },
-    ]);
-    expect(onSaveVote).toHaveBeenCalledTimes(1);
-  });
+      const tile = within(group).getByRole("button", {
+        name: /Night trail lighting/,
+        pressed: false,
+      });
+      await user.tab();
+      expect(document.activeElement).toBe(tile);
+      await user.keyboard(key);
+      expect(onSaveVote).toHaveBeenCalledWith([
+        { optionId: "lighting", value: 1 },
+      ]);
+      expect(onSaveVote).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("single: double-tapping Other / Unsure saves once while tiles are disabled", async () => {
     const user = userEvent.setup();
@@ -110,10 +121,12 @@ describe("Poll card answers", () => {
     const onSaveVote = vi.fn(() => pending);
     renderCard("single", { onSaveVote });
 
-    await user.dblClick(screen.getByRole("radio", { name: /Other \/ Unsure/ }));
+    const unsure = screen.getByRole("button", { name: /Other \/ Unsure/ });
+    await user.dblClick(unsure);
     expect(onSaveVote).toHaveBeenCalledTimes(1);
     expect(onSaveVote).toHaveBeenCalledWith([{ optionId: "other", value: 1 }]);
-    for (const tile of screen.getAllByRole("radio")) {
+    const tiles = within(screen.getByRole("group")).getAllByRole("button");
+    for (const tile of tiles) {
       expect(tile).toHaveProperty("disabled", true);
     }
     expect(status().textContent).toBe("Saving your vote…");
@@ -130,12 +143,12 @@ describe("Poll card answers", () => {
       onSaveVote,
       draftPairs: [{ optionId: "dog-park", value: 1 }],
     });
-    const tile = screen.getByRole("radio", { name: /Fenced dog park/ });
+    const tile = screen.getByRole("button", { name: /Fenced dog park/ });
     await user.click(tile);
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Your vote didn't save.",
     );
-    expect(screen.queryAllByRole("radio", { checked: true })).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { pressed: true })).toHaveLength(0);
     expect(tile).toHaveProperty("disabled", false);
     await user.click(tile);
     expect(onSaveVote).toHaveBeenCalledTimes(2);
@@ -266,12 +279,12 @@ describe("Poll card answers", () => {
       draftPairs: [{ optionId: "dog-park", value: 1 }],
     });
     const note = screen.getByText(/We filled this in from the chat/);
+    const group = screen.getByRole("group");
+    expect(group.getAttribute("aria-describedby")).toContain(note.id);
     expect(
-      screen.getByRole("radiogroup").getAttribute("aria-describedby"),
-    ).toContain(note.id);
-    expect(
-      checked(screen.getByRole("radio", { name: /Fenced dog park/ })),
+      checked(screen.getByRole("button", { name: /Fenced dog park/ })),
     ).toBe("true");
+    expect(status().textContent).toBe("Tap Fenced dog park to vote.");
     expect(onSaveVote).not.toHaveBeenCalled();
   });
 
@@ -349,7 +362,7 @@ describe("Poll card answers", () => {
 
   it("says the question, then the results, are loading", () => {
     renderCard("single", { noSession: true });
-    const tile = screen.getByRole("radio", { name: /Fenced dog park/ });
+    const tile = screen.getByRole("button", { name: /Fenced dog park/ });
     expect(tile).toHaveProperty("disabled", true);
     expect(status().textContent).toBe("Getting the question ready…");
     cleanup();

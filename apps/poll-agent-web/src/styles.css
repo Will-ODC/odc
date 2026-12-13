@@ -1839,13 +1839,28 @@ svg.line .dot {
   font-size: 0.875rem;
   color: var(--text-muted);
 }
+
+.folded-change {
+  flex: none;
+  font-size: 0.875rem;
+  color: var(--text-muted);
+}
+
+.folded-poll:is(:hover, :focus-visible) .folded-change {
+  color: var(--accent-hover);
+}
+
 @media (max-width: 760px) {
   .folded-poll {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 2px 10px;
   }
   .folded-check {
+    grid-row: 1 / span 2;
+  }
+  .folded-change {
+    grid-column: 3;
     grid-row: 1 / span 2;
   }
 }

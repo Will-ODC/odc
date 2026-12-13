@@ -305,10 +305,13 @@ describe("Poll Agent Web UI", () => {
     await user.type(within(card).getByLabelText("New answer"), "Pickleball");
     await user.type(within(card).getByLabelText("New answer"), " courts");
     await user.click(within(card).getByRole("button", { name: "Add" }));
-    const added = await within(card).findByRole("radio", {
+    const added = await within(card).findByRole("button", {
       name: /Pickleball courts/,
     });
-    expect(added.getAttribute("aria-checked")).toBe("true");
+    expect(added.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      within(card).getByText("Tap Pickleball courts to vote."),
+    ).toBeTruthy();
     expect(ballots).toEqual([]);
 
     expect(within(card).queryByRole("button", { name: "Confirm" })).toBeNull();
@@ -332,7 +335,7 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       within(card).getByRole("button", { name: "Change my vote" }),
     );
-    const savedTile = within(card).getByRole("radio", {
+    const savedTile = within(card).getByRole("button", {
       name: /Pickleball courts/,
     });
     expect(document.activeElement).toBe(savedTile);
@@ -346,9 +349,11 @@ describe("Poll Agent Web UI", () => {
     );
     expect(screen.getByRole("region", { name: next.prompt })).toBeTruthy();
     const folded = screen.getByRole("button", {
-      name: /Riverside Park Upgrade.*You picked Pickleball courts · 100% agree/,
+      name: /Riverside Park Upgrade.*You picked Pickleball courts · 100% agree.*Change$/,
     });
-    const approval = /You picked Night trail lighting, Fenced dog park$/;
+    expect(within(folded).getByText("Change")).toBeTruthy();
+    const approval =
+      /You picked Night trail lighting, Fenced dog park, Change$/;
     expect(screen.getByRole("button", { name: approval })).toBeTruthy();
     await user.click(folded);
     expect(
@@ -360,7 +365,7 @@ describe("Poll Agent Web UI", () => {
     await waitFor(() => expect(change).toHaveProperty("disabled", false));
     await user.click(change);
     await user.click(
-      reopened.getByRole("radio", { name: /^Night trail lighting/ }),
+      reopened.getByRole("button", { name: /^Night trail lighting/ }),
     );
     expect(
       await reopened.findByText("Night trail lighting · your pick"),
@@ -616,19 +621,24 @@ describe("Poll Agent Web UI", () => {
 
       await waitFor(() => expect(tools.length).toBeGreaterThan(0));
       const proposeVote = tools.find((t) => t.name === "propose_vote")!;
+      const optionLabels = ["Night trail lighting"];
       await act(async () => {
-        await proposeVote.handler!({ optionLabels: ["Night trail lighting"] });
+        await proposeVote.handler!({ optionLabels });
       });
       const card = questionCard();
       expect(document.activeElement).toBe(card);
       const suggested = within(card).getByRole(
-        method === "single" ? "radio" : "checkbox",
+        method === "single" ? "button" : "checkbox",
         { name: /^Night trail lighting/ },
       );
-      expect(suggested.getAttribute("aria-checked")).toBe("true");
+      const state = method === "single" ? "aria-pressed" : "aria-checked";
+      expect(suggested.getAttribute(state)).toBe("true");
       expect(ballots).toEqual([]);
       const expected = [{ optionId: "lighting", value: 1 }];
       if (method === "single") {
+        expect(
+          within(card).getByText("Tap Night trail lighting to vote."),
+        ).toBeTruthy();
         await user.click(suggested);
       } else {
         await user.click(
@@ -645,6 +655,26 @@ describe("Poll Agent Web UI", () => {
       expect(
         screen.getByRole("button", { name: "Change my vote" }),
       ).toBeTruthy();
+
+      if (method === "single") {
+        await act(async () => {
+          await proposeVote.handler!({ optionLabels });
+        });
+        const question = within(card);
+        const suggestionNote = /We filled this in from the chat/;
+        expect(question.getByText(suggestionNote)).toBeTruthy();
+        await user.click(
+          question.getByRole("button", { name: /^Night trail lighting/ }),
+        );
+        expect(
+          question.getByRole("region", { name: "Poll results" }),
+        ).toBeTruthy();
+        expect(ballots).toEqual([{ pairs: expected }]);
+        await user.click(
+          question.getByRole("button", { name: "Change my vote" }),
+        );
+        expect(question.queryByText(suggestionNote)).toBeNull();
+      }
     },
   );
 
@@ -992,10 +1022,13 @@ describe("Poll Agent Web UI", () => {
       expect(
         screen.queryByRole("button", { name: "What are neighbors saying?" }),
       ).toBeNull();
-      const tile = within(card).getByRole("radio", {
+      const tile = within(card).getByRole("button", {
         name: /^Night trail lighting/,
       });
-      expect(tile.getAttribute("aria-checked")).toBe("true");
+      expect(tile.getAttribute("aria-pressed")).toBe("true");
+      expect(
+        within(card).getByText("Tap Night trail lighting to vote."),
+      ).toBeTruthy();
       expect(saves).toBe(0);
       await user.click(tile);
       expect(
@@ -1086,7 +1119,7 @@ describe("Poll Agent Web UI", () => {
     render(<App />);
     const card = questionCard;
     await user.click(
-      await within(await waitFor(card)).findByRole("radio", {
+      await within(await waitFor(card)).findByRole("button", {
         name: /^Night trail lighting/,
       }),
     );
@@ -1265,7 +1298,7 @@ describe("Poll Agent Web UI", () => {
     const parkCard = within(
       await screen.findByRole("region", { name: SAMPLE_POLL.prompt }),
     );
-    const parkOption = parkCard.getByRole("radio", {
+    const parkOption = parkCard.getByRole("button", {
       name: /^Night trail lighting/,
     });
     await waitFor(() =>
@@ -1275,7 +1308,8 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       await parkCard.findByRole("button", { name: "Change my vote" }),
     );
-    await user.click(parkCard.getByRole("radio", { name: /^Fenced dog park/ }));
+    const dogPark = parkCard.getByRole("button", { name: /^Fenced dog park/ });
+    await user.click(dogPark);
     expect(parkSaves).toBe(2);
 
     await user.click(screen.getByRole("button", { name: /Next poll/ }));
@@ -1286,10 +1320,10 @@ describe("Poll Agent Web UI", () => {
     expect(
       transitCard.queryByRole("button", { name: "Change my vote" }),
     ).toBeNull();
-    const transitOption = transitCard.getByRole("radio", {
+    const transitOption = transitCard.getByRole("button", {
       name: /^Night trail lighting/,
     });
-    expect(transitOption.getAttribute("aria-checked")).toBe("false");
+    expect(transitOption.getAttribute("aria-pressed")).toBe("false");
 
     await act(async () => {
       resolveTransitSession(jsonResponse({ session: transitSession }, 201));
@@ -1679,13 +1713,16 @@ describe("Poll Agent Web UI", () => {
     });
     const card = questionCard();
     expect(document.activeElement).toBe(card);
-    const radios = within(card).getAllByRole("radio");
-    expect(radios.map((r) => r.firstChild?.textContent)).toEqual([
+    const answers = within(card).getByRole("group", {
+      name: SAMPLE_POLL.prompt,
+    });
+    const tiles = within(answers).getAllByRole("button");
+    expect(tiles.map((r) => r.firstChild?.textContent)).toEqual([
       "Night trail lighting",
       "Fenced dog park",
       "Pickleball courts",
     ]);
-    expect(radios[2]!.getAttribute("aria-checked")).toBe("true");
+    expect(tiles[2]!.getAttribute("aria-pressed")).toBe("true");
 
     // Built-in chat proposes a brand-new answer: the add row is filled in.
     enableEmbed = false;
@@ -1702,8 +1739,8 @@ describe("Poll Agent Web UI", () => {
     await user.click(within(card).getByRole("button", { name: "Add" }));
     expect(
       (
-        await within(card).findByRole("radio", { name: /^Splash pad/ })
-      ).getAttribute("aria-checked"),
+        await within(card).findByRole("button", { name: /^Splash pad/ })
+      ).getAttribute("aria-pressed"),
     ).toBe("true");
     expect(calls.some((c) => c.includes("/ballot"))).toBe(false);
   });

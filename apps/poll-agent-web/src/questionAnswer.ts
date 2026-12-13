@@ -176,14 +176,19 @@ export function answerStatus(
   answer: Answer,
   labelOf: (optionId: string) => string,
   total: number,
+  savedOptionId: string | undefined,
 ): string | null {
+  if (method === "single") {
+    const [picked] = answer.picked;
+    if (!picked) return null;
+    if (picked !== savedOptionId) return `Tap ${labelOf(picked)} to vote.`;
+    return isUnsure(answer)
+      ? "Not sure — that's fine."
+      : `You picked ${labelOf(picked)}.`;
+  }
   if (isUnsure(answer)) return "Not sure — that's fine.";
   if (method === "score") {
     return `${Object.keys(answer.scores).length} of ${total} rated.`;
-  }
-  if (method === "single") {
-    const [picked] = answer.picked;
-    return picked ? `You picked ${labelOf(picked)}.` : null;
   }
   return `${answer.picked.length} picked.`;
 }
