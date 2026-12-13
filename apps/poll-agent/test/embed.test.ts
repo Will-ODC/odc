@@ -3,10 +3,13 @@ import { afterEach, describe, it } from "node:test";
 import {
   buildServer,
   createDefaultEmbedService,
+  InMemoryPollStore,
   LlLambEmbedService,
 } from "../src/index.js";
 
 const originalFetch = globalThis.fetch;
+const cookiesOf = (h: string | string[] | undefined) =>
+  (Array.isArray(h) ? h : h ? [h] : []).map((c) => c.split(";")[0] ?? "");
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -101,7 +104,7 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
         headers: { origin: "http://127.0.0.1:5174" },
       });
       assert.equal(first.statusCode, 200);
-      const cookie = String(first.headers["set-cookie"]).split(";")[0] ?? "";
+      const cookie = cookiesOf(first.headers["set-cookie"]).join("; ");
       const body1 = first.json() as {
         enabled: boolean;
         embedToken: string;
@@ -396,12 +399,11 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
     ) => srv.inject({ method: "POST", url, headers });
     const tok = (res: Awaited<ReturnType<typeof post>>) =>
       (res.json() as { embedToken: string }).embedToken;
-    const cookiesOf = (h: string | string[] | undefined) =>
-      (Array.isArray(h) ? h : h ? [h] : []).map((c) => c.split(";")[0] ?? "");
-    const app = buildServer({ embed });
-    let voterCookie = "";
-    let embedCookie = "";
+    const store = new InMemoryPollStore();
+    const cookieSecret = "shared-embed-secret";
+    const app = buildServer({ embed, store, cookieSecret });
     let cookie = "";
+    let sessionId = "";
     try {
       const badOrigin = await post(app, "/api/embed/token?refresh=1", {
         origin: "https://evil.example",
@@ -427,51 +429,41 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
         ).statusCode,
         201,
       );
-      for (const badCookie of [
-        "poll_voter_id=forged-id",
-        "poll_voter_id=forged-id; poll_embed_session=forged-sid",
-      ]) {
-        const forged = await post(app, "/api/embed/token?refresh=1", {
-          origin,
-          cookie: badCookie,
-        });
-        assert.equal(forged.statusCode, 403);
-        assert.equal(forged.headers["set-cookie"], undefined);
+      for (const url of ["/api/embed/token", "/api/embed/token?refresh=1"]) {
+        for (const bad of [
+          "poll_voter_id=forged-id",
+          "poll_voter_id=forged-id; poll_embed_session=forged-sid",
+        ]) {
+          const forged = await post(app, url, { origin, cookie: bad });
+          assert.equal(forged.statusCode, 403);
+          assert.equal(forged.headers["set-cookie"], undefined);
+        }
       }
       assert.equal(tokenMints, 2);
 
       const first = await post(app, "/api/embed/token");
       assert.equal(first.statusCode, 200);
       const firstCookies = cookiesOf(first.headers["set-cookie"]);
-      voterCookie =
-        firstCookies.find((c) => c.startsWith("poll_voter_id=")) ?? "";
-      embedCookie =
-        firstCookies.find((c) => c.startsWith("poll_embed_session=")) ?? "";
-      assert.ok(voterCookie && embedCookie);
-      cookie = `${voterCookie}; ${embedCookie}`;
+      assert.ok(firstCookies.some((c) => c.startsWith("poll_voter_id=")));
+      assert.ok(firstCookies.some((c) => c.startsWith("poll_embed_session=")));
+      cookie = firstCookies.join("; ");
       assert.equal(tok(first), "tok_ref_3");
-
-      const cached = await post(app, "/api/embed/token", { origin, cookie });
-      assert.equal(cached.statusCode, 200);
-      assert.equal(tok(cached), "tok_ref_3");
-
-      const r1 = await post(app, "/api/embed/token?refresh=1", {
-        origin,
+      const pollSess = await post(app, "/api/polls/park-upgrade/sessions", {
         cookie,
       });
-      assert.equal(r1.statusCode, 200);
-      assert.equal(tok(r1), "tok_ref_4");
+      assert.equal(pollSess.statusCode, 201);
+      sessionId = (pollSess.json() as { session: { id: string } }).session.id;
 
-      const rTrue = await post(app, "/api/embed/token?refresh=true", {
-        origin,
-        cookie,
-      });
-      assert.equal(rTrue.statusCode, 200);
-      assert.equal(tok(rTrue), "tok_ref_5");
-
-      const cached2 = await post(app, "/api/embed/token", { origin, cookie });
-      assert.equal(cached2.statusCode, 200);
-      assert.equal(tok(cached2), "tok_ref_5");
+      for (const [url, expected] of [
+        ["/api/embed/token", "tok_ref_3"],
+        ["/api/embed/token?refresh=1", "tok_ref_4"],
+        ["/api/embed/token?refresh=true", "tok_ref_5"],
+        ["/api/embed/token", "tok_ref_5"],
+      ] as const) {
+        const res = await post(app, url, { origin, cookie });
+        assert.equal(res.statusCode, 200);
+        assert.equal(tok(res), expected);
+      }
       assert.equal(childCreates, 2);
       assert.equal(tokenMints, 5);
 
@@ -481,11 +473,11 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
         "http://localhost:5174",
         "http://localhost:5174",
       ]) {
-        const extra = await post(app, "/api/embed/token?refresh=1", {
-          origin: o,
-          cookie,
-        });
-        assert.equal(extra.statusCode, 200);
+        assert.equal(
+          (await post(app, "/api/embed/token?refresh=1", { origin: o, cookie }))
+            .statusCode,
+          200,
+        );
       }
       const limited = await post(app, "/api/embed/token?refresh=1", {
         origin: "http://localhost:5174",
@@ -500,42 +492,21 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
       await app.close();
     }
 
-    // Restart recovery: app2 preserves poll_voter_id & active poll sessions, re-issues poll_embed_session, and allows refresh=1.
-    const app2 = buildServer({ embed: makeEmbed() });
+    // Shared store + cookieSecret preserve HMAC session across app rebuilds (a full process restart clears the default in-memory store).
+    const app2 = buildServer({ embed: makeEmbed(), store, cookieSecret });
     try {
-      const pollSess = await post(app2, "/api/polls/park-upgrade/sessions", {
-        cookie: voterCookie,
-      });
-      assert.equal(pollSess.statusCode, 201);
-      const { session } = pollSess.json() as { session: { id: string } };
-      const stale = await post(app2, "/api/embed/token?refresh=1", {
-        origin,
-        cookie,
-      });
-      assert.equal(stale.statusCode, 403);
-      assert.equal(stale.headers["set-cookie"], undefined);
-      const reissued = await post(app2, "/api/embed/token", {
-        origin,
-        cookie: voterCookie,
-      });
-      assert.equal(reissued.statusCode, 200);
-      const reissuedCookies = cookiesOf(reissued.headers["set-cookie"]);
-      assert.equal(reissuedCookies.length, 1);
-      const embedCookie2 = reissuedCookies[0] ?? "";
-      assert.match(embedCookie2, /^poll_embed_session=/);
-      assert.notEqual(embedCookie2, embedCookie);
+      assert.equal(
+        (await post(app2, "/api/embed/token?refresh=1", { origin, cookie }))
+          .statusCode,
+        200,
+      );
       const ballot = await app2.inject({
         method: "POST",
-        url: `/api/sessions/${session.id}/ballot`,
-        headers: { cookie: voterCookie },
+        url: `/api/sessions/${sessionId}/ballot`,
+        headers: { cookie },
         payload: { pairs: [{ optionId: "lighting", value: 1 }] },
       });
       assert.equal(ballot.statusCode, 200);
-      const afterRestart = await post(app2, "/api/embed/token?refresh=1", {
-        origin,
-        cookie: `${voterCookie}; ${embedCookie2}`,
-      });
-      assert.equal(afterRestart.statusCode, 200);
     } finally {
       await app2.close();
     }

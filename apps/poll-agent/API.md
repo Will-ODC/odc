@@ -89,7 +89,7 @@ token). Defaults to pinning `carbon` (`allowed_models: ["carbon"]`,
 `ON_STEP_API_KEY` is unset.
 
 - **200 OK:** `{ "enabled": false }` or `{ "enabled": true, "embedToken", "appOrigin", "expiresAt", "mode": "bridge" }`
-- **403 Forbidden:** Untrusted `Origin` header (checked first), or `?refresh=1|true` without a valid server-issued `poll_embed_session` cookie matching the caller's `poll_voter_id`.
+- **403 Forbidden:** Untrusted `Origin` header (checked first), `?refresh=1|true` without a valid HMAC-signed `poll_embed_session` cookie, or any `POST /api/embed/token` call presenting a `poll_voter_id` cookie without a matching `poll_embed_session` signed with `POLL_AGENT_COOKIE_SECRET` (defaults to a random per-process secret).
 - **429 Too Many Requests:** Force-refresh rate limit exceeded (five force-refresh mint attempts per voter per five minutes across all origins; failed attempts count toward the quota).
 - **502 Bad Gateway:** Upstream LL-Lamb child/token mint failure.
 

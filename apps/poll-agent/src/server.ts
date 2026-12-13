@@ -1,4 +1,9 @@
-import { randomUUID } from "node:crypto";
+import {
+  createHmac,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import Fastify, {
   type FastifyInstance,
   type FastifyReply,
@@ -98,19 +103,35 @@ function readEmbedSessionToken(req: FastifyRequest): string | undefined {
   return parseCookies(req.headers.cookie)[EMBED_SESSION_COOKIE];
 }
 
+function signVoterId(voterId: string, secret: string): string {
+  return `${voterId}.${createHmac("sha256", secret).update(voterId).digest("base64url")}`;
+}
+
+function verifyEmbedSession(
+  token: string | undefined,
+  voterId: string,
+  secret: string,
+): boolean {
+  if (!token) return false;
+  const a = Buffer.from(token, "utf8");
+  const b = Buffer.from(signVoterId(voterId, secret), "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 function getOrAssignVoterId(
   req: FastifyRequest,
   reply: FastifyReply,
   allowHeaderVoterId: boolean,
+  cookieSecret: string,
 ): string {
   const existing = readCallerVoterId(req, allowHeaderVoterId);
   if (existing) return existing;
 
   const fresh = randomUUID();
-  reply.header(
-    "Set-Cookie",
+  reply.header("set-cookie", [
     `${VOTER_COOKIE}=${encodeURIComponent(fresh)}; Path=/; HttpOnly; SameSite=Lax`,
-  );
+    `${EMBED_SESSION_COOKIE}=${signVoterId(fresh, cookieSecret)}; Path=/; HttpOnly; SameSite=Lax`,
+  ]);
   return fresh;
 }
 
@@ -156,6 +177,7 @@ export interface ServerDeps {
   embed?: EmbedService | null;
   moderation?: ModerationService;
   allowedEmbedOrigins?: string[];
+  cookieSecret?: string;
   /** Test-only escape hatch; production/dev always use the HttpOnly cookie. */
   allowHeaderVoterId?: boolean;
 }
@@ -170,7 +192,10 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     deps.allowedEmbedOrigins,
   );
   const allowHeaderVoterId = deps.allowHeaderVoterId ?? false;
-  const issuedEmbedSessions = new Map<string, string>();
+  const cookieSecret =
+    deps.cookieSecret?.trim() ||
+    process.env.POLL_AGENT_COOKIE_SECRET?.trim() ||
+    randomBytes(32).toString("hex");
   const inFlightSessions = new Set<string>();
   const app = Fastify({ logger: false });
 
@@ -194,45 +219,33 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           ? req.query.refresh.trim().toLowerCase()
           : "";
       const forceRefresh = rawRefresh === "1" || rawRefresh === "true";
+      const existingVoterId = readCallerVoterId(req, allowHeaderVoterId);
       const embedSession = readEmbedSessionToken(req);
-      const boundVoterId = embedSession
-        ? issuedEmbedSessions.get(embedSession)
-        : undefined;
-      if (forceRefresh) {
-        const callerVoterId = readCallerVoterId(req, allowHeaderVoterId);
-        if (!boundVoterId || callerVoterId !== boundVoterId) {
-          return reply
-            .code(403)
-            .send({ error: "Voter session required to refresh embed token" });
-        }
+      const hasValidSession =
+        !!existingVoterId &&
+        verifyEmbedSession(embedSession, existingVoterId, cookieSecret);
+      if (forceRefresh && !hasValidSession) {
+        return reply
+          .code(403)
+          .send({ error: "Voter session required to refresh embed token" });
       }
       if (!embed) {
         return { enabled: false };
       }
+      if (!forceRefresh && existingVoterId && !hasValidSession) {
+        return reply
+          .code(403)
+          .send({ error: "Valid voter session required for embed token" });
+      }
       const voterId =
-        forceRefresh && boundVoterId
-          ? boundVoterId
-          : getOrAssignVoterId(req, reply, allowHeaderVoterId);
+        existingVoterId ??
+        getOrAssignVoterId(req, reply, allowHeaderVoterId, cookieSecret);
       try {
         const minted = await embed.mintBridgeToken({
           voterId,
           allowedOrigin: candidateOrigin,
           forceRefresh,
         });
-        if (!forceRefresh && boundVoterId !== voterId) {
-          const sid = randomUUID();
-          issuedEmbedSessions.set(sid, voterId);
-          const embedCookie = `${EMBED_SESSION_COOKIE}=${sid}; Path=/; HttpOnly; SameSite=Lax`;
-          const prev = reply.getHeader("set-cookie");
-          reply.header(
-            "set-cookie",
-            Array.isArray(prev)
-              ? [...prev, embedCookie]
-              : prev
-                ? [String(prev), embedCookie]
-                : embedCookie,
-          );
-        }
         return { enabled: true, ...minted };
       } catch (err) {
         if (err instanceof EmbedRefreshRateLimitError) {
@@ -309,7 +322,12 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!store.getPoll(req.params.pollId)) {
         return reply.code(404).send({ error: "Poll not found" });
       }
-      const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
+      const voterId = getOrAssignVoterId(
+        req,
+        reply,
+        allowHeaderVoterId,
+        cookieSecret,
+      );
       const session = store.createSession(req.params.pollId, voterId);
       if (!session) {
         return reply.code(404).send({ error: "Poll not found" });
@@ -753,7 +771,12 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!store.hasComment(req.params.pollId, req.params.commentId)) {
         return reply.code(404).send({ error: "Comment not found" });
       }
-      const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
+      const voterId = getOrAssignVoterId(
+        req,
+        reply,
+        allowHeaderVoterId,
+        cookieSecret,
+      );
       const updated = store.endorseComment(
         req.params.pollId,
         req.params.commentId,
