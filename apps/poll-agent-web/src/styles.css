@@ -1704,16 +1704,27 @@ svg.line .dot {
 
 .question-chips {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  flex-shrink: 0;
   gap: 8px;
-  padding: 8px 12px;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 8px 20px;
 }
 
 .question-chips .btn {
+  flex: 0 0 auto;
   border: 1px solid var(--chip-border);
   border-radius: 999px;
   background: var(--surface);
-  white-space: normal;
+}
+
+@media (max-width: 760px) {
+  .question-chips {
+    padding: 8px 14px;
+  }
 }
 
 .chat-error {

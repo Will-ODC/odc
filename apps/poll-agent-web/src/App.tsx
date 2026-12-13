@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -116,6 +117,15 @@ function pickTrendingPoll(polls: PollSummary[]): PollSummary | null {
   );
 }
 
+function ballotKey(ballot: VotePair[] | null): string {
+  return (
+    ballot
+      ?.map((p) => `${p.optionId}:${p.value}`)
+      .sort()
+      .join(",") ?? ""
+  );
+}
+
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -165,6 +175,13 @@ export function App() {
   const activeSession = session?.pollId === activePollId ? session : null;
   const myVote = useMyVote(activePollId, activeSession?.id ?? null);
   const [answers, setAnswers] = useState(() => new Map<string, VotePair[]>());
+  const rawBallot =
+    activeSession?.recordedBallot ??
+    myVote ??
+    (activePollId ? answers.get(activePollId) : null) ??
+    null;
+  const savedBallotKey = `${activePollId ?? ""}\n${ballotKey(rawBallot)}`;
+  const savedBallot = useMemo(() => rawBallot, [savedBallotKey]);
   const cards = useCards(activePollId);
   const [feedDrawerOpen, setFeedDrawerOpen] = useState(false);
   const [comments, setComments] = useState<PollComment[]>([]);
@@ -786,11 +803,6 @@ export function App() {
   const embedReady = isEmbedTokenFresh(embedInfo);
   const pollForEmbed = activePoll ?? polls[0] ?? null;
   const showHome = view === "home";
-  const savedBallot =
-    activeSession?.recordedBallot ??
-    myVote ??
-    (activePollId ? answers.get(activePollId) : null) ??
-    null;
   const showEmbedPane = !showHome && chatMode === "embed" && embedReady;
 
   const query = searchQuery.trim().toLowerCase();
@@ -1088,10 +1100,15 @@ export function App() {
                     )}
                     <div ref={messagesEndRef} aria-hidden="true" />
                   </section>
-                  <QuestionChips
-                    disabled={inputDisabled}
-                    onAsk={askSuggested}
-                  />
+                  {(activeSession?.state === "recorded" ||
+                    !activeSession?.messages.some(
+                      (m) => m.content !== activePoll.prompt,
+                    )) && (
+                    <QuestionChips
+                      disabled={inputDisabled}
+                      onAsk={askSuggested}
+                    />
+                  )}
 
                   <form className="composer" onSubmit={handleSubmit}>
                     <div className="composer-box">

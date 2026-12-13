@@ -977,30 +977,82 @@ describe("Poll Agent Web UI", () => {
     expect(started).toEqual(["sess-1", "sess-2"]);
     expect(sent).toHaveLength(1);
     expect(scrolled.slice(beforeChip)).toEqual([reply.parentElement]);
+    expect(
+      screen.queryByRole("button", { name: "What are neighbors saying?" }),
+    ).toBeNull();
     const scrollCount = scrolled.length;
-    await user.type(
-      screen.getByRole("textbox", {
-        name: "Share your view in your own words",
-      }),
-      "What else did people say?",
-    );
+    const composer = screen.getByRole("textbox", {
+      name: "Share your view in your own words",
+    });
+    await user.type(composer, "What else did people say?");
     await user.click(screen.getByRole("button", { name: "Send" }));
     await within(conversation).findByText("Some neighbors asked about cost.");
     expect(scrolled).toHaveLength(scrollCount);
 
-    await user.click(
-      screen.getByRole("button", { name: "What are neighbors saying?" }),
-    );
+    await user.type(composer, "Any more details?");
+    await user.click(screen.getByRole("button", { name: "Send" }));
     const error = await within(conversation).findByRole("alert");
     expect(error.textContent).toBe("Try asking again.");
-    expect(document.activeElement).toBe(conversation);
-    expect(scrolled.at(-1)).toBe(error);
     expect(
       within(card()).getByText("Night trail lighting · your pick"),
     ).toBeTruthy();
     expect(
       within(card()).getByRole("region", { name: "Poll results" }),
     ).toBeTruthy();
+  });
+
+  it("keeps an unsaved pick in edit mode when a chip starts a new session and my-vote refetches", async () => {
+    let sessions = 0;
+    let refetches = 0;
+    const saved = [{ optionId: "lighting", value: 1 }];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/polls") return jsonResponse({ polls: [SAMPLE_POLL] });
+        if (url === "/api/embed/token") return jsonResponse({ enabled: false });
+        if (url === "/api/polls/park-upgrade/sessions") {
+          const s =
+            ++sessions === 1
+              ? { id: "sess-1", state: "recorded", recordedBallot: saved }
+              : { id: "sess-2" };
+          return jsonResponse({ session: makeSession(s) }, 201);
+        }
+        if (url === "/api/polls/park-upgrade/my-vote") {
+          refetches += 1;
+          return jsonResponse({ pollId: "park-upgrade", ballot: [...saved] });
+        }
+        if (url === "/api/sessions/sess-2/messages") {
+          const msg = { role: "assistant", content: "Lighting helps." };
+          return jsonResponse({
+            session: makeSession({
+              id: "sess-2",
+              turnCount: 1,
+              messages: [msg],
+            }),
+          });
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+    const card = await waitFor(questionCard);
+    const pick = (name: RegExp) => within(card).getByRole("radio", { name });
+    await user.click(
+      await within(card).findByRole("button", { name: "Change my vote" }),
+    );
+    await user.click(pick(/^Fenced dog park/));
+    await user.click(
+      screen.getByRole("button", { name: "What are neighbors saying?" }),
+    );
+    await screen.findByText("Lighting helps.");
+    await waitFor(() => expect(refetches).toBeGreaterThanOrEqual(2));
+    expect(
+      within(card).getByRole("button", { name: "Lock it in" }),
+    ).toBeTruthy();
+    expect(pick(/^Fenced dog park/).getAttribute("aria-checked")).toBe("true");
   });
 
   it("keeps the new poll's card and session when a previous poll's save finishes late", async () => {

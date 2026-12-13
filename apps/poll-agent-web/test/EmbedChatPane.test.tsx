@@ -206,6 +206,9 @@ describe("EmbedChatPane & pollReferences", () => {
     );
     expect(sdk.sentMessages).toEqual(["What are neighbors saying?"]);
     expect(frame.getAttribute("data-expanded")).toBe("true");
+    expect(
+      screen.queryByRole("button", { name: "What are neighbors saying?" }),
+    ).toBeNull();
 
     // Non-auth error does NOT trigger onAuthError; auth/token error DOES.
     sdk.emit("error", { message: "Temporary network hiccup" });

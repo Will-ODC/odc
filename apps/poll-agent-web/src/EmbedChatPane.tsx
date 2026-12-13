@@ -246,10 +246,12 @@ export function EmbedChatPane({
   const [embedError, setEmbedError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [startedKey, setStartedKey] = useState<string | null>(null);
   const sessionKey = sessionKeyFor(poll.id, isFirstVisit);
 
   const sendQuestion = (question: string) => {
     setExpandedKey(sessionKey);
+    setStartedKey(sessionKey);
     instanceRef.current?.sendMessage?.(question);
     const host = containerRef.current;
     host?.scrollIntoView?.({ block: "nearest", behavior: scrollBehavior() });
@@ -261,16 +263,18 @@ export function EmbedChatPane({
     let instance: OnStepBridgeInstance | null = null;
     // Bridge instances confirm a session ID for each scope they open.
     const sessions = new Map<string, string>();
-    const expand = () => {
-      if (!cancelled) setExpandedKey(activeKeyRef.current);
+    const expand = (started = false) => {
+      if (cancelled) return;
+      setExpandedKey(activeKeyRef.current);
+      if (started) setStartedKey(activeKeyRef.current);
     };
     const expandForActiveRun = (payload: unknown) => {
       const id = eventField(payload, "session_id");
       const activeId = sessions.get(activeKeyRef.current);
       if (activeId !== undefined) {
-        if (id === activeId) expand();
+        if (id === activeId) expand(true);
       } else if (![...sessions.values()].some((knownId) => knownId === id)) {
-        expand();
+        expand(true);
       }
     };
     setEmbedError(null);
@@ -579,7 +583,7 @@ export function EmbedChatPane({
               embedded.setAppearance?.({ mode: "light" });
             }
           })
-          .on("composerFocus", expand)
+          .on("composerFocus", () => expand())
           .on("runStarted", expandForActiveRun)
           .on("sessionOpened", (payload) => {
             const key = eventField(payload, "scope_key");
@@ -626,6 +630,7 @@ export function EmbedChatPane({
     if (sessionKey === activeKeyRef.current) return;
     activeKeyRef.current = sessionKey;
     setExpandedKey(null);
+    setStartedKey(null);
     embedded
       .defineAgent({
         system_prompt: buildSystemPrompt(poll, resultsRef.current),
@@ -641,10 +646,12 @@ export function EmbedChatPane({
       role="region"
       aria-label="LL-Lamb embedded poll chat"
     >
-      <QuestionChips
-        disabled={!ready || Boolean(embedError)}
-        onAsk={sendQuestion}
-      />
+      {startedKey !== sessionKey && (
+        <QuestionChips
+          disabled={!ready || Boolean(embedError)}
+          onAsk={sendQuestion}
+        />
+      )}
       {embedError && (
         <div className="error-banner" role="alert">
           <span>{embedError}</span>
