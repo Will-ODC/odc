@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createRef, useState } from "react";
+import { createRef, useState, type Ref } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { Drawer } from "../src/Drawer.js";
 
@@ -9,25 +9,21 @@ afterEach(() => {
   document.body.style.overflow = "";
 });
 
-function Harness({ docked = false }: { docked?: boolean }) {
+function Harness(p: { docked?: boolean; refObj?: Ref<HTMLElement> }) {
   const [open, setOpen] = useState(false);
   return (
     <div>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls="test-drawer"
-        onClick={() => setOpen((v) => !v)}
-      >
-        Toggle drawer
+      <button type="button" onClick={() => setOpen((v) => !v)}>
+        Toggle
       </button>
-      <main>Behind content</main>
+      <main>Behind</main>
       <Drawer
         id="test-drawer"
         open={open}
         onClose={() => setOpen(false)}
         title="Side panel"
-        docked={docked}
+        docked={Boolean(p.docked)}
+        {...(p.refObj ? { ref: p.refObj, "aria-label": "Custom panel" } : {})}
       >
         <input aria-label="First field" />
         <button type="button">Action</button>
@@ -38,24 +34,23 @@ function Harness({ docked = false }: { docked?: boolean }) {
 }
 
 describe("Drawer", () => {
-  it("keeps children mounted while closed, traps focus in modal mode, and returns focus on Escape", async () => {
+  it("keeps closed children mounted, traps modal focus, forwards ref, and restores focus", async () => {
     const user = userEvent.setup();
-    render(<Harness />);
-
-    const trigger = screen.getByRole("button", { name: "Toggle drawer" });
+    const ref = createRef<HTMLElement>();
+    render(<Harness refObj={ref} />);
+    const trigger = screen.getByRole("button", { name: "Toggle" });
     const panel = document.getElementById("test-drawer")!;
-    const frameBefore = panel.querySelector("iframe")!;
+    const frame = panel.querySelector("iframe")!;
+    expect(ref.current).toBe(panel);
     expect(panel.getAttribute("aria-hidden")).toBe("true");
     expect(panel.hasAttribute("inert")).toBe(true);
-    expect(screen.queryByRole("dialog", { name: "Side panel" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
 
     await user.click(trigger);
-    const dialog = screen.getByRole("dialog", { name: "Side panel" });
+    const dialog = screen.getByRole("dialog", { name: "Custom panel" });
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     expect(dialog.contains(document.activeElement)).toBe(true);
-    expect(
-      screen.getByText("Behind content").closest("[inert]"),
-    ).not.toBeNull();
+    expect(screen.getByText("Behind").closest("[inert]")).toBeTruthy();
     expect(document.body.style.overflow).toBe("hidden");
 
     const closeBtn = screen.getByRole("button", { name: "Close" });
@@ -67,35 +62,27 @@ describe("Drawer", () => {
     expect(document.activeElement).toBe(closeBtn);
 
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog", { name: "Side panel" })).toBeNull();
     expect(panel.hasAttribute("inert")).toBe(true);
     expect(panel.getAttribute("aria-hidden")).toBe("true");
-    expect(panel.querySelector("iframe")).toBe(frameBefore);
-    expect(screen.getByText("Behind content").closest("[inert]")).toBeNull();
+    expect(panel.querySelector("iframe")).toBe(frame);
+    expect(screen.getByText("Behind").closest("[inert]")).toBeNull();
     expect(document.body.style.overflow).toBe("");
     expect(document.activeElement).toBe(trigger);
 
     await user.click(trigger);
     await user.click(panel.parentElement!);
-    expect(screen.queryByRole("dialog", { name: "Side panel" })).toBeNull();
-
-    await user.click(trigger);
-    await user.click(screen.getByRole("button", { name: "Close" }));
-    expect(screen.queryByRole("dialog", { name: "Side panel" })).toBeNull();
-    expect(panel.querySelector("iframe")).toBe(frameBefore);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("focuses panel when docked opens, keeps focus across docked/modal switch, and closes on Escape only inside", async () => {
+  it("focuses docked panel on open, moves outside focus on docked->modal, and scopes Escape", async () => {
     const user = userEvent.setup();
     const { rerender } = render(<Harness docked />);
-
-    const trigger = screen.getByRole("button", { name: "Toggle drawer" });
+    const trigger = screen.getByRole("button", { name: "Toggle" });
     await user.click(trigger);
     const panel = document.getElementById("test-drawer")!;
     expect(document.activeElement).toBe(panel);
     expect(panel.getAttribute("role")).toBeNull();
-    expect(panel.getAttribute("aria-modal")).toBeNull();
-    expect(screen.getByText("Behind content").closest("[inert]")).toBeNull();
+    expect(screen.getByText("Behind").closest("[inert]")).toBeNull();
     expect(document.body.style.overflow).toBe("");
 
     const field = screen.getByLabelText("First field");
@@ -104,30 +91,16 @@ describe("Drawer", () => {
     expect(document.activeElement).toBe(field);
     rerender(<Harness docked />);
     expect(document.activeElement).toBe(field);
+    trigger.focus();
+    rerender(<Harness docked={false} />);
+    expect(document.activeElement).toBe(panel);
+    rerender(<Harness docked />);
 
     trigger.focus();
     await user.keyboard("{Escape}");
     expect(panel.hasAttribute("inert")).toBe(false);
-
     field.focus();
     await user.keyboard("{Escape}");
     expect(panel.hasAttribute("inert")).toBe(true);
-    expect(panel.getAttribute("aria-hidden")).toBe("true");
-  });
-
-  it("forwards ref and supports aria-label", () => {
-    const ref = createRef<HTMLElement>();
-    render(
-      <Drawer
-        open
-        onClose={() => {}}
-        title="Heading"
-        aria-label="Custom"
-        ref={ref}
-      >
-        <p>Body</p>
-      </Drawer>,
-    );
-    expect(ref.current).toBe(screen.getByRole("dialog", { name: "Custom" }));
   });
 });

@@ -35,8 +35,7 @@
   --header-height: 52px;
   --ai-drawer-width: 400px;
   --drawer-duration: 220ms;
-  /* Single place to tune LL-Lamb top-bar crop; cross-origin iframe controls
-     inside the cropped strip remain tabbable and break if LL-Lamb resizes it. */
+  /* Single place to tune LL-Lamb top-bar crop (cross-origin controls stay tabbable if resized). */
   --embed-chrome-offset: 48px;
   --ease: 150ms cubic-bezier(0.2, 0, 0, 1);
   font-family:
@@ -625,7 +624,6 @@ body {
   z-index: 40;
   overflow: hidden;
   pointer-events: none;
-  background: transparent;
   transition: background var(--drawer-duration) ease-out;
 }
 .drawer-root.is-modal.is-open {
@@ -640,9 +638,7 @@ body {
 }
 .drawer-panel {
   position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0 0 0 auto;
   width: min(100vw, 420px);
   display: flex;
   flex-direction: column;
@@ -680,16 +676,14 @@ body {
   font-weight: 600;
 }
 .drawer-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
   min-width: 44px;
   min-height: 44px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
-  font: inherit;
   font-size: 1.35rem;
   line-height: 1;
   cursor: pointer;
@@ -1081,9 +1075,7 @@ body {
 
 .embed-frame-host {
   position: absolute;
-  top: calc(-1 * var(--embed-chrome-offset));
-  left: 0;
-  right: 0;
+  inset: calc(-1 * var(--embed-chrome-offset)) 0 auto;
   height: calc(100% + var(--embed-chrome-offset));
 }
 
@@ -1399,7 +1391,6 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .drawer-root,
   .drawer-panel,
-  .drawer-close,
   .layout,
   .path-header,
   .sidebar,
@@ -1804,15 +1795,12 @@ svg.line .dot {
     align-items: center;
     transition: margin-right var(--drawer-duration) ease-out;
   }
-
   .layout {
     transition: padding-right var(--drawer-duration) ease-out;
   }
-
   .layout.ai-docked-open {
     padding-right: var(--ai-drawer-width);
   }
-
   .layout.ai-docked-open .path-header {
     margin-right: calc(-1 * var(--ai-drawer-width));
   }

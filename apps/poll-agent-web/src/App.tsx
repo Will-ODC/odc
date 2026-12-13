@@ -169,10 +169,7 @@ function useIsDesktop(): boolean {
       Boolean(window.matchMedia?.(DESKTOP_DRAWER_MEDIA).matches),
   );
   useEffect(() => {
-    const mql =
-      typeof window !== "undefined"
-        ? window.matchMedia?.(DESKTOP_DRAWER_MEDIA)
-        : undefined;
+    const mql = window.matchMedia?.(DESKTOP_DRAWER_MEDIA);
     if (!mql) return;
     setDesktop(mql.matches);
     const onChange = (e: MediaQueryListEvent) => setDesktop(e.matches);

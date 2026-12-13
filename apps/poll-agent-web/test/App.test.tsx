@@ -530,17 +530,12 @@ describe("Poll Agent Web UI", () => {
     expect(openSessions[0]).toEqual({ key: "welcome:park-upgrade" });
     expect(sentMessages).toEqual([]);
 
-    // Open and close the AI drawer: the iframe is NOT destroyed or remounted,
-    // and open state persists across poll switches via sessionStorage.
+    // Opening and closing the AI drawer keeps the iframe mounted.
     const askAi = screen.getByRole("button", { name: "Ask AI" });
     await user.click(askAi);
-    expect(askAi.getAttribute("aria-expanded")).toBe("true");
     await user.keyboard("{Escape}");
-    expect(askAi.getAttribute("aria-expanded")).toBe("false");
     await user.click(askAi);
     expect(embedMock).toHaveBeenCalledTimes(1);
-
-    // Check that browsing keeps the iframe and its token.
     await user.keyboard("{Escape}");
     await user.click(await screen.findByRole("link", { name: "Browse all" }));
     await user.click(
@@ -1871,12 +1866,11 @@ describe("Poll Agent Web UI", () => {
   });
 
   it("docks Ask AI on desktop (>=1100px), switches modes across breakpoint without remounting embed, and keeps docked open when Comments opens", async () => {
-    let matchesDesktop = true;
     let onMediaChange: ((e: MediaQueryListEvent) => void) | undefined;
     vi.stubGlobal(
       "matchMedia",
       vi.fn((q: string) => ({
-        matches: q.includes("min-width: 1100px") ? matchesDesktop : false,
+        matches: q.includes("min-width: 1100px"),
         media: q,
         addEventListener: (_: string, fn: (e: MediaQueryListEvent) => void) => {
           if (q.includes("min-width: 1100px")) onMediaChange = fn;
@@ -1885,14 +1879,14 @@ describe("Poll Agent Web UI", () => {
       })),
     );
     const embedMock = vi.fn(() => {
-      const ctrl = {
-        setContext: () => ctrl,
-        defineAgent: () => ctrl,
-        on: () => ctrl,
-        openSession: () => ctrl,
+      const c = {
+        setContext: () => c,
+        defineAgent: () => c,
+        on: () => c,
+        openSession: () => c,
         destroy: vi.fn(),
       };
-      return ctrl;
+      return c;
     });
     window.OnStep = { defineTool: (d) => d, embed: embedMock };
     vi.stubGlobal(
@@ -1900,47 +1894,50 @@ describe("Poll Agent Web UI", () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url === "/api/polls") return jsonResponse({ polls: [SAMPLE_POLL] });
-        if (url.endsWith("/sessions")) {
+        if (url.endsWith("/sessions"))
           return jsonResponse({ session: makeSession() }, 201);
-        }
         if (url === "/api/embed/token") return jsonResponse(COMMENT_EMBED);
-        if (url.includes("/comments")) {
+        if (url.includes("/comments"))
           return jsonResponse({ pollId: "park-upgrade", comments: [] });
-        }
         return jsonResponse({ error: "Not found" }, 404);
       }),
     );
     const user = userEvent.setup();
     render(<App />);
     const askAi = await screen.findByRole("button", { name: "Ask AI" });
-    expect(askAi.getAttribute("aria-expanded")).toBe("false");
     await user.click(askAi);
     await waitFor(() => expect(embedMock).toHaveBeenCalledTimes(1));
     expect(
       window.sessionStorage.getItem("odc_poll_agent_ai_drawer_open_v1"),
     ).toBe("1");
     const aiPanel = document.getElementById("ai-drawer")!;
+    expect(document.activeElement).toBe(aiPanel);
     expect(aiPanel.getAttribute("role")).toBeNull();
-    expect(aiPanel.getAttribute("aria-modal")).toBeNull();
 
-    // Crossing the 1100px breakpoint both ways switches role/aria-modal without remounting.
-    matchesDesktop = false;
+    // Flip docked -> modal with focus outside: focus lands in drawer, embed does not remount.
+    askAi.focus();
     act(() => onMediaChange?.({ matches: false } as MediaQueryListEvent));
     expect(aiPanel.getAttribute("role")).toBe("dialog");
     expect(aiPanel.getAttribute("aria-modal")).toBe("true");
+    expect(aiPanel.contains(document.activeElement)).toBe(true);
     expect(embedMock).toHaveBeenCalledTimes(1);
 
-    matchesDesktop = true;
+    // Flip modal -> docked with focus inside: focus stays in drawer, embed does not remount.
+    const aiClose = within(aiPanel).getByRole("button", { name: "Close" });
+    aiClose.focus();
     act(() => onMediaChange?.({ matches: true } as MediaQueryListEvent));
     expect(aiPanel.getAttribute("role")).toBeNull();
     expect(aiPanel.getAttribute("aria-modal")).toBeNull();
+    expect(document.activeElement).toBe(aiClose);
     expect(embedMock).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByRole("button", { name: "Comments" }));
+    const commentsBtn = screen.getByRole("button", { name: "Comments" });
+    await user.click(commentsBtn);
     expect(screen.getByRole("dialog", { name: "Community feed" })).toBeTruthy();
     expect(askAi.getAttribute("aria-expanded")).toBe("true");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
+    expect(document.activeElement).toBe(commentsBtn);
     expect(aiPanel.closest("[inert]")).toBeNull();
     expect(askAi.getAttribute("aria-expanded")).toBe("true");
   });

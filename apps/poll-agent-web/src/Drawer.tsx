@@ -4,10 +4,9 @@ import { createPortal } from "react-dom";
 const FOCUSABLE =
   'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
-function setInert(el: HTMLElement, value: boolean): void {
-  if (value) el.setAttribute("inert", "");
-  else el.removeAttribute("inert");
-  if ("inert" in el) (el as HTMLElement & { inert: boolean }).inert = value;
+function setInert(el: HTMLElement, on: boolean): void {
+  el.toggleAttribute("inert", on);
+  if ("inert" in el) (el as HTMLElement & { inert: boolean }).inert = on;
 }
 
 function restoreFocus(el: HTMLElement | null): void {
@@ -18,7 +17,7 @@ function restoreFocus(el: HTMLElement | null): void {
 
 function trapTab(e: KeyboardEvent, box: HTMLElement | null): void {
   if (e.key !== "Tab" || !box) return;
-  const list = Array.from(box.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+  const list = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
     (el) => !el.closest("[hidden],[inert]"),
   );
   if (!list.length) {
@@ -26,14 +25,15 @@ function trapTab(e: KeyboardEvent, box: HTMLElement | null): void {
     box.focus();
     return;
   }
-  const [first, last] = [list[0]!, list[list.length - 1]!];
+  const f = list[0]!;
+  const l = list[list.length - 1]!;
   const cur = document.activeElement;
-  if (e.shiftKey && (cur === first || cur === box || !box.contains(cur))) {
+  if (e.shiftKey && (cur === f || cur === box || !box.contains(cur))) {
     e.preventDefault();
-    last.focus();
-  } else if (!e.shiftKey && (cur === last || !box.contains(cur))) {
+    l.focus();
+  } else if (!e.shiftKey && (cur === l || !box.contains(cur))) {
     e.preventDefault();
-    first.focus();
+    f.focus();
   }
 }
 
@@ -51,19 +51,8 @@ export interface DrawerProps {
   children: ReactNode;
 }
 
-export function Drawer({
-  open,
-  onClose,
-  side = "right",
-  title,
-  id,
-  labelledBy,
-  "aria-label": ariaLabel,
-  docked = false,
-  className,
-  ref,
-  children,
-}: DrawerProps) {
+export function Drawer(props: DrawerProps) {
+  const { open, onClose, side = "right", title, id, docked = false } = props;
   const autoTitleId = useId();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -76,72 +65,55 @@ export function Drawer({
   useEffect(() => {
     if (panelRef.current) setInert(panelRef.current, !open);
     if (!open) return;
-    prevFocusRef.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    const cur = document.activeElement;
+    prevFocusRef.current = cur instanceof HTMLElement ? cur : null;
     panelRef.current?.focus();
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
-    if (docked) {
-      const onKey = (e: KeyboardEvent) => {
+    const inPanel = () =>
+      Boolean(panelRef.current?.contains(document.activeElement));
+    const inerted: HTMLElement[] = [];
+    const prevOverflow = document.body.style.overflow;
+    if (!docked) {
+      for (const el of rootRef.current?.parentElement?.children ?? []) {
         if (
-          e.key === "Escape" &&
-          panelRef.current?.contains(document.activeElement)
+          el !== rootRef.current &&
+          el instanceof HTMLElement &&
+          !el.hasAttribute("inert")
         ) {
+          setInert(el, true);
+          inerted.push(el);
+        }
+      }
+      document.body.style.overflow = "hidden";
+      if (!inPanel()) panelRef.current?.focus();
+    }
+    const onKey = (e: KeyboardEvent) => {
+      // Cross-origin LL-Lamb iframe keys never reach window; Close button & backdrop still work.
+      if (e.key === "Escape") {
+        if (!docked || inPanel()) {
           e.preventDefault();
           onCloseRef.current();
         }
-      };
-      window.addEventListener("keydown", onKey);
-      return () => {
-        window.removeEventListener("keydown", onKey);
-        if (
-          !openRef.current &&
-          panelRef.current?.contains(document.activeElement)
-        ) {
-          restoreFocus(prevFocusRef.current);
-          prevFocusRef.current = null;
-        }
-      };
-    }
-
-    const inerted: HTMLElement[] = [];
-    for (const el of Array.from(
-      rootRef.current?.parentElement?.children ?? [],
-    )) {
-      if (
-        el !== rootRef.current &&
-        el instanceof HTMLElement &&
-        !el.hasAttribute("inert")
-      ) {
-        setInert(el, true);
-        inerted.push(el);
-      }
-    }
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (e: KeyboardEvent) => {
-      // Key events inside the cross-origin LL-Lamb iframe never reach window; Close button and backdrop still dismiss.
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onCloseRef.current();
-      } else trapTab(e, panelRef.current);
+      } else if (!docked) trapTab(e, panelRef.current);
     };
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prevOverflow;
-      for (const el of inerted) setInert(el, false);
-      if (!openRef.current) {
+      if (!docked) {
+        document.body.style.overflow = prevOverflow;
+        for (const el of inerted) setInert(el, false);
+      }
+      if (!openRef.current && (!docked || inPanel())) {
         restoreFocus(prevFocusRef.current);
         prevFocusRef.current = null;
       }
     };
   }, [open, docked]);
 
+  const ariaLabel = props["aria-label"];
   const drawer = (
     <div
       ref={rootRef}
@@ -155,16 +127,18 @@ export function Drawer({
         {...(id ? { id } : {})}
         ref={(node) => {
           panelRef.current = node;
-          if (typeof ref === "function") ref(node);
-          else if (ref) ref.current = node;
+          if (typeof props.ref === "function") props.ref(node);
+          else if (props.ref) props.ref.current = node;
         }}
-        className={className ? `drawer-panel ${className}` : "drawer-panel"}
+        className={
+          props.className ? `drawer-panel ${props.className}` : "drawer-panel"
+        }
         role={docked ? undefined : "dialog"}
         aria-modal={!docked && open ? true : undefined}
         aria-hidden={open ? undefined : true}
         {...(ariaLabel
           ? { "aria-label": ariaLabel }
-          : { "aria-labelledby": labelledBy ?? autoTitleId })}
+          : { "aria-labelledby": props.labelledBy ?? autoTitleId })}
         inert={!open}
         tabIndex={-1}
       >
@@ -181,7 +155,7 @@ export function Drawer({
             <span aria-hidden="true">×</span>
           </button>
         </div>
-        <div className="drawer-body">{children}</div>
+        <div className="drawer-body">{props.children}</div>
       </aside>
     </div>
   );
