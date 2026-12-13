@@ -2119,15 +2119,10 @@ svg.line .dot {
   padding: 8px 14px;
 }
 
-.question-chips::-webkit-scrollbar {
-  display: none;
-}
-
 .question-chips {
   display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-wrap: wrap;
+  overflow-x: visible;
   flex-shrink: 0;
   gap: 8px;
   width: 100%;
@@ -2136,6 +2131,8 @@ svg.line .dot {
 
 .question-chips .btn {
   flex: 0 0 auto;
+  max-width: 100%;
+  white-space: normal;
   border: 1px solid var(--border-strong);
   border-radius: 999px;
   background: var(--surface);
