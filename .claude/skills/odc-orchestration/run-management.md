@@ -1,5 +1,8 @@
 # Run management
 
+The desktop tools named below depend on the operator's installation and may
+be missing.
+
 ## Track the run in the task list, grouped by Codex and Claude
 
 The task list the app shows under the orchestrator's latest message (the
@@ -93,11 +96,12 @@ session), skip this step.
   `codex exec`, which cannot ask the operator anything. Open the tab with
   `mcp__terminal__open_terminal_tab` (deferred: load it with `ToolSearch`), cd
   to the repo, and run `codex "<prompt>"`, which starts an interactive session
-  with that prompt. The prompt tells Codex to read, in order: root
-  `CLAUDE.md`, this skill, `memory/INDEX.md`, and the hand-off file by its
-  absolute path. It also tells Codex that writing the hand-off file (outside
-  the repo) and `git push` may need the operator's approval in Codex's
-  sandbox; the operator approves them in the tab.
+  with that prompt. Following the context protocol in root `CLAUDE.md`, the
+  prompt tells Codex to read `memory/INDEX.md` first, then the memory entry it
+  routes to, then this skill, and finally the hand-off file by its absolute
+  path. It also tells Codex that writing the hand-off file (outside the repo)
+  and `git push` may need the operator's approval in Codex's sandbox; the
+  operator approves them in the tab.
 - **Codex runs flat.** It does not start or talk to Claude lead sessions.
   Leads stopped in step 1 stay stopped; their state is in the hand-off, and
   the next Claude session resumes them.

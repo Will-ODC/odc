@@ -16,6 +16,9 @@ The orchestrator offers each lead with `spawn_task`; the operator starting it
 is the go-ahead. Each lead works in its own worktree. The two sessions talk with
 `SendMessage` (find the other with `ListAgents`).
 
+The desktop tools named on this page depend on the operator's installation
+and may be missing.
+
 ## The orchestrator, before offering leads
 
 1. **Fetch first.** `git fetch origin`, and branch every lead's worktree from

@@ -51,4 +51,5 @@ Draw every chart with `BarChart` or a chart component beside it. Restrict
 Recharts imports to those components. Map domain data to plain chart data in
 `flow/` (for example, `flow/results-chart.ts`). Use the `--chart-*` tokens and
 render a hidden data table for screen readers. Read the `dataviz` skill before
-adding a chart or a series colour.
+adding a chart or a series colour. `dataviz` depends on the operator's
+installation and may be missing.

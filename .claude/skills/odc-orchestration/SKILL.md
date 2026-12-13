@@ -84,10 +84,13 @@ looks like. Then:
 ## How every question is asked
 
 This covers every question that reaches the operator, from any session: the
-orchestrator, a lead, or a subagent's report passed up. No exceptions.
+orchestrator, a lead, or a subagent's report passed up. The exception is
+[`/poll`](../poll/SKILL.md), which keeps two to four choices and its chat
+fallback when no popup is available (operator, 2026-12-12: "Keep /poll's rule").
 
 - **One question per popup** (`AskUserQuestion`), one at a time; wait for the
-  answer before asking the next (operator, 2026-10-21).
+  answer before asking the next (operator, 2026-10-21). `AskUserQuestion`
+  depends on the operator's installation and may be missing.
 - **Short and plain.** One or two sentences of context, then the question.
   Plain words, no jargon, no analogies. Define a term before using it. Name a
   file or PR only when the answer depends on it.
@@ -140,7 +143,8 @@ branches, PRs and merging, `odc-pipeline` is the source; this file follows it.
 The "~half" rows split about 50/50 between Codex and Claude, shifted by
 usage (operator, 2026-11-14; see "The standing instruction"). Wherever a row
 names Codex, Antigravity (`agy`, Neon) may take the unit instead (operator,
-2026-12-06; see [Delegate CLIs](delegate-clis.md#use-antigravity-as-a-third-delegate)).
+2026-12-06, reinstated 2026-12-12; see
+[Delegate CLIs](delegate-clis.md#use-antigravity-as-a-third-delegate)).
 
 | Work                                                           | Model                            | Agent                                                                      |
 | -------------------------------------------------------------- | -------------------------------- | -------------------------------------------------------------------------- |
@@ -285,11 +289,11 @@ Check it with one command, which prints nothing when the orchestrator may merge:
   commit needs a fresh `odc-reviewer` on the new head. When the only new commit
   is a `master` merge whose conflict resolution changed no code or tests, a
   short review of `git diff <approved-sha> <head>` is enough;
-- for a **UI PR** — one that touches `apps/pulse-web/**`, `services/web/**`,
-  `docs/mockups/**`, or user-visible strings in `apps/pulse/**` — also an
-  APPROVE or APPROVE WITH NITS from a fresh `odc-ui-reviewer` (a senior UI and
-  design reviewer that checks the screens in the real browser) on the same
-  sha. Start it in a review worktree at the PR head, like `odc-reviewer`, and
+- for a **UI PR** — one that touches `apps/pulse-web/**`, `apps/poll-agent-web/**`,
+  `services/web/**`, `docs/mockups/**`, or user-visible strings in `apps/pulse/**`
+  — also an APPROVE or APPROVE WITH NITS from a fresh `odc-ui-reviewer` (a senior
+  UI and design reviewer that checks the screens in the real browser) on the
+  same sha. Start it in a review worktree at the PR head, like `odc-reviewer`, and
   tell it the worktree's absolute path. First put the main checkout at the PR
   head and serve it on the one 5173/8080 stack (committed `launch.json`
   entries); run UI reviews one at a time, and return the stack to `master`

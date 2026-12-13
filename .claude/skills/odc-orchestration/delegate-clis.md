@@ -61,11 +61,13 @@ Other Codex routes and fallbacks:
 ## Use Antigravity as a third delegate
 
 Google Antigravity (the `agy` CLI) is a delegate beside Codex (operator,
-2026-12-06): consider it for any unit the table routes to Codex, and share
-delegated work between Codex and Antigravity by the usage each has left. Like
-Codex, it has seen nothing of this run, so it can also give a second review.
+2026-12-06, reinstated 2026-12-12). Consider it for any unit the table routes to
+Codex, and share delegated work between Codex and Antigravity by the usage each
+has left. Like Codex, it has seen nothing of this run, so it can also give a
+second review.
 Its default model is Neon: pass `--model gemini-4-neon-high` unless the
-operator names another tier (`agy models` lists them).
+operator names another tier (`agy models` lists them). The model slug depends
+on the operator's installation and may be missing.
 
 Run it headless in its own worktree:
 `cd <worktree> && agy -p "<brief>" --model gemini-4-neon-high --sandbox --output-format json < /dev/null > <out>.json`

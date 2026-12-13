@@ -6,7 +6,8 @@ For review, a walk-through, or anything the operator will look at rather than
 open locally, publish it as an Artifact.
 
 - Load the `artifact-design` skill first — it governs the design pass; this
-  skill only says what content is allowed.
+  skill only says what content is allowed. `artifact-design` depends on the
+  operator's installation and may be missing.
 - Self-contained: inline the CSS and any script, embed assets. Google Fonts is
   the one external host that loads, which is how Inter gets in.
 - Theme-aware unless the design deliberately commits to one look, in which
@@ -16,6 +17,8 @@ open locally, publish it as an Artifact.
   of record stays in `docs/mockups/`.
 
 ## Showing work locally
+
+`preview_start` depends on the operator's installation and may be missing.
 
 Open a mockup in the browser pane with `preview_start` and a `url`, or serve
 the deck from the repo or worktree root and hand the operator the URL:

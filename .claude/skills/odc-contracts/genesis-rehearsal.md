@@ -1,9 +1,11 @@
 # Genesis rehearsal
 
 1. Build a throwaway chain against the draft contracts (one context).
-2. Export it. Verify it with a throwaway Go verifier built by
-   `odc-verifier-builder` from the drafts ALONE (fresh context).
-3. Run the tamper matrix — each case must yield INVALID at the right line:
+2. Export it. Verify it with both the Go and TypeScript verifiers, built
+   independently by `odc-verifier-builder` from the drafts ALONE (fresh context
+   for each verifier).
+3. Run the tamper matrix — each case must yield INVALID at the right line from
+   both verifiers:
    byte flip · line deletion · line reordering · truncation · duplicated seq ·
    wrong prev_hash · re-serialized-but-equivalent line · wrong `--head`.
 4. Every ambiguity either implementation hit becomes a spec edit; then the
