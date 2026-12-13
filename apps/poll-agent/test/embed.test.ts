@@ -463,6 +463,135 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
     }
   });
 
+  it("handles concurrent forceRefresh mints without letting a superseded mint overwrite or evict the replacement", async () => {
+    const deferreds: Array<(token: string) => void> = [];
+    let tokenMints = 0;
+
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/children")) {
+        return new Response(JSON.stringify({ id: "child_concurrent" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/auth/embed-token")) {
+        tokenMints += 1;
+        return new Promise<Response>((resolve) => {
+          deferreds.push((token: string) => {
+            resolve(
+              new Response(
+                JSON.stringify({
+                  embed_token: token,
+                  expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+                }),
+                {
+                  status: 200,
+                  headers: { "Content-Type": "application/json" },
+                },
+              ),
+            );
+          });
+        });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const embed = new LlLambEmbedService({
+      apiKey: "server-secret",
+      baseUrl: "https://ll.lambapi.com",
+      appOrigin: "https://ll-lamb.com",
+      childAllowance: 1.0,
+    });
+    const flush = () => new Promise<void>((r) => setImmediate(r));
+
+    // Case 1: superseded first mint settles BEFORE the forceRefresh replacement settles.
+    const origin = "http://127.0.0.1:5174";
+    const beforePlain1 = embed.mintBridgeToken({
+      voterId: "v-race-before",
+      allowedOrigin: origin,
+    });
+    const beforeRefresh = embed.mintBridgeToken({
+      voterId: "v-race-before",
+      allowedOrigin: origin,
+      forceRefresh: true,
+    });
+    const beforeJoiner = embed.mintBridgeToken({
+      voterId: "v-race-before",
+      allowedOrigin: origin,
+    });
+    await flush();
+    assert.equal(tokenMints, 2);
+    assert.equal(deferreds.length, 2);
+
+    // Resolve superseded first mint before replacement settles.
+    deferreds[0]!("tok_stale_before");
+    assert.equal((await beforePlain1).embedToken, "tok_stale_before");
+
+    // Another plain caller must still join the in-flight replacement (not trigger a 3rd mint or read stale cache).
+    const beforeJoiner2 = embed.mintBridgeToken({
+      voterId: "v-race-before",
+      allowedOrigin: origin,
+    });
+    await flush();
+    assert.equal(tokenMints, 2);
+
+    deferreds[1]!("tok_fresh_before");
+    const [rRefresh1, rJoin1, rJoin2] = await Promise.all([
+      beforeRefresh,
+      beforeJoiner,
+      beforeJoiner2,
+    ]);
+    assert.equal(rRefresh1.embedToken, "tok_fresh_before");
+    assert.equal(rJoin1.embedToken, "tok_fresh_before");
+    assert.equal(rJoin2.embedToken, "tok_fresh_before");
+
+    const cachedBefore = await embed.mintBridgeToken({
+      voterId: "v-race-before",
+      allowedOrigin: origin,
+    });
+    assert.equal(cachedBefore.embedToken, "tok_fresh_before");
+    assert.equal(tokenMints, 2);
+
+    // Case 2: superseded first mint settles AFTER the forceRefresh replacement settles.
+    const afterPlain1 = embed.mintBridgeToken({
+      voterId: "v-race-after",
+      allowedOrigin: origin,
+    });
+    const afterRefresh = embed.mintBridgeToken({
+      voterId: "v-race-after",
+      allowedOrigin: origin,
+      forceRefresh: true,
+    });
+    const afterJoiner = embed.mintBridgeToken({
+      voterId: "v-race-after",
+      allowedOrigin: origin,
+    });
+    await flush();
+    assert.equal(tokenMints, 4);
+    assert.equal(deferreds.length, 4);
+
+    // Resolve replacement first, then resolve the superseded first mint afterwards.
+    deferreds[3]!("tok_fresh_after");
+    const [rRefresh2, rJoinAfter] = await Promise.all([
+      afterRefresh,
+      afterJoiner,
+    ]);
+    assert.equal(rRefresh2.embedToken, "tok_fresh_after");
+    assert.equal(rJoinAfter.embedToken, "tok_fresh_after");
+
+    deferreds[2]!("tok_stale_after");
+    assert.equal((await afterPlain1).embedToken, "tok_stale_after");
+
+    // Cache must still serve the replacement token without re-minting.
+    const cachedAfter = await embed.mintBridgeToken({
+      voterId: "v-race-after",
+      allowedOrigin: origin,
+    });
+    assert.equal(cachedAfter.embedToken, "tok_fresh_after");
+    assert.equal(tokenMints, 4);
+  });
+
   it("returns 502 on upstream embed error and proxies /api/media/:fileId with nosniff + sandbox CSP", async () => {
     globalThis.fetch = (async () =>
       new Response("down", { status: 503 })) as typeof fetch;

@@ -260,6 +260,9 @@ export function App() {
   const embedInfoRef = useRef<EmbedTokenResponse | null>(embedInfo);
   embedInfoRef.current = embedInfo;
   const embedFetchRef = useRef<Promise<EmbedTokenResponse> | null>(null);
+  const embedAttemptRef = useRef(0);
+  const embedFailedTokenRef = useRef<string | null>(null);
+  const embedForceRefreshInFlightRef = useRef(false);
   const embedAuthRetriesRef = useRef(0);
   const resultsCacheRef = useRef<Map<string, PollResults>>(new Map());
   const commentsCacheRef = useRef<
@@ -396,14 +399,19 @@ export function App() {
         }
       }
       if (forceRefresh || !embedFetchRef.current) {
+        const attemptId = (embedAttemptRef.current += 1);
+        if (forceRefresh) {
+          embedForceRefreshInFlightRef.current = true;
+        }
         const pending = fetchEmbedToken(
           forceRefresh ? { refresh: true } : undefined,
         )
           .then((res) => {
-            if (embedFetchRef.current === pending) {
+            if (embedAttemptRef.current === attemptId) {
               embedInfoRef.current = res;
               setEmbedInfo(res);
               if (isEmbedTokenFresh(res)) {
+                embedFailedTokenRef.current = null;
                 writeCachedEmbedToken(res);
                 preloadOnStepSdk(res.appOrigin);
               }
@@ -412,7 +420,7 @@ export function App() {
           })
           .catch((): EmbedTokenResponse => {
             const fallback: EmbedTokenResponse = { enabled: false };
-            if (embedFetchRef.current === pending) {
+            if (embedAttemptRef.current === attemptId) {
               if (forceRefresh) {
                 embedInfoRef.current = null;
                 setEmbedInfo(null);
@@ -425,8 +433,9 @@ export function App() {
             return fallback;
           })
           .finally(() => {
-            if (embedFetchRef.current === pending) {
+            if (embedAttemptRef.current === attemptId) {
               embedFetchRef.current = null;
+              embedForceRefreshInFlightRef.current = false;
             }
           });
         embedFetchRef.current = pending;
@@ -441,21 +450,33 @@ export function App() {
     setEmbedAuthError(null);
   }, []);
 
-  const handleEmbedAuthError = useCallback(() => {
-    clearCachedEmbedToken();
-    embedInfoRef.current = null;
-    setEmbedInfo(null);
-    if (embedAuthRetriesRef.current < MAX_EMBED_AUTH_RETRIES) {
-      embedAuthRetriesRef.current += 1;
-      setEmbedAuthError(null);
-      void ensureEmbedToken({ forceRefresh: true });
-      return;
-    }
-    setEmbedAuthError("Could not reconnect to the AI assistant.");
-  }, [ensureEmbedToken]);
+  const handleEmbedAuthError = useCallback(
+    (failedToken: string) => {
+      if (
+        embedForceRefreshInFlightRef.current ||
+        embedFailedTokenRef.current === failedToken ||
+        embedInfoRef.current?.embedToken !== failedToken
+      ) {
+        return;
+      }
+      embedFailedTokenRef.current = failedToken;
+      clearCachedEmbedToken();
+      embedInfoRef.current = null;
+      setEmbedInfo(null);
+      if (embedAuthRetriesRef.current < MAX_EMBED_AUTH_RETRIES) {
+        embedAuthRetriesRef.current += 1;
+        setEmbedAuthError(null);
+        void ensureEmbedToken({ forceRefresh: true });
+        return;
+      }
+      setEmbedAuthError("Could not reconnect to the AI assistant.");
+    },
+    [ensureEmbedToken],
+  );
 
   const handleRetryEmbed = useCallback(() => {
     embedAuthRetriesRef.current = 0;
+    embedFailedTokenRef.current = null;
     setEmbedAuthError(null);
     void ensureEmbedToken({ forceRefresh: true });
   }, [ensureEmbedToken]);
@@ -1262,7 +1283,11 @@ export function App() {
                     cards={cardContent}
                     isFirstVisit={isFirstVisit}
                     onReady={handleEmbedReady}
-                    onAuthError={handleEmbedAuthError}
+                    onAuthError={() => {
+                      if (embedInfo.embedToken) {
+                        handleEmbedAuthError(embedInfo.embedToken);
+                      }
+                    }}
                     onSelectOption={handleSelectTrending}
                     onProposeBallot={handleBridgeProposeBallot}
                     onGetResults={handleGetResults}

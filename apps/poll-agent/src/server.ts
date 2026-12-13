@@ -199,8 +199,10 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         });
         return { enabled: true, ...minted };
       } catch (err) {
-        const detail = err instanceof Error ? err.message : "unknown error";
-        console.error(`[poll-agent] embed token mint failed: ${detail}`);
+        const statusMatch =
+          err instanceof Error ? /\((\d{3})\)/.exec(err.message) : null;
+        const suffix = statusMatch ? ` (upstream HTTP ${statusMatch[1]})` : "";
+        console.error(`[poll-agent] embed token mint failed${suffix}`);
         return reply
           .code(502)
           .send({ error: "Could not initialize embedded LL-Lamb chat" });

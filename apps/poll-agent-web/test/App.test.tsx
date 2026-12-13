@@ -2284,6 +2284,7 @@ describe("Poll Agent Web UI", () => {
       })),
     );
     const tokenUrls: string[] = [];
+    const submittedBallots: Array<{ pairs: VotePair[] }> = [];
     let tokenSeq = 0;
     const latestHandlers: {
       ready?: () => void;
@@ -2313,6 +2314,34 @@ describe("Poll Agent Web UI", () => {
         if (url.endsWith("/sessions") && init?.method === "POST") {
           return jsonResponse({ session: makeSession() }, 201);
         }
+        if (url === "/api/sessions/sess-1/ballot" && init?.method === "POST") {
+          const ballot = JSON.parse(String(init.body)) as { pairs: VotePair[] };
+          submittedBallots.push(ballot);
+          return jsonResponse({
+            session: makeSession({
+              state: "recorded",
+              recordedOptionId: ballot.pairs[0]?.optionId ?? null,
+              recordedBallot: ballot.pairs,
+            }),
+            results: {
+              totalVotes: 4,
+              counts: [
+                {
+                  optionId: "lighting",
+                  label: "Night trail lighting",
+                  count: 3,
+                  share: 0.75,
+                },
+                {
+                  optionId: "dog-park",
+                  label: "Fenced dog park",
+                  count: 1,
+                  share: 0.25,
+                },
+              ],
+            },
+          });
+        }
         if (url.startsWith("/api/embed/token") && init?.method === "POST") {
           tokenUrls.push(url);
           tokenSeq += 1;
@@ -2339,9 +2368,11 @@ describe("Poll Agent Web UI", () => {
     });
     expect(tokenUrls).toEqual(["/api/embed/token"]);
 
-    // Automatic retry #1 -> calls ?refresh=1.
+    // Duplicate onAuthError callbacks from the same iframe before teardown consume only 1 retry slot.
     await act(async () => {
-      latestHandlers.error?.({ message: "401 unauthorized token" });
+      const staleError = latestHandlers.error;
+      staleError?.({ message: "401 unauthorized token" });
+      staleError?.({ message: "401 unauthorized token" });
     });
     await within(aiPanel).findByRole("region", {
       name: "LL-Lamb embedded poll chat",
@@ -2364,7 +2395,7 @@ describe("Poll Agent Web UI", () => {
       "/api/embed/token?refresh=1",
     ]);
 
-    // 3rd auth error hits the retry cap: stops auto-retrying, shows error notice + Retry, keeps poll card usable.
+    // 3rd auth error hits the retry cap: stops auto-retrying, shows error notice + Retry.
     await act(async () => {
       latestHandlers.error?.({ message: "401 unauthorized" });
     });
@@ -2373,9 +2404,22 @@ describe("Poll Agent Web UI", () => {
       "Could not reconnect to the AI assistant.",
     );
     expect(tokenUrls).toHaveLength(3);
-    expect(questionCard()).toBeTruthy();
 
-    // Manual Retry resets the counter and calls ?refresh=1.
+    // Q-021: While the terminal embed retry alert is visible, native voting on the poll card still succeeds.
+    const card = questionCard();
+    await user.click(
+      within(card).getByRole("button", { name: /Night trail lighting/i }),
+    );
+    await waitFor(() => {
+      expect(submittedBallots).toEqual([
+        { pairs: [{ optionId: "lighting", value: 1 }] },
+      ]);
+    });
+    expect(within(aiPanel).getByRole("alert").textContent).toContain(
+      "Could not reconnect to the AI assistant.",
+    );
+
+    // Reset check (a): Manual Retry resets the retry budget even before ready fires.
     await user.click(within(alert).getByRole("button", { name: "Retry" }));
     await within(aiPanel).findByRole("region", {
       name: "LL-Lamb embedded poll chat",
@@ -2383,9 +2427,12 @@ describe("Poll Agent Web UI", () => {
     expect(tokenUrls).toHaveLength(4);
     expect(tokenUrls[3]).toBe("/api/embed/token?refresh=1");
 
-    // Reporting ready resets the retry counter so a later auth error can auto-retry again.
+    // Two fresh automatic retries succeed without ready firing first.
     await act(async () => {
-      latestHandlers.ready?.();
+      latestHandlers.error?.({ message: "401 unauthorized" });
+    });
+    await within(aiPanel).findByRole("region", {
+      name: "LL-Lamb embedded poll chat",
     });
     await act(async () => {
       latestHandlers.error?.({ message: "token expired" });
@@ -2393,7 +2440,61 @@ describe("Poll Agent Web UI", () => {
     await within(aiPanel).findByRole("region", {
       name: "LL-Lamb embedded poll chat",
     });
-    expect(tokenUrls).toHaveLength(5);
-    expect(tokenUrls[4]).toBe("/api/embed/token?refresh=1");
+    expect(tokenUrls).toHaveLength(6);
+
+    // 3rd auth error hits the cap again.
+    await act(async () => {
+      latestHandlers.error?.({ message: "401 unauthorized" });
+    });
+    const alert2 = await within(aiPanel).findByRole("alert");
+    expect(alert2.textContent).toContain(
+      "Could not reconnect to the AI assistant.",
+    );
+    expect(tokenUrls).toHaveLength(6);
+
+    // Reset check (b): ready firing after an automatic retry resets the budget so 2 more automatic retries are allowed.
+    await user.click(within(alert2).getByRole("button", { name: "Retry" }));
+    await within(aiPanel).findByRole("region", {
+      name: "LL-Lamb embedded poll chat",
+    });
+    expect(tokenUrls).toHaveLength(7);
+
+    // Consume 1 automatic retry, then report ready to reset the budget back to 0.
+    await act(async () => {
+      latestHandlers.error?.({ message: "token expired" });
+    });
+    await within(aiPanel).findByRole("region", {
+      name: "LL-Lamb embedded poll chat",
+    });
+    expect(tokenUrls).toHaveLength(8);
+
+    await act(async () => {
+      latestHandlers.ready?.();
+    });
+
+    // Two more automatic retries must now be allowed before hitting the cap.
+    await act(async () => {
+      latestHandlers.error?.({ message: "token expired" });
+    });
+    await within(aiPanel).findByRole("region", {
+      name: "LL-Lamb embedded poll chat",
+    });
+    await act(async () => {
+      latestHandlers.error?.({ message: "401 unauthorized" });
+    });
+    await within(aiPanel).findByRole("region", {
+      name: "LL-Lamb embedded poll chat",
+    });
+    expect(tokenUrls).toHaveLength(10);
+    expect(tokenUrls[8]).toBe("/api/embed/token?refresh=1");
+    expect(tokenUrls[9]).toBe("/api/embed/token?refresh=1");
+
+    await act(async () => {
+      latestHandlers.error?.({ message: "401 unauthorized" });
+    });
+    expect((await within(aiPanel).findByRole("alert")).textContent).toContain(
+      "Could not reconnect to the AI assistant.",
+    );
+    expect(tokenUrls).toHaveLength(10);
   });
 });
