@@ -94,6 +94,33 @@ out-of-order migrations. For an upgrade, stop all old API instances before
 starting the new version; do not use a rolling API deployment that overlaps old
 and new code.
 
+### Migration 023 preflight
+
+Before upgrading an existing Pulse database to migration 023, run this
+read-only query in the Pulse schema. Both counts must be zero.
+
+```sql
+select
+  (select count(*) from vote v
+   where v.voter_id like 'pv:%'
+     and not exists (select 1 from public_vote pv where pv.vote_id = v.id)
+  ) as votes_without_link,
+  (select count(*) from public_vote pv
+   where not exists (select 1 from vote v where v.id = pv.vote_id)
+  ) as links_without_vote;
+```
+
+If either count is positive, stop and resolve the discrepancy with the
+operator before proceeding. The migration repeats the check under lock and
+rolls back on a mismatch. Take a backup and time the upgrade on a
+representative copy of the database. Use that timing to schedule a maintenance
+window. The access-exclusive locks on `vote` and `public_vote` block voting
+and ballot, results, vote history and public-vote reads through the backfill,
+index build and constraint validation.
+
+After startup, verify that public votes can be cast, listed, changed and
+removed. Verify that anonymous voting and results still work.
+
 ### Sign-in link retention
 
 `pending_claim` rows are deleted when redeemed. An expired, unused row is
