@@ -122,24 +122,43 @@ describe("InMemoryPollStore", () => {
     assert.equal(session.messages[0]?.role, "assistant");
   });
 
-  it("records one vote per voter per poll, replaces prior vote, and discards transcript", () => {
+  it("shows only the saved choice when the voter did not chat", () => {
     const store = new InMemoryPollStore();
-    const first = store.createSession("park-upgrade", "voter-1");
-    assert.ok(first);
-    first.messages.push({
+    const session = store.createSession("park-upgrade", "voter-1");
+    assert.ok(session);
+
+    const recorded = store.recordVote(session.id, "playground");
+    assert.equal(recorded.messages.length, 1);
+    assert.equal(recorded.messages[0]?.role, "assistant");
+    assert.equal(recorded.messages[0]?.content, "Saved: New kids playground.");
+  });
+
+  it("shows a privacy notice and discards the transcript when the voter chatted", () => {
+    const store = new InMemoryPollStore();
+    const session = store.createSession("park-upgrade", "voter-1");
+    assert.ok(session);
+    session.messages.push({
       role: "user",
       content: "My kids love swings and need a better playground.",
       createdAt: new Date().toISOString(),
     });
 
+    const recorded = store.recordVote(session.id, "playground");
+    assert.equal(recorded.messages.length, 1);
+    assert.equal(recorded.messages[0]?.role, "assistant");
+    assert.equal(
+      recorded.messages[0]?.content,
+      "Saved: New kids playground. Your chat messages were cleared for privacy.",
+    );
+  });
+
+  it("records one vote per voter per poll and replaces the prior vote", () => {
+    const store = new InMemoryPollStore();
+    const first = store.createSession("park-upgrade", "voter-1");
+    assert.ok(first);
     const recorded = store.recordVote(first.id, "playground");
     assert.equal(recorded.state, "recorded");
     assert.equal(recorded.recordedOptionId, "playground");
-    assert.equal(recorded.messages.length, 1);
-    assert.equal(
-      recorded.messages[0]?.content,
-      "Saved: New kids playground. Your chat text was deleted.",
-    );
 
     // Same voter starts a new chat and changes vote to lighting.
     const second = store.createSession("park-upgrade", "voter-1");

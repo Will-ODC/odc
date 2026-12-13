@@ -6,6 +6,10 @@ Base URL in local dev: `http://localhost:8081` (proxied from
 Voter sessions use an HttpOnly `poll_voter_id` cookie assigned on session
 creation. Token/cost usage is tracked server-side only (`Q-004`).
 
+When a vote is recorded, the session transcript is replaced with a single
+assistant message (`Q-015`). It says `Saved: <labels>.` and adds `Your chat
+messages were cleared for privacy.` if the transcript contained a user message.
+
 ## Live endpoints
 
 ### `GET /api/health`
