@@ -100,10 +100,7 @@ function getOrAssignVoterId(
   issuedVoterIds: Set<string>,
 ): string {
   const existing = readCallerVoterId(req, allowHeaderVoterId);
-  if (existing) {
-    issuedVoterIds.add(existing);
-    return existing;
-  }
+  if (existing) return existing;
 
   const fresh = randomUUID();
   issuedVoterIds.add(fresh);

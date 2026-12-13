@@ -108,7 +108,10 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
   const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
   if (!res.ok) {
-    throw new Error(data.error ?? `Request failed (${res.status})`);
+    throw Object.assign(
+      new Error(data.error ?? `Request failed (${res.status})`),
+      { status: res.status },
+    );
   }
   return data;
 }
@@ -146,13 +149,19 @@ export interface EmbedTokenResponse {
   mode?: "bridge";
 }
 
-export function fetchEmbedToken(options?: {
+export async function fetchEmbedToken(options?: {
   refresh?: boolean;
 }): Promise<EmbedTokenResponse> {
-  const url = options?.refresh
-    ? "/api/embed/token?refresh=1"
-    : "/api/embed/token";
-  return requestJson(url, { method: "POST" });
+  if (options?.refresh) {
+    try {
+      return await requestJson("/api/embed/token?refresh=1", {
+        method: "POST",
+      });
+    } catch (err) {
+      if ((err as { status?: number })?.status !== 403) throw err;
+    }
+  }
+  return requestJson("/api/embed/token", { method: "POST" });
 }
 
 export function addPollOption(

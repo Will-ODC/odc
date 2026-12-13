@@ -416,6 +416,12 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
       assert.deepEqual(noCookieRefresh.json(), {
         error: "Voter session required to refresh embed token",
       });
+      const forgedSession = await app.inject({
+        method: "POST",
+        url: "/api/polls/park-upgrade/sessions",
+        headers: { cookie: "poll_voter_id=forged-id" },
+      });
+      assert.equal(forgedSession.statusCode, 201);
       const forgedRefresh = await app.inject({
         method: "POST",
         url: "/api/embed/token?refresh=1",

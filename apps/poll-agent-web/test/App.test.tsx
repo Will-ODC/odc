@@ -9,6 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
+import { fetchEmbedToken } from "../src/api.js";
 import type { PollResults, VotePair } from "../src/api.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -2507,5 +2508,24 @@ describe("Poll Agent Web UI", () => {
       "Could not reconnect to the AI assistant.",
     );
     expect(tokenUrls).toHaveLength(10);
+  });
+
+  it("falls back once to /api/embed/token on 403 only", async () => {
+    const urls: string[] = [];
+    let code = 403;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const u = String(input);
+      urls.push(u);
+      return u.includes("refresh=1")
+        ? jsonResponse({ error: "rejected" }, code)
+        : jsonResponse({ enabled: true, embedToken: "tok_ok" });
+    });
+    expect((await fetchEmbedToken({ refresh: true })).embedToken).toBe(
+      "tok_ok",
+    );
+    expect(urls).toEqual(["/api/embed/token?refresh=1", "/api/embed/token"]);
+    code = 429;
+    await expect(fetchEmbedToken({ refresh: true })).rejects.toThrow();
+    expect(urls).toHaveLength(3);
   });
 });
