@@ -235,16 +235,12 @@ describe("MockLlmAdapter", () => {
     });
 
     assert.equal(result.proposal?.optionId, "lighting");
-    assert.ok(
-      result.reply.endsWith(
-        "Tap Lock it in on the card above if that's right.",
-      ),
-    );
+    assert.ok(result.reply.endsWith("Tap it on the card above to vote."));
     assert.ok(result.usage.inputTokens > 0);
     assert.ok(result.usage.outputTokens > 0);
   });
 
-  it("directs the voter to lock in a proposed new option on the card", async () => {
+  it("tells single-poll voters to tap the new option", async () => {
     const store = new InMemoryPollStore();
     const poll = store.getPoll("park-upgrade");
     assert.ok(poll);
@@ -256,11 +252,28 @@ describe("MockLlmAdapter", () => {
     });
     assert.equal(result.proposal?.newOptionLabel, "Pickleball courts");
     assert.ok(
-      result.reply.endsWith(
-        "Tap Lock it in on the card above to add it and vote.",
-      ),
+      result.reply.endsWith("Tap it on the card above to add it and vote."),
     );
   });
+
+  for (const method of ["approval", "ranked", "score"] as const) {
+    it(`tells ${method} voters to Confirm both suggestions`, async () => {
+      const poll = new InMemoryPollStore().getPoll("park-upgrade");
+      assert.ok(poll);
+      const adapter = new MockLlmAdapter();
+      for (const content of [
+        "The trail needs lighting.",
+        "Add pickleball courts.",
+      ]) {
+        const result = await adapter.categorizeTurn({
+          poll: { ...poll, method },
+          messages: [{ role: "user", content, createdAt: "" }],
+        });
+        assert.ok(result.proposal);
+        assert.ok(result.reply.endsWith("then tap Confirm on the card above."));
+      }
+    });
+  }
 
   it("asks a follow-up instead of guessing on unclear input", async () => {
     const store = new InMemoryPollStore();

@@ -263,8 +263,7 @@ export function App() {
   const [revealReply, setRevealReply] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
 
-  // Scroll to the inline Question card and move focus to it. Nothing is
-  // saved until the voter taps Lock it in (ADR-0036).
+  // Scroll to the inline Question card and move focus to it.
   const focusQuestion = useCallback(() => {
     setFeedDrawerOpen(false);
     setQuestionFocus((n) => n + 1);
@@ -1074,7 +1073,8 @@ export function App() {
               suggestedOption={suggestedOption}
               focusRequest={questionFocus}
               busy={busy}
-              onLockIn={handleSubmitBallot}
+              onSaveVote={handleSubmitBallot}
+              onClearDraft={() => setDraftBallot(null)}
               onAddOption={handleAddOption}
             />
             {article && <ArticleCard key={article.id} article={article} />}

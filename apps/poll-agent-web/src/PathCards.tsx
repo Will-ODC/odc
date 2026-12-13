@@ -11,7 +11,12 @@ export function FoldedPoll({
   onOpen: () => void;
 }) {
   return (
-    <button type="button" className="folded-poll" onClick={onOpen}>
+    <button
+      type="button"
+      className="folded-poll"
+      aria-label={`${title}, ${answer}, Change`}
+      onClick={onOpen}
+    >
       <span className="folded-check" aria-hidden="true">
         <svg viewBox="0 0 12 12" width="12" height="12">
           <path d="M2.5 6.5l2.5 2.5 4.5-5" />
@@ -19,6 +24,7 @@ export function FoldedPoll({
       </span>
       <span className="folded-title">{title}</span>
       <span className="folded-answer">{answer}</span>
+      <span className="folded-change">Change</span>
     </button>
   );
 }

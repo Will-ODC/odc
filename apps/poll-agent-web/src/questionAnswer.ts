@@ -132,16 +132,16 @@ export function draftForOption(
     : [{ optionId, value: 1 }];
 }
 
-/** One short instruction above the answers, or null when none is needed. */
+/** One short instruction above the answers. */
 export function methodHint(
   method: VotingMethodName,
   params: MethodParams | undefined,
   prompt: string,
-): string | null {
+): string {
   const [min, max] = scoreRange(params);
   switch (method) {
     case "single":
-      return null;
+      return "Tap an answer to vote.";
     case "approval":
       return params?.maxSelections !== undefined
         ? `Tap up to ${params.maxSelections}.`
@@ -156,7 +156,7 @@ export function methodHint(
   }
 }
 
-/** Why "Lock it in" is disabled, or null when the answer can be saved. */
+/** Why Confirm is disabled, or null when the answer can be saved. */
 export function answerProblem(
   method: VotingMethodName,
   answer: Answer,
@@ -165,23 +165,31 @@ export function answerProblem(
   if (method === "score") {
     return Object.keys(answer.scores).length > 0
       ? null
-      : "Rate at least one to lock it in.";
+      : "Rate at least one to confirm.";
   }
-  return answer.picked.length > 0 ? null : "Pick an answer to lock it in.";
+  return answer.picked.length > 0 ? null : "Pick an answer to confirm.";
 }
 
-/** The status line beside "Lock it in" once the answer can be saved. */
+/** The status line once the answer can be saved. */
 export function answerStatus(
   method: VotingMethodName,
   answer: Answer,
   labelOf: (optionId: string) => string,
   total: number,
-): string {
+  savedOptionId: string | undefined,
+): string | null {
+  if (method === "single") {
+    const [picked] = answer.picked;
+    if (!picked) return null;
+    if (picked !== savedOptionId) return `Tap ${labelOf(picked)} to vote.`;
+    return isUnsure(answer)
+      ? "Not sure — that's fine."
+      : `You picked ${labelOf(picked)}.`;
+  }
   if (isUnsure(answer)) return "Not sure — that's fine.";
   if (method === "score") {
     return `${Object.keys(answer.scores).length} of ${total} rated.`;
   }
-  if (method === "single") return `You picked ${labelOf(answer.picked[0]!)}.`;
   return `${answer.picked.length} picked.`;
 }
 

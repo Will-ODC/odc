@@ -40,14 +40,15 @@ export interface PollCardProps {
   results: PollResults | null;
   /** Lines from `GET /api/polls/:id/cards`; null while loading or on error. */
   copy: CardCopy | null;
-  /** Pairs suggested by the chat or the agent; the voter still taps Lock it in. */
+  /** Pairs suggested by the chat or the agent for the voter to review. */
   draftPairs: VotePair[] | null;
   /** A new answer suggested by the chat, pre-filled in the add row. */
   suggestedOption: { label: string; summary?: string } | null;
   /** Bump to scroll to the card and move focus to it. */
   focusRequest: number;
   busy: boolean;
-  onLockIn: (pairs: VotePair[]) => Promise<SaveOutcome>;
+  onSaveVote: (pairs: VotePair[]) => Promise<SaveOutcome>;
+  onClearDraft: () => void;
   onAddOption: (label: string, summary?: string) => Promise<AddOutcome>;
 }
 
@@ -58,9 +59,8 @@ const CHECK = (
 );
 
 /**
- * The inline poll card: big tappable answers, one "Lock it in" press that
- * saves the ballot (the voter's tap is the confirmation, ADR-0036), then the
- * results on the same card.
+ * The inline poll card saves on a tile tap for single picks and on Confirm
+ * for other methods. Chat suggestions only fill the draft (ADR-0036).
  */
 export function PollCard({
   poll,
@@ -72,7 +72,8 @@ export function PollCard({
   suggestedOption,
   focusRequest,
   busy,
-  onLockIn,
+  onSaveVote,
+  onClearDraft,
   onAddOption,
 }: PollCardProps) {
   const method: VotingMethodName = poll.method ?? "single";
@@ -88,6 +89,7 @@ export function PollCard({
   const [editing, setEditing] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const [saving, setSaving] = useState(false);
+  const saveInFlight = useRef(false);
   const [limitNote, setLimitNote] = useState<string | null>(null);
   const [focusNext, setFocusNext] = useState<string | null>(null);
 
@@ -138,7 +140,8 @@ export function PollCard({
   const shownResults = results?.pollId === poll.id ? results : null;
   const choices = poll.themes.filter((t) => t.optionId !== UNSURE_ID);
   const unsure = poll.themes.find((t) => t.optionId === UNSURE_ID);
-  const problem = session ? answerProblem(method, answer) : null;
+  const problem =
+    session && method !== "single" ? answerProblem(method, answer) : null;
   const status = !session
     ? "Getting the question ready…"
     : saving
@@ -150,26 +153,45 @@ export function PollCard({
           answer,
           (id) => poll.themes.find((t) => t.optionId === id)?.label ?? id,
           choices.length,
+          ballot[0]?.optionId,
         ));
-  const fromSuggestion = editing && (draftPairs?.length ?? 0) > 0;
+  const fromSuggestion =
+    editing &&
+    (draftPairs?.length ?? 0) > 0 &&
+    (method !== "single" || draftPairs?.[0]?.optionId === answer.picked[0]);
   const hint = methodHint(method, params, poll.prompt);
-  const describedBy =
-    [hint && `${ids}-hint`, fromSuggestion && `${ids}-note`]
-      .filter(Boolean)
-      .join(" ") || undefined;
-  const controlsDisabled = busy || !session;
+  const describedBy = fromSuggestion
+    ? `${ids}-hint ${ids}-note`
+    : `${ids}-hint`;
+  const controlsDisabled = busy || saving || !session;
   const total = shownResults?.totalVotes ?? poll.totalVotes ?? 0;
 
-  async function lockIn() {
-    if (problem || busy || !session) return;
+  async function saveVote(pairs: VotePair[]) {
+    if (controlsDisabled || saveInFlight.current) return;
     setSaveError(false);
+    const singleOption = method === "single" ? pairs[0]?.optionId : undefined;
+    if (singleOption !== undefined) {
+      setAnswer({ ...EMPTY_ANSWER, picked: [singleOption] });
+      if (savedBallot?.[0]?.optionId === singleOption) {
+        onClearDraft();
+        setEditing(false);
+        sectionRef.current?.focus();
+        return;
+      }
+    }
+    saveInFlight.current = true;
     setSaving(true);
-    const outcome = await onLockIn(pairsFromAnswer(method, answer, params));
+    const outcome = await onSaveVote(pairs);
+    saveInFlight.current = false;
     setSaving(false);
     if (outcome.ok) {
       setEditing(false);
       sectionRef.current?.focus();
     } else {
+      if (singleOption !== undefined) {
+        setAnswer(EMPTY_ANSWER);
+        setFocusNext(singleOption);
+      }
       setSaveError(true);
     }
   }
@@ -185,6 +207,10 @@ export function PollCard({
   }
 
   function tapTile(optionId: string) {
+    if (method === "single") {
+      void saveVote([{ optionId, value: 1 }]);
+      return;
+    }
     const sure = answer.picked.filter((id) => id !== UNSURE_ID);
     const atLimit =
       method === "approval" &&
@@ -214,11 +240,9 @@ export function PollCard({
     const ranked = method === "ranked" && !isOther;
     const next = answer.picked.filter((id) => id !== UNSURE_ID).length + 1;
     const a11y =
-      method === "single"
-        ? { role: "radio", "aria-checked": on }
-        : method === "ranked"
-          ? { "aria-pressed": on }
-          : { role: "checkbox", "aria-checked": on };
+      method === "single" || method === "ranked"
+        ? { "aria-pressed": on }
+        : { role: "checkbox", "aria-checked": on };
     const sub = isOther
       ? "Picking this clears the others."
       : ranked
@@ -344,20 +368,18 @@ export function PollCard({
         </>
       ) : (
         <>
-          {hint && (
-            <p id={`${ids}-hint`} className="pc-note">
-              {hint}
-            </p>
-          )}
+          <p id={`${ids}-hint`} className="pc-note">
+            {hint}
+          </p>
           {fromSuggestion && (
             <p id={`${ids}-note`} className="pc-note">
-              We filled this in from the chat. Change anything, then tap Lock it
-              in.
+              We filled this in from the chat.
+              {method !== "single" && " Change anything, then tap Confirm."}
             </p>
           )}
           <div
             className={`pc-answers${method === "score" ? " scores" : ""}`}
-            role={method === "single" ? "radiogroup" : "group"}
+            role="group"
             aria-labelledby={`${ids}-q`}
             aria-describedby={describedBy}
           >
@@ -382,19 +404,25 @@ export function PollCard({
 
           {saveError && (
             <p className="pc-error" role="alert">
-              Your vote didn&apos;t save. Check your connection and tap Lock it
-              in again.
+              Your vote didn&apos;t save. Check your connection and{" "}
+              {method === "single"
+                ? "tap an answer again."
+                : "tap Confirm again."}
             </p>
           )}
-          <button
-            type="button"
-            className="pc-lock"
-            disabled={controlsDisabled || problem !== null}
-            aria-describedby={`${ids}-why`}
-            onClick={() => void lockIn()}
-          >
-            Lock it in
-          </button>
+          {method !== "single" && (
+            <button
+              type="button"
+              className="pc-lock"
+              disabled={controlsDisabled || problem !== null}
+              aria-describedby={`${ids}-why`}
+              onClick={() =>
+                void saveVote(pairsFromAnswer(method, answer, params))
+              }
+            >
+              Confirm
+            </button>
+          )}
           <p id={`${ids}-why`} className="pc-status" aria-live="polite">
             {status}
           </p>
