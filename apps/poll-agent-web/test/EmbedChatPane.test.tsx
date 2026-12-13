@@ -1,5 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PollComment, PollResults, PollSummary } from "../src/api.js";
 import { EmbedChatPane } from "../src/EmbedChatPane.js";
@@ -46,6 +45,7 @@ const POLL_B: PollSummary = {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
   window.sessionStorage.clear();
   delete window.OnStep;
 });
@@ -115,7 +115,7 @@ describe("EmbedChatPane & pollReferences", () => {
     );
   });
 
-  it("persists one iframe across poll switches, filters cross-poll snapshots, sanitizes prompt data, and only sends a message when asked", async () => {
+  it("persists one iframe across poll switches, filters cross-poll snapshots, sanitizes prompt data, and sends the matching poll briefing", async () => {
     const sdk = installMockOnStep();
     const onAuthError = vi.fn();
     const resultsA: PollResults = {
@@ -140,7 +140,6 @@ describe("EmbedChatPane & pollReferences", () => {
       },
     ];
 
-    const user = userEvent.setup();
     const { container, rerender } = render(
       <EmbedChatPane
         poll={POLL_A}
@@ -169,9 +168,13 @@ describe("EmbedChatPane & pollReferences", () => {
     const frame = clip.querySelector(".embed-frame-host")!;
     expect(frame).toBeTruthy();
     expect(sdk.sentMessages).toEqual([]);
-    expect(
-      screen.getByRole("button", { name: "What are neighbors saying?" }),
-    ).toHaveProperty("disabled", false);
+    const opened = (key: string, info: object) =>
+      act(() => sdk.emit("sessionOpened", { scope_key: key, ...info }));
+    opened("welcome:park-upgrade", { has_messages: false });
+    opened("welcome:park-upgrade", { has_messages: false });
+    expect(sdk.sentMessages).toEqual([expect.stringContaining(POLL_A.title)]);
+    expect(prompt).toContain("two short sentences");
+    expect(prompt).toContain("poll card to the left");
 
     // Switch to POLL_B while stale POLL_A results/comments are still passed:
     // iframe is NOT destroyed/re-embedded, and POLL_A results/comments must NOT leak into POLL_B.
@@ -201,130 +204,108 @@ describe("EmbedChatPane & pollReferences", () => {
       topComments: [],
     });
 
-    expect(sdk.sentMessages).toHaveLength(0);
-    await user.click(
-      screen.getByRole("button", { name: "What are neighbors saying?" }),
-    );
-    expect(sdk.sentMessages).toEqual(["What are neighbors saying?"]);
-    expect(
-      screen.queryByRole("button", { name: "What are neighbors saying?" }),
-    ).toBeNull();
+    expect(container.querySelector(".embed-frame-host")).toBe(frame);
+    expect(container.querySelector(".question-chips")).toBeNull();
+    opened("welcome:park-upgrade", { has_messages: false });
+    expect(sdk.sentMessages).toHaveLength(1);
+    opened("poll:transit-priority", { message_count: 0 });
+    expect(sdk.sentMessages).toEqual([
+      expect.stringContaining(POLL_A.title),
+      expect.stringContaining(POLL_B.title),
+    ]);
+    expect(promptB).not.toContain("two short sentences");
 
     // Non-auth error does NOT trigger onAuthError; auth/token error DOES.
-    sdk.emit("error", { message: "Temporary network hiccup" });
+    act(() => sdk.emit("error", { message: "Temporary network hiccup" }));
     expect(onAuthError).not.toHaveBeenCalled();
-    sdk.emit("error", { message: "Embed token expired (401)" });
+    act(() => sdk.emit("error", { message: "Embed token expired (401)" }));
     expect(onAuthError).toHaveBeenCalledTimes(1);
   });
 
-  it("hides suggested chips when a run starts in this poll's session, not a previous poll's", async () => {
+  const pane = (poll: PollSummary, isFirstVisit = false) => (
+    <EmbedChatPane
+      poll={poll}
+      embedToken="tok_1"
+      appOrigin="https://ll-lamb.com"
+      isFirstVisit={isFirstVisit}
+      onSelectOption={async () => ({ ok: true })}
+      onAddAndSelectOption={async () => ({ ok: true })}
+    />
+  );
+
+  it("skips a preloaded welcome key but preloads the returning session for that poll", async () => {
     const sdk = installMockOnStep();
-    const pane = (poll: PollSummary) => (
-      <EmbedChatPane
-        poll={poll}
-        embedToken="tok_1"
-        appOrigin="https://ll-lamb.com"
-        onSelectOption={async () => ({ ok: true })}
-        onAddAndSelectOption={async () => ({ ok: true })}
-      />
-    );
-    const { rerender } = render(pane(POLL_A));
+    const storageKey = "odc_poll_agent_preloaded_keys_v1";
+    window.sessionStorage.setItem(storageKey, '["welcome:park-upgrade"]');
+    const { rerender } = render(pane(POLL_A, true));
     await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
-    act(() => sdk.emit("ready"));
 
-    // Payload shapes as the live LL-Lamb SDK sends them (2026-12-12).
-    const opened = (key: string, id: string) =>
-      act(() =>
-        sdk.emit("sessionOpened", {
-          session_id: id,
-          scope_key: key,
-          created: true,
-        }),
-      );
-    const run = (id: string) =>
-      act(() => sdk.emit("runStarted", { session_id: id, message_id: "m1" }));
-    const chip = () =>
-      screen.queryByRole("button", { name: "What are neighbors saying?" });
-
-    expect(chip()).toBeTruthy();
-    run("sess-a");
-    expect(chip()).toBeNull();
-    opened("poll:park-upgrade", "sess-a");
-
-    // Reject a run known to be from the previous poll; allow an unfamiliar run.
-    rerender(pane(POLL_B));
-    expect(chip()).toBeTruthy();
-    opened("poll:park-upgrade", "sess-a");
-    run("sess-a");
-    expect(chip()).toBeTruthy();
-    run("sess-b");
-    expect(chip()).toBeNull();
+    act(() =>
+      sdk.emit("sessionOpened", {
+        scope_key: "welcome:park-upgrade",
+        has_messages: false,
+      }),
+    );
+    expect(sdk.sentMessages).toEqual([]);
 
     rerender(pane(POLL_A));
+    act(() =>
+      sdk.emit("sessionOpened", {
+        scope_key: "poll:park-upgrade",
+        has_messages: false,
+      }),
+    );
+    expect(sdk.sentMessages).toEqual([expect.stringContaining(POLL_A.title)]);
+    expect(JSON.parse(window.sessionStorage.getItem(storageKey)!)).toEqual([
+      "welcome:park-upgrade",
+      "poll:park-upgrade",
+    ]);
+  });
+
+  it("preloads after 2500 ms without a session event and cancels stale timers", async () => {
+    const sdk = installMockOnStep();
+    const { rerender, unmount } = render(pane(POLL_A));
+    await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
+    vi.useFakeTimers();
+
+    act(() => sdk.emit("ready"));
+    act(() => vi.advanceTimersByTime(2400));
+    expect(sdk.sentMessages).toEqual([]);
     rerender(pane(POLL_B));
-    opened("poll:transit-priority", "sess-b");
-    run("sess-a");
-    expect(chip()).toBeTruthy();
-    opened("poll:park-upgrade", "sess-a");
-    run("sess-a");
-    expect(chip()).toBeTruthy();
-    run("sess-b");
-    expect(chip()).toBeNull();
+    act(() => vi.advanceTimersByTime(2499));
+    expect(sdk.sentMessages).toEqual([]);
+    act(() => vi.advanceTimersByTime(1));
+    expect(sdk.sentMessages).toEqual([expect.stringContaining(POLL_B.title)]);
+
+    const setTimer = vi.spyOn(globalThis, "setTimeout");
+    const cancelTimer = vi.spyOn(globalThis, "clearTimeout");
+    rerender(pane(POLL_A));
+    const pending = setTimer.mock.calls.findIndex(
+      ([, delay]) => delay === 2500,
+    );
+    expect(pending).toBeGreaterThanOrEqual(0);
+    unmount();
+    expect(cancelTimer).toHaveBeenCalledWith(
+      setTimer.mock.results[pending]!.value,
+    );
+    act(() => vi.advanceTimersByTime(2500));
+    expect(sdk.sentMessages).toEqual([expect.stringContaining(POLL_B.title)]);
   });
 
-  it("sends the question and focuses the iframe when a suggested question is tapped", async () => {
+  it("suppresses the fallback when the session already has messages", async () => {
     const sdk = installMockOnStep();
-    const user = userEvent.setup();
-    const { container } = render(
-      <EmbedChatPane
-        poll={POLL_A}
-        embedToken="tok_1"
-        appOrigin="https://ll-lamb.com"
-        onSelectOption={async () => ({ ok: true })}
-        onAddAndSelectOption={async () => ({ ok: true })}
-      />,
-    );
+    render(pane(POLL_A));
     await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
-    act(() => sdk.emit("ready"));
-    const frame = container.querySelector(".embed-frame-host")!;
-    const iframe = document.createElement("iframe");
-    frame.appendChild(iframe);
-
-    await user.click(
-      screen.getByRole("button", { name: "What are the trade-offs?" }),
-    );
-    expect(sdk.sentMessages).toEqual(["What are the trade-offs?"]);
-    expect(document.activeElement).toBe(iframe);
-  });
-
-  it("keeps focus on the chip without SDK sendMessage", async () => {
-    const sdk = installMockOnStep();
-    const bridge = window.OnStep!;
-    const embed = bridge.embed;
-    bridge.embed = (opts) => {
-      const instance = embed(opts);
-      delete instance.sendMessage;
-      return instance;
-    };
-    const user = userEvent.setup();
-    const { container } = render(
-      <EmbedChatPane
-        poll={POLL_A}
-        embedToken="tok_1"
-        appOrigin="https://ll-lamb.com"
-        onSelectOption={async () => ({ ok: true })}
-        onAddAndSelectOption={async () => ({ ok: true })}
-      />,
-    );
-    await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
-    act(() => sdk.emit("ready"));
-    const frame = container.querySelector(".embed-frame-host")!;
-    frame.appendChild(document.createElement("iframe"));
-    const chip = screen.getByRole("button", {
-      name: "What are the trade-offs?",
+    vi.useFakeTimers();
+    act(() => {
+      sdk.emit("ready");
+      sdk.emit("sessionOpened", {
+        scope_key: "poll:park-upgrade",
+        message_count: 2,
+      });
+      vi.advanceTimersByTime(2500);
     });
-    await user.click(chip);
-    expect(chip.isConnected).toBe(true);
-    expect(document.activeElement).toBe(chip);
+    expect(sdk.sentMessages).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

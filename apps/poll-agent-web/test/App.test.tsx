@@ -104,6 +104,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   window.sessionStorage.clear();
   window.localStorage.clear();
   delete window.OnStep;
@@ -432,6 +433,9 @@ describe("Poll Agent Web UI", () => {
     await user.click(askAi);
     expect(askAi.getAttribute("aria-expanded")).toBe("true");
     expect(
+      window.sessionStorage.getItem("odc_poll_agent_ai_drawer_open_v1"),
+    ).toBe("1");
+    expect(
       await screen.findByRole("region", { name: "LL-Lamb embedded poll chat" }),
     ).toBeTruthy();
 
@@ -442,7 +446,7 @@ describe("Poll Agent Web UI", () => {
     expect(screen.getByRole("dialog", { name: "Community feed" })).toBeTruthy();
   });
 
-  it("reuses one persistent LL-Lamb iframe across poll switches, and caches the token without sending a message", async () => {
+  it("reuses one persistent LL-Lamb iframe across poll switches and preloads each poll with the cached token", async () => {
     const secondPoll = {
       ...SAMPLE_POLL,
       id: "transit-priority",
@@ -466,7 +470,10 @@ describe("Poll Agent Web UI", () => {
         openSession: vi.fn((target: unknown) => {
           openSessions.push(target);
           for (const fn of handlers.sessionOpened ?? []) {
-            fn({ created: true, messageCount: 0 });
+            fn({
+              scope_key: (target as { key: string }).key,
+              has_messages: false,
+            });
           }
           return ctrl;
         }),
@@ -528,7 +535,7 @@ describe("Poll Agent Web UI", () => {
     // Auto-selects highest-vote poll (SAMPLE_POLL, 3 votes > secondPoll, 1 vote) and opens its first-visit session.
     await waitFor(() => expect(embedMock).toHaveBeenCalledTimes(1));
     expect(openSessions[0]).toEqual({ key: "welcome:park-upgrade" });
-    expect(sentMessages).toEqual([]);
+    expect(sentMessages).toEqual([expect.stringContaining(SAMPLE_POLL.title)]);
 
     // Opening and closing the AI drawer keeps the iframe mounted.
     const askAi = screen.getByRole("button", { name: "Ask AI" });
@@ -546,7 +553,10 @@ describe("Poll Agent Web UI", () => {
     expect(openSessions[1]).toEqual({ key: "poll:transit-priority" });
     expect(embedMock).toHaveBeenCalledTimes(1);
     expect(tokenFetches).toBe(1);
-    expect(sentMessages).toEqual([]);
+    expect(sentMessages).toEqual([
+      expect.stringContaining(SAMPLE_POLL.title),
+      expect.stringContaining(secondPoll.title),
+    ]);
   });
 
   it.each(["single", "approval"] as const)(
@@ -2082,6 +2092,10 @@ describe("Poll Agent Web UI", () => {
       return c;
     });
     window.OnStep = { defineTool: (d) => d, embed: embedMock };
+    let resolveToken!: (response: Response) => void;
+    const token = new Promise<Response>((resolve) => {
+      resolveToken = resolve;
+    });
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -2089,23 +2103,31 @@ describe("Poll Agent Web UI", () => {
         if (url === "/api/polls") return jsonResponse({ polls: [SAMPLE_POLL] });
         if (url.endsWith("/sessions"))
           return jsonResponse({ session: makeSession() }, 201);
-        if (url === "/api/embed/token") return jsonResponse(COMMENT_EMBED);
+        if (url === "/api/embed/token") return token;
         if (url.includes("/comments"))
           return jsonResponse({ pollId: "park-upgrade", comments: [] });
         return jsonResponse({ error: "Not found" }, 404);
       }),
     );
     const user = userEvent.setup();
-    render(<App />);
+    const { unmount } = render(<App />);
     const askAi = await screen.findByRole("button", { name: "Ask AI" });
-    await user.click(askAi);
-    await waitFor(() => expect(embedMock).toHaveBeenCalledTimes(1));
-    expect(
-      window.sessionStorage.getItem("odc_poll_agent_ai_drawer_open_v1"),
-    ).toBe("1");
+    expect(askAi.getAttribute("aria-expanded")).toBe("true");
+    expect(questionCard()).toBeTruthy();
     const aiPanel = document.getElementById("ai-drawer")!;
-    expect(document.activeElement).toBe(aiPanel);
+    expect(within(aiPanel).getByRole("status").textContent).toBe(
+      "Connecting AI assistant…",
+    );
+    expect(aiPanel.querySelector(".builtin-chat-card")).toBeNull();
+    expect(document.activeElement).toBe(document.body);
     expect(aiPanel.getAttribute("role")).toBeNull();
+    await act(async () => resolveToken(jsonResponse(COMMENT_EMBED)));
+    expect(
+      within(aiPanel).getByRole("region", {
+        name: "LL-Lamb embedded poll chat",
+      }),
+    ).toBeTruthy();
+    expect(embedMock).toHaveBeenCalledTimes(1);
 
     // Flip docked -> modal with focus outside: focus lands in drawer, embed does not remount.
     askAi.focus();
@@ -2133,5 +2155,20 @@ describe("Poll Agent Web UI", () => {
     expect(document.activeElement).toBe(commentsBtn);
     expect(aiPanel.closest("[inert]")).toBeNull();
     expect(askAi.getAttribute("aria-expanded")).toBe("true");
+
+    await user.click(
+      within(aiPanel).getByRole("button", { name: "Minimize AI drawer" }),
+    );
+    expect(askAi.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(askAi);
+    expect(
+      window.sessionStorage.getItem("odc_poll_agent_ai_drawer_open_v1"),
+    ).toBe("0");
+    unmount();
+    render(<App />);
+    const remounted = await screen.findByRole("button", { name: "Ask AI" });
+    expect(remounted.getAttribute("aria-expanded")).toBe("false");
+    await user.click(remounted);
+    expect(document.activeElement).toBe(document.getElementById("ai-drawer"));
   });
 });

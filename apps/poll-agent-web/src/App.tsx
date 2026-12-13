@@ -156,9 +156,9 @@ function foldedAnswer(
 
 function readAiDrawerOpen(): boolean {
   try {
-    return window.sessionStorage.getItem(AI_DRAWER_OPEN_KEY) === "1";
+    return window.sessionStorage.getItem(AI_DRAWER_OPEN_KEY) !== "0";
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -214,6 +214,7 @@ export function App() {
   const [aiDrawerOpen, setAiDrawerOpen] = useState<boolean>(
     () => isDesktop && readAiDrawerOpen(),
   );
+  const aiDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [feedDrawerOpen, setFeedDrawerOpen] = useState(false);
   const [comments, setComments] = useState<PollComment[]>([]);
   const [endorsedCommentIds, setEndorsedCommentIds] = useState<Set<string>>(
@@ -276,13 +277,24 @@ export function App() {
     setFeedDrawerOpen(true);
   }, []);
 
-  const toggleAiDrawer = useCallback(() => {
-    setAiDrawerOpen((open) => {
-      const next = !open;
-      if (next) setFeedDrawerOpen(false);
-      return next;
-    });
-  }, []);
+  function setAiDrawerPreference(open: boolean) {
+    setAiDrawerOpen(open);
+    try {
+      window.sessionStorage.setItem(AI_DRAWER_OPEN_KEY, open ? "1" : "0");
+    } catch {
+      // The drawer still works when storage is unavailable.
+    }
+  }
+
+  function toggleAiDrawer() {
+    if (!aiDrawerOpen) setFeedDrawerOpen(false);
+    setAiDrawerPreference(!aiDrawerOpen);
+  }
+
+  function closeAiDrawer() {
+    setAiDrawerPreference(false);
+    if (isDesktop) aiDrawerTriggerRef.current?.focus({ preventScroll: true });
+  }
 
   const loadComments = useCallback(
     async (pollId: string, sort: CommentSort) => {
@@ -413,10 +425,7 @@ export function App() {
           // Results graphic is best-effort on load.
         });
       try {
-        const [{ session: created }] = await Promise.all([
-          startSession(pollId),
-          ensureEmbedToken(),
-        ]);
+        const { session: created } = await startSession(pollId);
         if (sessionReqRef.current !== sessionReqId) return;
         setSession(created);
       } catch (err) {
@@ -428,6 +437,8 @@ export function App() {
       } finally {
         if (sessionReqRef.current === sessionReqId) {
           setBusy(false);
+          // The poll session establishes the voter cookie before the embed token is minted.
+          void ensureEmbedToken();
         }
       }
     },
@@ -437,7 +448,6 @@ export function App() {
   const loadInitialPolls = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const tokenPromise = ensureEmbedToken();
     try {
       const data = await fetchPolls();
       const loaded = Array.isArray(data?.polls) ? data.polls : [];
@@ -446,7 +456,6 @@ export function App() {
       if (trending) {
         const firstVisit = Boolean(initialFirstVisitRef.current);
         if (firstVisit) markSeenIntro();
-        await tokenPromise;
         void openPollSession(trending.id, { firstVisit });
       }
     } catch (err) {
@@ -454,7 +463,7 @@ export function App() {
     } finally {
       setLoading(false);
     }
-  }, [ensureEmbedToken, openPollSession]);
+  }, [openPollSession]);
 
   useEffect(() => {
     if (embedInfo?.enabled && embedInfo.appOrigin) {
@@ -494,17 +503,6 @@ export function App() {
       }),
     ).finally(() => setPathReady(true));
   }, [polls, session]);
-
-  useEffect(() => {
-    try {
-      window.sessionStorage.setItem(
-        AI_DRAWER_OPEN_KEY,
-        aiDrawerOpen ? "1" : "0",
-      );
-    } catch {
-      // Ignore storage errors.
-    }
-  }, [aiDrawerOpen]);
 
   useEffect(() => {
     if (!isDesktop && feedDrawerOpen && aiDrawerOpen) {
@@ -890,7 +888,6 @@ export function App() {
   }
 
   const embedReady = isEmbedTokenFresh(embedInfo);
-  const pollForEmbed = activePoll ?? polls[0] ?? null;
   const showHome = view === "home";
   const cardContent =
     cards.status === "ready" && cards.cards.pollId === activePollId
@@ -935,7 +932,7 @@ export function App() {
     activeSession?.messages.filter(
       (message) => message.content !== activePoll?.prompt,
     ) ?? [];
-  const aiAvailable = Boolean(activePoll || embedReady);
+  const aiAvailable = Boolean(activePoll);
   const aiOpen = aiAvailable && aiDrawerOpen && !showHome;
   const feedOpen = Boolean(activePoll && feedDrawerOpen && !showHome);
 
@@ -1048,6 +1045,7 @@ export function App() {
           )}
           {aiAvailable && (
             <button
+              ref={aiDrawerTriggerRef}
               type="button"
               className={aiOpen ? "header-toggle is-active" : "header-toggle"}
               aria-expanded={aiOpen}
@@ -1147,19 +1145,25 @@ export function App() {
           <Drawer
             id="ai-drawer"
             open={aiOpen}
-            onClose={() => setAiDrawerOpen(false)}
+            onClose={closeAiDrawer}
+            closeLabel={isDesktop ? "Minimize AI drawer" : "Close"}
             side="right"
             title="Ask AI"
             docked={isDesktop}
             className="ai-drawer"
           >
             <div className="ai-drawer-body">
+              {embedInfo === null && (
+                <div className="embed-loading" role="status">
+                  Connecting AI assistant…
+                </div>
+              )}
               {embedReady &&
                 embedInfo?.embedToken &&
                 embedInfo.appOrigin &&
-                pollForEmbed && (
+                activePoll && (
                   <EmbedChatPane
-                    poll={pollForEmbed}
+                    poll={activePoll}
                     embedToken={embedInfo.embedToken}
                     appOrigin={embedInfo.appOrigin}
                     results={results}
@@ -1180,7 +1184,7 @@ export function App() {
                     onAddAndSelectOption={handleBridgeAddAndSelect}
                   />
                 )}
-              {!embedReady && activePoll && (
+              {embedInfo !== null && !embedReady && activePoll && (
                 <div className="builtin-chat-card">
                   <section
                     ref={conversationRef}
