@@ -824,6 +824,32 @@ test(
     );
   },
 );
+test(
+  "postgres locks the sender account before the contribution when sending a private message",
+  { skip: databaseSkip },
+  async (t) => {
+    const { store, pool } = await setup(t, "postgres");
+    const {
+      contribution: { id },
+    } = await store.create(owner, randomUUID(), project);
+    const sent = await atBarrier(
+      pool!,
+      "select id from voter where id=$1 for update",
+      [helper.voterId],
+      1,
+      () => store.sendMessage(helper, id, randomUUID(), { message: "Private" }),
+      /^select .* from voter .* for (?:no key )?update$/,
+      async () => {
+        const locked = await pool!.query(
+          "select id from contribution where id=$1 for update nowait",
+          [id],
+        );
+        assert.equal(locked.rowCount, 1);
+      },
+    );
+    assert.equal(sent.replayed, false);
+  },
+);
 test("input rejects unsafe links, invalid Unicode and invalid cursors", () => {
   for (const data of [
     { ...project, kind: "offer", fund: { name: "Fund", percentage: 5 } },

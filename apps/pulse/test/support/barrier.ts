@@ -14,6 +14,7 @@ import type { Pool } from "pg";
  * not take the lock the test is about.
  * Use `firstWaiterQuery` to require a particular statement at the head of
  * the queue when later statements could also wait on the barrier.
+ * `beforeRelease` can inspect locks while the waiters are still blocked.
  */
 export async function atBarrier<T>(
   pool: Pool,
@@ -22,15 +23,17 @@ export async function atBarrier<T>(
   waiters: number,
   run: () => Promise<T>,
   firstWaiterQuery?: RegExp,
+  beforeRelease?: () => Promise<void>,
 ): Promise<T> {
   const barrier = await pool.connect();
+  let pending: Promise<T> | undefined;
   try {
     await barrier.query("begin");
     await barrier.query(lockSql, params);
     const pid = (
       await barrier.query<{ pid: number }>("select pg_backend_pid() as pid")
     ).rows[0]?.pid;
-    const pending = run();
+    pending = run();
     // Mark it handled now; it is awaited after the release below.
     pending.catch(() => undefined);
     const deadline = Date.now() + 5000;
@@ -64,17 +67,16 @@ export async function atBarrier<T>(
           }
       }
       if (held.size - 1 >= waiters) break;
-      if (Date.now() > deadline) {
-        await barrier.query("rollback");
-        await pending.catch(() => undefined);
+      if (Date.now() > deadline)
         throw new Error("the concurrent work never waited at the barrier");
-      }
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
+    await beforeRelease?.();
     await barrier.query("commit");
     return await pending;
   } finally {
-    await barrier.query("rollback").catch(() => undefined);
-    barrier.release();
+    const rolledBack = await barrier.query("rollback").catch(() => undefined);
+    barrier.release(rolledBack === undefined);
+    await pending?.catch(() => undefined);
   }
 }
