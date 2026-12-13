@@ -6,7 +6,6 @@ const FOCUSABLE =
 
 function setInert(el: HTMLElement, on: boolean): void {
   el.toggleAttribute("inert", on);
-  if ("inert" in el) (el as HTMLElement & { inert: boolean }).inert = on;
 }
 
 function restoreFocus(el: HTMLElement | null): void {
@@ -25,15 +24,15 @@ function trapTab(e: KeyboardEvent, box: HTMLElement | null): void {
     box.focus({ preventScroll: true });
     return;
   }
-  const f = list[0]!;
-  const l = list[list.length - 1]!;
+  const first = list[0]!;
+  const last = list[list.length - 1]!;
   const cur = document.activeElement;
-  if (e.shiftKey && (cur === f || cur === box || !box.contains(cur))) {
+  if (e.shiftKey && (cur === first || cur === box || !box.contains(cur))) {
     e.preventDefault();
-    l.focus({ preventScroll: true });
-  } else if (!e.shiftKey && (cur === l || !box.contains(cur))) {
+    last.focus({ preventScroll: true });
+  } else if (!e.shiftKey && (cur === last || !box.contains(cur))) {
     e.preventDefault();
-    f.focus({ preventScroll: true });
+    first.focus({ preventScroll: true });
   }
 }
 
@@ -60,10 +59,16 @@ export function Drawer(props: DrawerProps) {
   const openRef = useRef(open);
   openRef.current = open;
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  onCloseRef.current = () => {
+    // The opener is already interactive when the docked panel closes.
+    if (docked && panelRef.current?.contains(document.activeElement)) {
+      restoreFocus(prevFocusRef.current);
+      prevFocusRef.current = null;
+    }
+    onClose();
+  };
 
   useEffect(() => {
-    if (panelRef.current) setInert(panelRef.current, !open);
     if (!open) return;
     const cur = document.activeElement;
     prevFocusRef.current = cur instanceof HTMLElement ? cur : null;
@@ -150,7 +155,7 @@ export function Drawer(props: DrawerProps) {
             type="button"
             className="drawer-close"
             aria-label="Close"
-            onClick={onClose}
+            onClick={() => onCloseRef.current()}
           >
             <span aria-hidden="true">×</span>
           </button>

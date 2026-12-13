@@ -291,9 +291,40 @@ describe("EmbedChatPane & pollReferences", () => {
     frame.appendChild(iframe);
 
     await user.click(
-      screen.getByRole("button", { name: "How much does each option cost?" }),
+      screen.getByRole("button", { name: "What are the trade-offs?" }),
     );
-    expect(sdk.sentMessages).toEqual(["How much does each option cost?"]);
+    expect(sdk.sentMessages).toEqual(["What are the trade-offs?"]);
     expect(document.activeElement).toBe(iframe);
+  });
+
+  it("keeps focus on the chip without SDK sendMessage", async () => {
+    const sdk = installMockOnStep();
+    const bridge = window.OnStep!;
+    const embed = bridge.embed;
+    bridge.embed = (opts) => {
+      const instance = embed(opts);
+      delete instance.sendMessage;
+      return instance;
+    };
+    const user = userEvent.setup();
+    const { container } = render(
+      <EmbedChatPane
+        poll={POLL_A}
+        embedToken="tok_1"
+        appOrigin="https://ll-lamb.com"
+        onSelectOption={async () => ({ ok: true })}
+        onAddAndSelectOption={async () => ({ ok: true })}
+      />,
+    );
+    await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
+    act(() => sdk.emit("ready"));
+    const frame = container.querySelector(".embed-frame-host")!;
+    frame.appendChild(document.createElement("iframe"));
+    const chip = screen.getByRole("button", {
+      name: "What are the trade-offs?",
+    });
+    await user.click(chip);
+    expect(chip.isConnected).toBe(true);
+    expect(document.activeElement).toBe(chip);
   });
 });

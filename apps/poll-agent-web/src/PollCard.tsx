@@ -136,6 +136,11 @@ export function PollCard({
   }, [focusNext]);
 
   const ballot = savedBallot ?? [];
+  const savedOptionId = ballot[0]?.optionId;
+  const pendingSinglePick =
+    method === "single" &&
+    answer.picked.length > 0 &&
+    answer.picked[0] !== savedOptionId;
   const showResults = ballot.length > 0 && !editing;
   const shownResults = results?.pollId === poll.id ? results : null;
   const choices = poll.themes.filter((t) => t.optionId !== UNSURE_ID);
@@ -153,16 +158,15 @@ export function PollCard({
           answer,
           (id) => poll.themes.find((t) => t.optionId === id)?.label ?? id,
           choices.length,
-          ballot[0]?.optionId,
+          savedOptionId,
         ));
   const fromSuggestion =
     editing &&
     (draftPairs?.length ?? 0) > 0 &&
     (method !== "single" || draftPairs?.[0]?.optionId === answer.picked[0]);
   const hint = methodHint(method, params, poll.prompt);
-  const describedBy = fromSuggestion
-    ? `${ids}-hint ${ids}-note`
-    : `${ids}-hint`;
+  const hintId = pendingSinglePick ? `${ids}-why` : `${ids}-hint`;
+  const describedBy = fromSuggestion ? `${hintId} ${ids}-note` : hintId;
   const controlsDisabled = busy || saving || !session;
   const total = shownResults?.totalVotes ?? poll.totalVotes ?? 0;
 
@@ -239,10 +243,12 @@ export function PollCard({
     const on = rank >= 0;
     const ranked = method === "ranked" && !isOther;
     const next = answer.picked.filter((id) => id !== UNSURE_ID).length + 1;
+    const picked = method === "single" ? savedOptionId === opt.optionId : on;
+    const pending = method === "single" && on && !picked;
     const a11y =
       method === "single" || method === "ranked"
-        ? { "aria-pressed": on }
-        : { role: "checkbox", "aria-checked": on };
+        ? { "aria-pressed": picked }
+        : { role: "checkbox", "aria-checked": picked };
     const sub = isOther
       ? "Picking this clears the others."
       : ranked
@@ -250,13 +256,13 @@ export function PollCard({
           ? `Your ${ordinal(rank + 1)} choice`
           : `Tap to make it ${ordinal(next)}`
         : opt.summary || null;
-    const mark = ranked ? (on ? rank + 1 : null) : on ? CHECK : null;
+    const mark = picked ? (ranked ? rank + 1 : CHECK) : null;
     return (
       <button
         key={opt.optionId}
         type="button"
         data-option={opt.optionId}
-        className={`pc-tile${isOther ? " pc-unsure" : ""}`}
+        className={`pc-tile${isOther ? " pc-unsure" : ""}${pending ? " pc-pending" : ""}`}
         {...a11y}
         disabled={controlsDisabled}
         onClick={() => tapTile(opt.optionId)}
@@ -368,9 +374,11 @@ export function PollCard({
         </>
       ) : (
         <>
-          <p id={`${ids}-hint`} className="pc-note">
-            {hint}
-          </p>
+          {!pendingSinglePick && (
+            <p id={`${ids}-hint`} className="pc-note">
+              {hint}
+            </p>
+          )}
           {fromSuggestion && (
             <p id={`${ids}-note`} className="pc-note">
               We filled this in from the chat.

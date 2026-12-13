@@ -311,7 +311,7 @@ describe("Poll Agent Web UI", () => {
     const added = await within(card).findByRole("button", {
       name: /Pickleball courts/,
     });
-    expect(added.getAttribute("aria-pressed")).toBe("true");
+    expect(added.getAttribute("aria-pressed")).toBe("false");
     expect(
       within(card).getByText("Tap Pickleball courts to vote."),
     ).toBeTruthy();
@@ -657,7 +657,9 @@ describe("Poll Agent Web UI", () => {
         { name: /^Night trail lighting/ },
       );
       const state = method === "single" ? "aria-pressed" : "aria-checked";
-      expect(suggested.getAttribute(state)).toBe("true");
+      expect(suggested.getAttribute(state)).toBe(
+        method === "single" ? "false" : "true",
+      );
       expect(ballots).toEqual([]);
       const expected = [{ optionId: "lighting", value: 1 }];
       if (method === "single") {
@@ -1028,7 +1030,7 @@ describe("Poll Agent Web UI", () => {
       const askAi = screen.getByRole("button", { name: "Ask AI" });
       await user.click(askAi);
       const ai = within(screen.getByRole("dialog", { name: "Ask AI" }));
-      const composer = ai.getByLabelText("Share your view in your own words");
+      const composer = ai.getByLabelText("Ask anything about this poll");
       const scrolled: Element[] = [];
       Element.prototype.scrollIntoView = function (this: Element) {
         scrolled.push(this);
@@ -1051,7 +1053,7 @@ describe("Poll Agent Web UI", () => {
       const tile = within(card).getByRole("button", {
         name: /^Night trail lighting/,
       });
-      expect(tile.getAttribute("aria-pressed")).toBe("true");
+      expect(tile.getAttribute("aria-pressed")).toBe("false");
       expect(
         within(card).getByText("Tap Night trail lighting to vote."),
       ).toBeTruthy();
@@ -1111,7 +1113,7 @@ describe("Poll Agent Web UI", () => {
         if (url === "/api/sessions/sess-2/messages") {
           sent.push({ url, body: JSON.parse(String(init?.body ?? "{}")) });
           if (sent.length === 1 || sent.length === 4) {
-            return jsonResponse({ error: "Try asking again." }, 502);
+            return jsonResponse({ error: "Upstream is unavailable" }, 502);
           }
           return jsonResponse({
             session: makeSession({
@@ -1164,9 +1166,9 @@ describe("Poll Agent Web UI", () => {
     const conversation = screen.getByRole("region", {
       name: "Poll conversation",
     });
-    expect(document.activeElement).toBe(conversation);
+    expect(document.activeElement).toBe(neighborsChip());
     const chipError = await within(conversation).findByRole("alert");
-    expect(chipError.textContent).toBe("Try asking again.");
+    expect(chipError.textContent).toBe("Couldn't send. Try again.");
     expect(scrolled.at(-1)).toBe(chipError);
 
     const beforeChip = scrolled.length;
@@ -1177,14 +1179,15 @@ describe("Poll Agent Web UI", () => {
     expect(started).toEqual(["sess-1", "sess-2"]);
     expect(sent).toHaveLength(2);
     expect(scrolled.slice(beforeChip)).toEqual([reply.parentElement]);
+    expect(document.activeElement).toBe(neighborsChip());
+    const scrollCount = scrolled.length;
+    const composer = screen.getByRole("textbox", {
+      name: "Ask anything about this poll",
+    });
+    await user.type(composer, "What else did people say?");
     expect(
       screen.queryByRole("button", { name: "What are neighbors saying?" }),
     ).toBeNull();
-    const scrollCount = scrolled.length;
-    const composer = screen.getByRole("textbox", {
-      name: "Share your view in your own words",
-    });
-    await user.type(composer, "What else did people say?");
     await user.click(screen.getByRole("button", { name: "Send" }));
     await within(conversation).findByText("Some neighbors asked about cost.");
     expect(scrolled).toHaveLength(scrollCount);
@@ -1192,8 +1195,16 @@ describe("Poll Agent Web UI", () => {
     await user.type(composer, "Any more details?");
     await user.click(screen.getByRole("button", { name: "Send" }));
     const error = await within(conversation).findByRole("alert");
-    expect(error.textContent).toBe("Try asking again.");
-    expect(scrolled).toHaveLength(scrollCount);
+    expect(error.textContent).toBe("Couldn't send. Try again.");
+    expect(scrolled.slice(scrollCount)).toEqual([error]);
+    expect(composer).toHaveProperty("value", "Any more details?");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(composer).toHaveProperty("value", ""));
+    expect(sent.slice(3).map(({ body }) => body)).toEqual([
+      { content: "Any more details?" },
+      { content: "Any more details?" },
+    ]);
+    expect(scrolled.slice(scrollCount)).toEqual([error]);
     await user.keyboard("{Escape}");
     expect(
       within(card()).getByText("Night trail lighting · your pick"),
@@ -1201,6 +1212,188 @@ describe("Poll Agent Web UI", () => {
     expect(
       within(card()).getByRole("region", { name: "Poll results" }),
     ).toBeTruthy();
+  });
+
+  it("keeps keyboard focus and scrolls the alert once when the first chip send fails", async () => {
+    let failSend!: (response: Response) => void;
+    const pendingSend = new Promise<Response>((resolve) => {
+      failSend = resolve;
+    });
+    const send = vi.fn(() => pendingSend);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        switch (String(input)) {
+          case "/api/polls":
+            return jsonResponse({ polls: [SAMPLE_POLL] });
+          case "/api/embed/token":
+            return jsonResponse({ enabled: false });
+          case "/api/polls/park-upgrade/sessions":
+            return jsonResponse({ session: makeSession() }, 201);
+          case "/api/sessions/sess-1/messages":
+            return send();
+          default:
+            return jsonResponse({}, 404);
+        }
+      }),
+    );
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Ask AI" }));
+    expect(screen.queryByText(/token|cost|\$/i)).toBeNull();
+    const chip = await screen.findByRole("button", {
+      name: "What are the trade-offs?",
+    });
+    const composer = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Ask anything about this poll",
+    });
+    await waitFor(() => expect(composer.disabled).toBe(false));
+    act(() => chip.focus());
+    await user.keyboard("{Enter}");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(chip);
+    // Enter still targets the chip while the first send is pending.
+    await user.keyboard("{Enter}");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(scrolled).toEqual([]);
+
+    await act(async () => {
+      failSend(jsonResponse({ error: "Upstream is unavailable" }, 502));
+    });
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe("Couldn't send. Try again.");
+    expect(scrolled).toEqual([alert]);
+    expect(composer.value).toBe("What are the trade-offs?");
+    expect(document.activeElement).toBe(chip);
+  });
+
+  it("disables the composer at the turn limit and re-enables it for New chat", async () => {
+    const start = vi
+      .fn()
+      .mockReturnValueOnce(makeSession({ maxTurns: 1 }))
+      .mockReturnValueOnce(makeSession({ id: "sess-2" }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        switch (String(input)) {
+          case "/api/polls":
+            return jsonResponse({ polls: [SAMPLE_POLL] });
+          case "/api/embed/token":
+            return jsonResponse({ enabled: false });
+          case "/api/polls/park-upgrade/sessions":
+            return jsonResponse({ session: start() }, 201);
+          case "/api/sessions/sess-1/messages":
+            return jsonResponse({
+              session: makeSession({ maxTurns: 1, turnCount: 1 }),
+            });
+          default:
+            return jsonResponse({}, 404);
+        }
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Ask AI" }));
+    const composer = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Ask anything about this poll",
+    });
+    await waitFor(() => expect(composer.disabled).toBe(false));
+    await user.type(composer, "What do neighbors think?");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(composer.placeholder).toBe(
+        "Message limit reached. Vote on the card, or start a new chat.",
+      ),
+    );
+    expect(composer.disabled).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(composer.disabled).toBe(false));
+    expect(composer.placeholder).toBe("Ask anything about this poll");
+    expect(
+      await within(
+        screen.getByRole("region", { name: "Poll conversation" }),
+      ).findByText("Ask a question about this poll, or pick one below."),
+    ).toBeTruthy();
+    await user.type(composer, "A new question");
+    expect(composer.value).toBe("A new question");
+  });
+
+  it("shows a newly added option in results when the voter keeps their saved answer", async () => {
+    const saved = [{ optionId: "lighting", value: 1 }];
+    const option = {
+      optionId: "pickleball",
+      label: "Pickleball courts",
+      summary: "",
+      rank: 3,
+    };
+    const counts = SAMPLE_POLL.themes.map(({ optionId, label }) => ({
+      optionId,
+      label,
+      count: optionId === "lighting" ? 3 : 0,
+    }));
+    let added = false;
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      switch (String(input)) {
+        case "/api/polls":
+          return jsonResponse({ polls: [SAMPLE_POLL] });
+        case "/api/embed/token":
+          return jsonResponse({ enabled: false });
+        case "/api/polls/park-upgrade/sessions":
+          return jsonResponse(
+            { session: makeSession({ recordedBallot: saved }) },
+            201,
+          );
+        case "/api/polls/park-upgrade/options":
+          added = true;
+          return jsonResponse(
+            { option, created: true, themes: [...SAMPLE_POLL.themes, option] },
+            201,
+          );
+        case "/api/polls/park-upgrade/results":
+          return jsonResponse({
+            results: {
+              pollId: SAMPLE_POLL.id,
+              totalVotes: 3,
+              counts: added ? [...counts, { ...option, count: 0 }] : counts,
+            },
+          });
+        default:
+          return jsonResponse({}, 404);
+      }
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    const user = userEvent.setup();
+    render(<App />);
+    const card = within(await waitFor(questionCard));
+    await card.findByText("Night trail lighting · your pick");
+    await user.click(card.getByRole("button", { name: "Change my vote" }));
+    await user.click(card.getByRole("button", { name: "+ Add an answer" }));
+    await user.type(card.getByLabelText("New answer"), option.label);
+    await user.click(card.getByRole("button", { name: "Add" }));
+    await card.findByText("Tap Pickleball courts to vote.");
+    await user.click(
+      card.getByRole("button", {
+        name: /^Night trail lighting/,
+        pressed: true,
+      }),
+    );
+
+    const results = within(
+      await card.findByRole("region", { name: "Poll results" }),
+    );
+    expect(await results.findByText(option.label)).toBeTruthy();
+    expect(results.getByText("Night trail lighting · your pick")).toBeTruthy();
+    expect(
+      fetcher.mock.calls.some(([url]) => String(url).endsWith("/ballot")),
+    ).toBe(false);
   });
 
   it("keeps an unsaved pick in edit mode when a chip starts a new session and my-vote refetches", async () => {
@@ -1754,14 +1947,14 @@ describe("Poll Agent Web UI", () => {
       "Fenced dog park",
       "Pickleball courts",
     ]);
-    expect(tiles[2]!.getAttribute("aria-pressed")).toBe("true");
+    expect(tiles[2]!.getAttribute("aria-pressed")).toBe("false");
 
     // Built-in chat proposes a brand-new answer: the add row is filled in.
     enableEmbed = false;
     act(() => onError({ message: "Token expired" }));
     await user.click(screen.getByRole("button", { name: "Ask AI" }));
     await user.type(
-      screen.getByLabelText("Share your view in your own words"),
+      screen.getByLabelText("Ask anything about this poll"),
       "A splash pad",
     );
     await user.click(screen.getByRole("button", { name: "Send" }));
@@ -1774,7 +1967,7 @@ describe("Poll Agent Web UI", () => {
       (
         await within(card).findByRole("button", { name: /^Splash pad/ })
       ).getAttribute("aria-pressed"),
-    ).toBe("true");
+    ).toBe("false");
     expect(calls.some((c) => c.includes("/ballot"))).toBe(false);
   });
 
@@ -1852,7 +2045,7 @@ describe("Poll Agent Web UI", () => {
 
     // A one-option chat suggestion cannot answer a score poll: taps and focus stay.
     await user.click(screen.getByRole("button", { name: "Ask AI" }));
-    const composer = screen.getByLabelText("Share your view in your own words");
+    const composer = screen.getByLabelText("Ask anything about this poll");
     await user.type(composer, "dogs");
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(screen.queryByText("Thinking…")).toBeNull());

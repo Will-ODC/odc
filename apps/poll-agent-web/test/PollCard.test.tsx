@@ -48,6 +48,7 @@ function renderCard(
 ) {
   const onSaveVote =
     opts.onSaveVote ?? vi.fn(async (): Promise<SaveOutcome> => ({ ok: true }));
+  const onClearDraft = vi.fn();
   const onAddOption = vi.fn(async () => ({
     ok: true as const,
     optionId: "benches",
@@ -72,11 +73,11 @@ function renderCard(
       focusRequest={0}
       busy={false}
       onSaveVote={onSaveVote}
-      onClearDraft={() => {}}
+      onClearDraft={onClearDraft}
       onAddOption={onAddOption}
     />,
   );
-  return { onSaveVote, onAddOption };
+  return { onSaveVote, onAddOption, onClearDraft };
 }
 
 const confirmVote = () => screen.getByRole("button", { name: /Confirm/ });
@@ -281,11 +282,34 @@ describe("Poll card answers", () => {
     const note = screen.getByText(/We filled this in from the chat/);
     const group = screen.getByRole("group");
     expect(group.getAttribute("aria-describedby")).toContain(note.id);
-    expect(
-      checked(screen.getByRole("button", { name: /Fenced dog park/ })),
-    ).toBe("true");
+    const tile = screen.getByRole("button", {
+      name: /Fenced dog park/,
+      pressed: false,
+    });
+    expect(tile.querySelector(".pc-mark")).toBeNull();
+    expect(screen.queryByText("Tap an answer to vote.")).toBeNull();
     expect(status().textContent).toBe("Tap Fenced dog park to vote.");
     expect(onSaveVote).not.toHaveBeenCalled();
+  });
+
+  it("clears a pending chat draft and returns to results when the voter taps their saved pick", async () => {
+    const user = userEvent.setup();
+    const { onSaveVote, onClearDraft } = renderCard("single", {
+      savedBallot: [{ optionId: "lighting", value: 1 }],
+      draftPairs: [{ optionId: "dog-park", value: 1 }],
+    });
+    expect(
+      screen.getByRole("button", { name: /Fenced dog park/, pressed: false }),
+    ).toBeTruthy();
+    await user.click(
+      screen.getByRole("button", {
+        name: /Night trail lighting/,
+        pressed: true,
+      }),
+    );
+    expect(onClearDraft).toHaveBeenCalledTimes(1);
+    expect(onSaveVote).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Change my vote" })).toBeTruthy();
   });
 
   it("shows a saved ballot as results; Change my vote focuses the first ticked answer", async () => {
