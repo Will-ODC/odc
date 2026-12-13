@@ -235,7 +235,7 @@ describe("MockLlmAdapter", () => {
     });
 
     assert.equal(result.proposal?.optionId, "lighting");
-    assert.ok(result.reply.endsWith("Tap it on the card above to vote."));
+    assert.ok(result.reply.endsWith("Tap it on the poll card to vote."));
     assert.ok(result.usage.inputTokens > 0);
     assert.ok(result.usage.outputTokens > 0);
   });
@@ -252,7 +252,7 @@ describe("MockLlmAdapter", () => {
     });
     assert.equal(result.proposal?.newOptionLabel, "Pickleball courts");
     assert.ok(
-      result.reply.endsWith("Tap it on the card above to add it and vote."),
+      result.reply.endsWith("Add it on the poll card, then tap it to vote."),
     );
   });
 
@@ -270,7 +270,7 @@ describe("MockLlmAdapter", () => {
           messages: [{ role: "user", content, createdAt: "" }],
         });
         assert.ok(result.proposal);
-        assert.ok(result.reply.endsWith("then tap Confirm on the card above."));
+        assert.ok(result.reply.endsWith("then tap Confirm on the poll card."));
       }
     });
   }

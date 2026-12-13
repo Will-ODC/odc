@@ -202,8 +202,8 @@ export function App() {
     myVote ??
     (activePollId ? answers.get(activePollId) : null) ??
     null;
+  // Key by poll and ballot contents so equivalent refetches preserve edits.
   const savedBallotKey = `${activePollId ?? ""}\n${ballotKey(rawBallot)}`;
-  // Equivalent refetches must not reset the card's in-progress edits.
   const savedBallot = useMemo(() => rawBallot, [savedBallotKey]);
   const [pathReady, setPathReady] = useState(false);
   const checkedPathRef = useRef(false);
@@ -404,8 +404,8 @@ export function App() {
       void loadComments(pollId, "balanced");
       void fetchResults(pollId)
         .then((res) => {
-          resultsCacheRef.current.set(pollId, res.results);
           if (resultsReqRef.current === resultsReqId) {
+            resultsCacheRef.current.set(pollId, res.results);
             setResults(res.results);
           }
         })
@@ -519,7 +519,7 @@ export function App() {
     box.scrollTo({ top: box.scrollHeight, behavior: scrollBehavior() });
   }, [session?.messages.length, session?.state, thinking, results]);
 
-  // Reveal the reply (or error) once for each suggested question.
+  // Reveal each suggested reply or send error once.
   useEffect(() => {
     if (!revealReply || thinking) return;
     const items = conversationRef.current?.querySelectorAll(
@@ -549,8 +549,8 @@ export function App() {
 
   const activePoll = polls.find((p) => p.id === activePollId) ?? null;
 
-  const askSuggested = (question: string) => {
-    conversationRef.current?.focus();
+  const askSuggested = (question: string, chip: HTMLButtonElement) => {
+    chip.focus();
     void submitMessage(question, true);
   };
 
@@ -593,17 +593,37 @@ export function App() {
         setRevealReply(false);
       }
       if (question === draft) setDraft("");
-    } catch (err) {
+    } catch {
       if (sessionReqRef.current === request) {
-        setChatError(
-          err instanceof Error ? err.message : "Could not send message.",
-        );
+        setChatError("Couldn't send. Try again.");
+        setDraft((previous) => (previous.trim() ? previous : text));
+        setRevealReply(true);
       }
     } finally {
       if (sessionReqRef.current === request) {
         setBusy(false);
         setThinking(false);
       }
+    }
+  };
+
+  const handleNewChat = async () => {
+    if (!activeSession || busy) return;
+    const request = ++sessionReqRef.current;
+    setBusy(true);
+    setChatError(null);
+    try {
+      const { session: created } = await startSession(activeSession.pollId);
+      if (sessionReqRef.current !== request) return;
+      setSession(created);
+      setDraft("");
+      setIsFirstVisit(false);
+    } catch {
+      if (sessionReqRef.current !== request) return;
+      setChatError("Couldn't start a new chat. Try again.");
+      setRevealReply(true);
+    } finally {
+      if (sessionReqRef.current === request) setBusy(false);
     }
   };
 
@@ -710,10 +730,13 @@ export function App() {
 
   const handleGetResults = async (): Promise<PollResults | null> => {
     if (!activePollId) return null;
+    const request = ++resultsReqRef.current;
     try {
       const res = await fetchResults(activePollId);
-      resultsCacheRef.current.set(activePollId, res.results);
-      setResults(res.results);
+      if (resultsReqRef.current === request) {
+        resultsCacheRef.current.set(activePollId, res.results);
+        setResults(res.results);
+      }
       return res.results;
     } catch {
       return null;
@@ -908,6 +931,10 @@ export function App() {
     activeSession.state !== "recorded" &&
     activeSession.turnCount >= activeSession.maxTurns;
   const inputDisabled = busy || !activeSession || atTurnCap;
+  const chatMessages =
+    activeSession?.messages.filter(
+      (message) => message.content !== activePoll?.prompt,
+    ) ?? [];
   const aiAvailable = Boolean(activePoll || embedReady);
   const aiOpen = aiAvailable && aiDrawerOpen && !showHome;
   const feedOpen = Boolean(activePoll && feedDrawerOpen && !showHome);
@@ -1098,7 +1125,11 @@ export function App() {
               focusRequest={questionFocus}
               busy={busy}
               onSaveVote={handleSubmitBallot}
-              onClearDraft={() => setDraftBallot(null)}
+              onClearDraft={() => {
+                setDraftBallot(null);
+                // Keeping the saved vote can reveal an option added during edits.
+                void handleGetResults();
+              }}
               onAddOption={handleAddOption}
             />
             {article && <ArticleCard key={article.id} article={article} />}
@@ -1156,7 +1187,6 @@ export function App() {
                     className="messages"
                     aria-label="Poll conversation"
                     aria-live="polite"
-                    tabIndex={-1}
                   >
                     {isFirstVisit && (
                       <div className="bubble assistant">
@@ -1166,41 +1196,46 @@ export function App() {
                         </div>
                       </div>
                     )}
-                    {activeSession?.messages
-                      // The poll card already shows the question.
-                      .filter((m) => m.content !== activePoll.prompt)
-                      .map((msg, idx) => (
-                        <div
-                          key={`${msg.role}-${idx}`}
-                          className={`bubble ${msg.role}`}
-                        >
-                          <div>{msg.content}</div>
-                          {msg.attachments && msg.attachments.length > 0 && (
-                            <div className="bubble-media">
-                              {msg.attachments.map((att) =>
-                                att.mediaType.startsWith("image/") ? (
-                                  <img
-                                    key={att.fileId}
-                                    className="chat-media-img"
-                                    src={att.url}
-                                    alt={att.name}
-                                  />
-                                ) : (
-                                  <a
-                                    key={att.fileId}
-                                    className="chat-media-link"
-                                    href={att.url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                  >
-                                    {att.name}
-                                  </a>
-                                ),
-                              )}
-                            </div>
-                          )}
+                    {!isFirstVisit &&
+                      chatMessages.length === 0 &&
+                      !thinking &&
+                      !chatError && (
+                        <div className="bubble assistant">
+                          Ask a question about this poll, or pick one below.
                         </div>
-                      ))}
+                      )}
+                    {chatMessages.map((msg, idx) => (
+                      <div
+                        key={`${msg.role}-${idx}`}
+                        className={`bubble ${msg.role}`}
+                      >
+                        <div>{msg.content}</div>
+                        {msg.attachments && msg.attachments.length > 0 && (
+                          <div className="bubble-media">
+                            {msg.attachments.map((att) =>
+                              att.mediaType.startsWith("image/") ? (
+                                <img
+                                  key={att.fileId}
+                                  className="chat-media-img"
+                                  src={att.url}
+                                  alt={att.name}
+                                />
+                              ) : (
+                                <a
+                                  key={att.fileId}
+                                  className="chat-media-link"
+                                  href={att.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  {att.name}
+                                </a>
+                              ),
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
 
                     {thinking && (
                       <div className="bubble assistant">Thinking…</div>
@@ -1212,26 +1247,35 @@ export function App() {
                     )}
                     <div ref={messagesEndRef} aria-hidden="true" />
                   </section>
-                  {(activeSession?.state === "recorded" ||
-                    !activeSession?.messages.some(
-                      (m) => m.content !== activePoll.prompt,
-                    )) && (
-                    <QuestionChips
-                      disabled={inputDisabled}
-                      onAsk={askSuggested}
-                    />
-                  )}
+                  <QuestionChips
+                    key={activePoll.id}
+                    disabled={!activeSession}
+                    ariaDisabled={busy || atTurnCap}
+                    hideWhenBlurred={
+                      activeSession?.state !== "recorded" &&
+                      chatMessages.length > 0
+                    }
+                    onAsk={askSuggested}
+                  />
 
                   <form className="composer" onSubmit={handleSubmit}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary new-chat"
+                      aria-disabled={!activeSession || busy}
+                      onClick={() => void handleNewChat()}
+                    >
+                      New chat
+                    </button>
                     <div className="composer-box">
                       <textarea
                         className="composer-input"
                         rows={2}
-                        aria-label="Share your view in your own words"
+                        aria-label="Ask anything about this poll"
                         placeholder={
                           atTurnCap
-                            ? "This chat has reached its message limit."
-                            : "Ask anything about this poll…"
+                            ? "Message limit reached. Vote on the card, or start a new chat."
+                            : "Ask anything about this poll"
                         }
                         value={draft}
                         onChange={(e) => setDraft(e.target.value)}

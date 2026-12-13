@@ -101,8 +101,22 @@ describe("Drawer", () => {
     trigger.focus();
     await user.keyboard("{Escape}");
     expect(panel.hasAttribute("inert")).toBe(false);
-    field.focus();
+  });
+
+  it("closes the docked drawer on Escape and returns focus to its opener", async () => {
+    const user = userEvent.setup();
+    render(<Harness docked />);
+    const trigger = screen.getByRole("button", { name: "Toggle" });
+    await user.tab();
+    expect(document.activeElement).toBe(trigger);
+    await user.keyboard("{Enter}");
+    await user.tab();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Close" }),
+    );
+
     await user.keyboard("{Escape}");
-    expect(panel.hasAttribute("inert")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 });

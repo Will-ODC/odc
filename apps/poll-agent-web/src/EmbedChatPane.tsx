@@ -14,7 +14,7 @@ const EMBED_SDK_SRI =
   "sha384-b4flDQNO9eT1B9E1tS4caq2lQ5BUaXgFUpi95xK5fxtYJMr13MdsjUPC2FPrPGId";
 const POLL_QUESTIONS = [
   "What are neighbors saying?",
-  "How much does each option cost?",
+  "What are the trade-offs?",
   "What else is trending?",
 ];
 
@@ -245,9 +245,12 @@ export function EmbedChatPane({
   const [startedKey, setStartedKey] = useState<string | null>(null);
   const sessionKey = sessionKeyFor(poll.id, isFirstVisit);
 
-  const sendQuestion = (question: string) => {
+  const sendQuestion = (question: string, chip: HTMLButtonElement) => {
+    chip.focus();
+    const instance = instanceRef.current;
+    if (!instance?.sendMessage) return;
+    instance.sendMessage(question);
     setStartedKey(sessionKey);
-    instanceRef.current?.sendMessage?.(question);
     containerRef.current?.querySelector("iframe")?.focus();
   };
 
@@ -657,20 +660,38 @@ export function EmbedChatPane({
 
 export function QuestionChips({
   disabled,
+  ariaDisabled = false,
+  hideWhenBlurred = false,
   onAsk,
 }: {
   disabled: boolean;
-  onAsk: (question: string) => void;
+  ariaDisabled?: boolean;
+  hideWhenBlurred?: boolean;
+  onAsk: (question: string, chip: HTMLButtonElement) => void;
 }) {
+  const [focused, setFocused] = useState(false);
+  // Keep the row mounted until focus leaves it after a reply.
+  if (hideWhenBlurred && !focused) return null;
+
   return (
-    <div className="question-chips">
+    <div
+      className="question-chips"
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget))
+          setFocused(false);
+      }}
+    >
       {POLL_QUESTIONS.map((question) => (
         <button
           key={question}
           className="btn btn-secondary"
           type="button"
           disabled={disabled}
-          onClick={() => onAsk(question)}
+          aria-disabled={ariaDisabled || undefined}
+          onClick={(event) => {
+            if (!ariaDisabled) onAsk(question, event.currentTarget);
+          }}
         >
           {question}
         </button>

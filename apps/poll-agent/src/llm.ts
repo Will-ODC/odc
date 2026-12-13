@@ -89,8 +89,8 @@ export class MockLlmAdapter implements LlmAdapter {
     if (bestOption && bestScore > 0 && bestScore > secondBestScore) {
       const instruction =
         input.poll.method === "single"
-          ? "Tap it on the card above to vote."
-          : "Fill in your answers, then tap Confirm on the card above.";
+          ? "Tap it on the poll card to vote."
+          : "Fill in your answers, then tap Confirm on the poll card.";
       const reply = `Got it — it sounds like your priority aligns best with "${bestOption.label}". ${instruction}`;
       const outputTokens = estimateTokens(reply) + 24;
       return {
@@ -122,8 +122,8 @@ export class MockLlmAdapter implements LlmAdapter {
         const label = candidate.charAt(0).toUpperCase() + candidate.slice(1);
         const instruction =
           input.poll.method === "single"
-            ? "Tap it on the card above to add it and vote."
-            : "Add it, fill in your answers, then tap Confirm on the card above.";
+            ? "Add it on the poll card, then tap it to vote."
+            : "Add it, fill in your answers, then tap Confirm on the poll card.";
         const reply = `That sounds like a new idea not yet on the list: "${label}". ${instruction}`;
         const outputTokens = estimateTokens(reply) + 28;
         return {

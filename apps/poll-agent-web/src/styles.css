@@ -26,7 +26,6 @@
   --danger-text: #b91c1c;
   --next-kicker: #b8c0cc;
   --dot-current: #93a4c3;
-  --chip-border: #c9cfd8;
   --radius-sm: 8px;
   --radius-md: 10px;
   --radius: 12px;
@@ -659,8 +658,7 @@ body {
   width: 100%;
   border-left-color: var(--border);
 }
-.drawer-panel:focus,
-.messages:focus {
+.drawer-panel:focus {
   outline: none;
 }
 .drawer-header {
@@ -1191,7 +1189,8 @@ body {
   border-radius: var(--radius-sm);
 }
 
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -1631,6 +1630,12 @@ svg.line .dot {
 .pc-tile[aria-checked="true"]:hover:not(:disabled),
 .pc-tile[aria-pressed="true"]:hover:not(:disabled) {
   border-color: var(--accent-hover);
+  background: var(--accent-soft);
+}
+
+.pc-tile.pc-pending {
+  border-color: var(--accent-hover);
+  border-style: dashed;
   background: var(--accent-soft);
 }
 
@@ -2106,14 +2111,18 @@ svg.line .dot {
   padding: 10px 14px 14px;
 }
 
+.new-chat {
+  margin-bottom: 8px;
+}
+
 .ai-drawer-body .question-chips {
   padding: 8px 14px;
 }
 
 .question-chips {
   display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  overflow-x: visible;
   flex-shrink: 0;
   gap: 8px;
   width: 100%;
@@ -2122,7 +2131,9 @@ svg.line .dot {
 
 .question-chips .btn {
   flex: 0 0 auto;
-  border: 1px solid var(--chip-border);
+  max-width: 100%;
+  white-space: normal;
+  border: 1px solid var(--border-strong);
   border-radius: 999px;
   background: var(--surface);
 }
