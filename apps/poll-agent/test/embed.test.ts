@@ -10,6 +10,18 @@ import {
 const originalFetch = globalThis.fetch;
 const cookiesOf = (h: string | string[] | undefined) =>
   (Array.isArray(h) ? h : h ? [h] : []).map((c) => c.split(";")[0] ?? "");
+const jsonRes = (body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+const makeTestEmbed = () =>
+  new LlLambEmbedService({
+    apiKey: "server-secret",
+    baseUrl: "https://ll.lambapi.com",
+    appOrigin: "https://ll-lamb.com",
+    childAllowance: 1.0,
+  });
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -22,11 +34,19 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
       const res = await app.inject({ method: "POST", url: "/api/embed/token" });
       assert.equal(res.statusCode, 200);
       assert.deepEqual(res.json(), { enabled: false });
-      const noSessRefresh = await app.inject({
-        method: "POST",
-        url: "/api/embed/token?refresh=1",
-      });
-      assert.equal(noSessRefresh.statusCode, 403);
+      for (const c of [
+        "",
+        "poll_embed_session=",
+        "poll_voter_id=f; poll_embed_session=f.s",
+      ]) {
+        const r = await app.inject({
+          method: "POST",
+          url: "/api/embed/token?refresh=1",
+          ...(c ? { headers: { cookie: c } } : {}),
+        });
+        assert.equal(r.statusCode, 403);
+        assert.equal(r.headers["set-cookie"], undefined);
+      }
     } finally {
       await app.close();
     }
@@ -349,33 +369,19 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
   it("invalidates cached tokens when forceRefresh is true and via POST /api/embed/token?refresh=1|true", async () => {
     let childCreates = 0;
     let tokenMints = 0;
-    const jsonRes = (body: unknown) =>
-      new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url = String(input);
-      if (url.endsWith("/api/v1/children")) {
+      if (url.endsWith("/api/v1/children"))
         return jsonRes({ id: `child_${++childCreates}` });
-      }
-      if (url.endsWith("/api/v1/auth/embed-token")) {
+      if (url.endsWith("/api/v1/auth/embed-token"))
         return jsonRes({
           embed_token: `tok_ref_${++tokenMints}`,
           expires_at: new Date(Date.now() + 3_600_000).toISOString(),
         });
-      }
       return new Response("not found", { status: 404 });
     }) as typeof fetch;
 
-    const makeEmbed = () =>
-      new LlLambEmbedService({
-        apiKey: "server-secret",
-        baseUrl: "https://ll.lambapi.com",
-        appOrigin: "https://ll-lamb.com",
-        childAllowance: 1.0,
-      });
-    const embed = makeEmbed();
+    const embed = makeTestEmbed();
     const origin = "http://127.0.0.1:5174";
     const mintUnit = (forceRefresh = false) =>
       embed.mintBridgeToken({
@@ -391,7 +397,6 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
     assert.equal((await mintUnit()).embedToken, "tok_ref_2");
     assert.equal(tokenMints, 2);
 
-    // HTTP level: origin check runs first; ?refresh=1 requires server-issued poll_embed_session matching poll_voter_id.
     const post = (
       srv: ReturnType<typeof buildServer>,
       url: string,
@@ -400,9 +405,10 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
     const tok = (res: Awaited<ReturnType<typeof post>>) =>
       (res.json() as { embedToken: string }).embedToken;
     const store = new InMemoryPollStore();
-    const cookieSecret = "shared-embed-secret";
-    const app = buildServer({ embed, store, cookieSecret });
-    let cookie = "";
+    const secret = "shared-embed-secret";
+    const app = buildServer({ embed, store, cookieSecret: secret });
+    let embedCookie = "";
+    let voterCookie = "";
     let sessionId = "";
     try {
       const badOrigin = await post(app, "/api/embed/token?refresh=1", {
@@ -411,48 +417,39 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
       });
       assert.equal(badOrigin.statusCode, 403);
       assert.equal(badOrigin.headers["set-cookie"], undefined);
-      assert.deepEqual(badOrigin.json(), {
-        error: "Origin not allowed for embed",
-      });
+      assert.equal(badOrigin.json().error, "Origin not allowed for embed");
 
-      const noCookie = await post(app, "/api/embed/token?refresh=1");
-      assert.equal(noCookie.statusCode, 403);
-      assert.equal(noCookie.headers["set-cookie"], undefined);
-      assert.deepEqual(noCookie.json(), {
-        error: "Voter session required to refresh embed token",
-      });
-      assert.equal(
-        (
-          await post(app, "/api/polls/park-upgrade/sessions", {
-            cookie: "poll_voter_id=forged-id",
-          })
-        ).statusCode,
-        201,
-      );
-      for (const url of ["/api/embed/token", "/api/embed/token?refresh=1"]) {
-        for (const bad of [
-          "poll_voter_id=forged-id",
-          "poll_voter_id=forged-id; poll_embed_session=forged-sid",
-        ]) {
-          const forged = await post(app, url, { origin, cookie: bad });
-          assert.equal(forged.statusCode, 403);
-          assert.equal(forged.headers["set-cookie"], undefined);
-        }
+      for (const bad of [
+        "",
+        "poll_embed_session=",
+        "poll_voter_id=forged-id",
+        "poll_voter_id=forged-id; poll_embed_session=forged.sig",
+      ]) {
+        const hdrs = bad ? { origin, cookie: bad } : { origin };
+        const denied = await post(app, "/api/embed/token?refresh=1", hdrs);
+        assert.equal(denied.statusCode, 403);
+        assert.equal(denied.headers["set-cookie"], undefined);
       }
       assert.equal(tokenMints, 2);
 
-      const first = await post(app, "/api/embed/token");
+      const pollSess = await post(app, "/api/polls/park-upgrade/sessions", {});
+      assert.equal(pollSess.statusCode, 201);
+      voterCookie = cookiesOf(pollSess.headers["set-cookie"])[0] ?? "";
+      assert.ok(voterCookie.startsWith("poll_voter_id="));
+      sessionId = (pollSess.json() as { session: { id: string } }).session.id;
+
+      // Plain POST with only poll_voter_id issues a fresh poll_embed_session without touching poll_voter_id.
+      const first = await post(app, "/api/embed/token", {
+        origin,
+        cookie: voterCookie,
+      });
       assert.equal(first.statusCode, 200);
       const firstCookies = cookiesOf(first.headers["set-cookie"]);
-      assert.ok(firstCookies.some((c) => c.startsWith("poll_voter_id=")));
-      assert.ok(firstCookies.some((c) => c.startsWith("poll_embed_session=")));
-      cookie = firstCookies.join("; ");
+      assert.equal(firstCookies.length, 1);
+      embedCookie = firstCookies[0] ?? "";
+      assert.ok(embedCookie.startsWith("poll_embed_session="));
       assert.equal(tok(first), "tok_ref_3");
-      const pollSess = await post(app, "/api/polls/park-upgrade/sessions", {
-        cookie,
-      });
-      assert.equal(pollSess.statusCode, 201);
-      sessionId = (pollSess.json() as { session: { id: string } }).session.id;
+      const cookie = `${voterCookie}; ${embedCookie}`;
 
       for (const [url, expected] of [
         ["/api/embed/token", "tok_ref_3"],
@@ -462,69 +459,96 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
       ] as const) {
         const res = await post(app, url, { origin, cookie });
         assert.equal(res.statusCode, 200);
+        assert.equal(res.headers["set-cookie"], undefined);
         assert.equal(tok(res), expected);
       }
       assert.equal(childCreates, 2);
       assert.equal(tokenMints, 5);
 
-      // 3 more force-refreshes across both allowed origins share the 5-per-window voter budget; the 6th returns 429 without minting.
+      // 3 more force-refreshes across both origins hit the 5-per-window budget; 6th returns 429.
       for (const o of [
         origin,
         "http://localhost:5174",
         "http://localhost:5174",
       ]) {
-        assert.equal(
-          (await post(app, "/api/embed/token?refresh=1", { origin: o, cookie }))
-            .statusCode,
-          200,
-        );
+        const r = await post(app, "/api/embed/token?refresh=1", {
+          origin: o,
+          cookie,
+        });
+        assert.equal(r.statusCode, 200);
       }
-      const limited = await post(app, "/api/embed/token?refresh=1", {
+      const lim = await post(app, "/api/embed/token?refresh=1", {
         origin: "http://localhost:5174",
         cookie,
       });
-      assert.equal(limited.statusCode, 429);
-      assert.deepEqual(limited.json(), {
-        error: "Too many embed token refresh requests",
-      });
+      assert.equal(lim.statusCode, 429);
+      assert.equal(lim.json().error, "Too many embed token refresh requests");
       assert.equal(tokenMints, 8);
     } finally {
       await app.close();
     }
 
-    // Shared store + cookieSecret preserve HMAC session across app rebuilds (a full process restart clears the default in-memory store).
-    const app2 = buildServer({ embed: makeEmbed(), store, cookieSecret });
+    const both = `${voterCookie}; ${embedCookie}`;
+    const appSame = buildServer({
+      embed: makeTestEmbed(),
+      store,
+      cookieSecret: secret,
+    });
+    const appRot = buildServer({
+      embed: makeTestEmbed(),
+      store,
+      cookieSecret: "rotated-secret",
+    });
     try {
-      assert.equal(
-        (await post(app2, "/api/embed/token?refresh=1", { origin, cookie }))
-          .statusCode,
-        200,
-      );
-      const ballot = await app2.inject({
+      const sameRes = await post(appSame, "/api/embed/token?refresh=1", {
+        origin,
+        cookie: both,
+      });
+      assert.equal(sameRes.statusCode, 200);
+
+      // Rotated secret: ?refresh=1 -> 403; plain POST recovers with fresh poll_embed_session; poll_voter_id + ballot intact.
+      const stale = await post(appRot, "/api/embed/token?refresh=1", {
+        origin,
+        cookie: both,
+      });
+      assert.equal(stale.statusCode, 403);
+      assert.equal(stale.headers["set-cookie"], undefined);
+
+      const rec = await post(appRot, "/api/embed/token", {
+        origin,
+        cookie: both,
+      });
+      assert.equal(rec.statusCode, 200);
+      const newC = cookiesOf(rec.headers["set-cookie"]);
+      assert.equal(newC.length, 1);
+      assert.ok(newC[0]?.startsWith("poll_embed_session="));
+      assert.notEqual(newC[0], embedCookie);
+
+      const afterRec = await post(appRot, "/api/embed/token?refresh=1", {
+        origin,
+        cookie: `${voterCookie}; ${newC[0]}`,
+      });
+      assert.equal(afterRec.statusCode, 200);
+      const ballot = await appRot.inject({
         method: "POST",
         url: `/api/sessions/${sessionId}/ballot`,
-        headers: { cookie },
+        headers: { cookie: voterCookie },
         payload: { pairs: [{ optionId: "lighting", value: 1 }] },
       });
       assert.equal(ballot.statusCode, 200);
     } finally {
-      await app2.close();
+      await appSame.close();
+      await appRot.close();
     }
   });
 
   it("handles concurrent forceRefresh mints without letting a superseded mint overwrite or evict the replacement", async () => {
     const deferreds: Array<(token: string) => void> = [];
     let tokenMints = 0;
-    const jsonRes = (body: unknown) =>
-      new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url = String(input);
-      if (url.endsWith("/api/v1/children")) {
+      if (url.endsWith("/api/v1/children"))
         return jsonRes({ id: "child_concurrent" });
-      }
       if (url.endsWith("/api/v1/auth/embed-token")) {
         tokenMints += 1;
         return new Promise<Response>((resolve) => {
@@ -541,12 +565,7 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
       return new Response("not found", { status: 404 });
     }) as typeof fetch;
 
-    const embed = new LlLambEmbedService({
-      apiKey: "server-secret",
-      baseUrl: "https://ll.lambapi.com",
-      appOrigin: "https://ll-lamb.com",
-      childAllowance: 1.0,
-    });
+    const embed = makeTestEmbed();
     const origin = "http://127.0.0.1:5174";
     const mint = (voterId: string, forceRefresh = false) =>
       embed.mintBridgeToken({ voterId, allowedOrigin: origin, forceRefresh });
