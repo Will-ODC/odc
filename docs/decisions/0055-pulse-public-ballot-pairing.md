@@ -35,7 +35,9 @@ deleting the ballot or poll cascades to remove both rows. PostgreSQL rejects
 an orphan insert or a link-only delete at commit. It also rejects truncating
 just the link table when the statement runs.
 
-Use a count-only preflight for unpaired records. Repeat it under
+Use a count-only preflight for unpaired records on databases where 018 has
+created `public_vote`. Rehearse the full upgrade on a copy for earlier
+versions. Run the same check under
 access-exclusive locks on `vote` and `public_vote` before backfill, and abort
 on a nonzero count. Repair decisions belong to the operator. Backfill the
 internal ID for public ballots and then install the constraints and index.

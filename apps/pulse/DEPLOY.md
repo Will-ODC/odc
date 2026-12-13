@@ -96,8 +96,13 @@ and new code.
 
 ### Migration 023 preflight
 
-Before upgrading an existing Pulse database to migration 023, run this
-read-only query in the Pulse schema. Both counts must be zero.
+Before upgrading an existing Pulse database to migration 023, check
+`select version from schema_migrations where version = '018'` in the Pulse
+schema. If 018 has run, use the read-only query below. Both counts must be
+zero. For a database older than 018, run the full upgrade on a representative
+copy first. Migration 018 creates `public_vote`, then 023 checks the counts
+under lock as part of the upgrade. Run the query on that upgraded copy before
+scheduling the production upgrade.
 
 ```sql
 select
@@ -118,8 +123,10 @@ window. The access-exclusive locks on `vote` and `public_vote` block voting
 and ballot, results, vote history and public-vote reads through the backfill,
 index build and constraint validation.
 
-After startup, verify that public votes can be cast, listed, changed and
-removed. Verify that anonymous voting and results still work.
+After startup, verify anonymous voting and results. If the deployment has
+an open public-vote test poll, verify cast, list, recast and removal there.
+Otherwise, verify those operations on a seeded rehearsal database. The
+currently served API cannot create a public-vote poll.
 
 ### Sign-in link retention
 
