@@ -1,7 +1,7 @@
 ---
 name: odc-orchestration
 description: >-
-  Plans multi-step ODC tasks, decides whether to do work yourself or delegate, and runs multi-agent work through review and merge. Use for “delegate,” “run agents in parallel,” “which model,” operator questions, orchestration goals or usage handoffs. Use /lead to enter the feature-lead workflow.
+  How the orchestrator works for the operator in the ODC monorepo — which questions go to the operator and how they are asked, working toward a stated goal, wrapping up at 90% usage and handing off to Codex — and how to dispatch work — which model runs which task (about half to Codex, the rest to Opus or Sonnet, adjusted by usage), how to write a subagent brief that works, how to run agents in parallel without corrupting one working tree, and how to run lead sessions that each own one feature and run their own implementers. Use this skill whenever delegating, starting or acting as a lead, spawning a subagent, planning a multi-step task, choosing between Codex, Opus and Sonnet, or deciding whether to do something yourself. Use /lead to enter the feature-lead workflow.
 ---
 
 # ODC Orchestration
@@ -291,19 +291,17 @@ Check it with one command, which prints nothing when the orchestrator may merge:
   commit needs a fresh `odc-reviewer` on the new head. When the only new commit
   is a `master` merge whose conflict resolution changed no code or tests, a
   short review of `git diff <approved-sha> <head>` is enough;
-- for a **UI PR** — one that touches `apps/pulse-web/**`, `apps/poll-agent-web/**`,
-  `services/web/**`, `docs/mockups/**`, or user-visible strings in `apps/pulse/**`
-  — also an APPROVE or APPROVE WITH NITS from a fresh `odc-ui-reviewer` (a senior
-  UI and design reviewer that checks the screens in the real browser) on the
-  same sha. Start it in a review worktree at the PR head, like `odc-reviewer`, and
-  tell it the worktree's absolute path. For the original UI paths, the same
-  procedure applies. First put the main checkout at the PR head and serve it
-  on the one 5173/8080 stack
-  (committed `launch.json` entries); run UI reviews one at a time, and return
-  the stack to `master` afterwards. For Poll Agent Web, use the
-  [separate Poll Agent review stack](review-setup.md#poll-agent-browser-review)
-  from the PR worktree. A PR touching both sets of paths needs browser coverage
-  on both stacks;
+- for a **UI PR** — one that touches `apps/pulse-web/**`, `services/web/**`,
+  `docs/mockups/**`, or user-visible strings in `apps/pulse/**` — also an
+  APPROVE or APPROVE WITH NITS from a fresh `odc-ui-reviewer` (a senior UI and
+  design reviewer that checks the screens in the real browser) on the same
+  sha. Start it in a review worktree at the PR head, like `odc-reviewer`, and
+  tell it the worktree's absolute path. First put the main checkout at the PR
+  head and serve it on the one 5173/8080 stack (committed `launch.json`
+  entries); run UI reviews one at a time, and return the stack to `master`
+  afterwards;
+- PRs touching `apps/poll-agent-web/` need the same fresh browser review; for
+  Poll Agent PRs, the orchestrator names the review stack's ports in the brief.
 - every CI check green;
 - no blocking or should-fix finding left open, and no open operator question
   on it. Nits may stay if the report lists them.

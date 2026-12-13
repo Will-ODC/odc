@@ -44,7 +44,7 @@ Write for an average citizen. Use plain nouns and verbs.
 Inspect `src/components/` before adding a shared piece (`ScreenFrame`,
 `ViewState`, `VoteCard`, `ResultsPanel`, `CopyLink`, `BarChart`, …).
 
-For Pulse charts, follow [Charts](pulse-web.md#charts-adr-0045).
+For Pulse charts, follow [the Pulse web reference](pulse-web.md).
 
 ## Every view owes four states — no exceptions
 

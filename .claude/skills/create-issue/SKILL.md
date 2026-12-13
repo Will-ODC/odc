@@ -62,8 +62,8 @@ privacy rules, voting thresholds or other policy values on the user's behalf.
 - Reuse existing labels. Do not post implementation essays, conversation
   transcripts, handoff notes or unresolved policy debates as feature tickets.
 - Ordinary defects and improvements to existing behavior are valid tickets.
-- Keep Pulse tickets free of ledger or hash-chain contracts integration unless
-  a separately authorised integration exists. For an authorised integration,
-  use the ledger's public HTTP API and keep the
-  [app/core boundary](../odc-service-boundaries/SKILL.md#the-apps-boundary)
-  for source imports and storage.
+- Respect the workstream boundary: Pulse tickets do not import the ODC ledger
+  or hash-chain contracts unless a separately authorised integration exists.
+  If it ever publishes to the ledger it does so through the ledger's public
+  HTTP API like any other outside client.
+  See the [app/core boundary](../odc-service-boundaries/SKILL.md#the-apps-boundary).

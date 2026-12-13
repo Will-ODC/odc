@@ -1,7 +1,7 @@
 ---
 name: odc-pipeline
 description: >-
-  Handles ODC branches, PR flow, CI, Git hooks and merge mechanics. Use when setting up or modifying CI, creating branches or PRs, configuring hooks, preparing a merge, or for questions about pipelines, CI, deployment or automation. Also use for “why is CI red,” “rebase the stack,” and before the first commit of a new service.
+  Handles ODC branches, PR flow, CI, Git hooks and merge mechanics. Use when setting up or modifying CI, creating branches or PRs, configuring hooks, preparing a merge, or when the user mentions pipelines, CI, deployment, merging or automation. Also use for “why is CI red,” “rebase the stack,” and before the first commit of a new service.
 ---
 
 # ODC Pipeline & Branch Discipline

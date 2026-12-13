@@ -15,10 +15,11 @@
    real operational use, so Phase 1 builds against the RC while specs stay
    fixable. Three states: DRAFTING → RELEASE CANDIDATE → FROZEN. The freeze, when
    it comes, is a status flip in `contracts/README.md` + the `contracts-v1` tag +
-   `contracts-guard` enforcing it; what the tag makes immutable is defined by
-   **ADR-0008's four file-kind rules** (golden data add-only; `index.json`
-   append-only; `MANIFEST.sha256` regenerable-not-deletable; `fixtures/README.md`
-   exempt), not the blanket "nothing under `fixtures/`" rule that predated it.
+   `contracts-guard` enforcing it. Once the tag exists, the guard rejects every
+   change to `contracts/hashing.md`, including prose-only edits. For fixtures,
+   the guard enforces **ADR-0008's four file-kind rules** (golden data add-only;
+   `index.json` append-only; `MANIFEST.sha256` regenerable-not-deletable;
+   `fixtures/README.md` exempt).
 
 Keep the rehearsal scripts (`pnpm --filter @odc/rehearsal rehearse`, run in
 the `checks` job of `.github/workflows/repo.yml`); they seed `just smoke`, still a Phase 2 TODO in the justfile.

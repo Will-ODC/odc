@@ -45,17 +45,15 @@ Names: components `PascalCase.tsx`, hooks `use-kebab-case.ts`; tests in
 [app import rules](../odc-service-boundaries/SKILL.md#the-apps-boundary).
 Follow [component direction and reuse](SKILL.md#reusable-components--the-rules).
 
-## Charts (ADR-0045)
-
-Draw every chart with `BarChart` (or a sibling beside
+**Charts (ADR-0045):** draw every chart with `BarChart` (or a sibling beside
 it), the only file that imports Recharts. It takes plain data, so map domain
 data to it in `flow/` (e.g. `flow/results-chart.ts`); colours come from the
 `--chart-*` tokens, and it renders a hidden data table for screen readers. Read
 the `dataviz` skill before adding a chart or a series colour.
 
-[`ADR-0045`](../../../docs/decisions/0045-pulse-charts-recharts.md) names
-`BarChart.tsx` as the only current importer. Its consequences section allows
-a future chart with a different shape or more series to import Recharts in
-its own component beside `BarChart`.
+> A future chart (a different shape, more series) goes beside `BarChart` in
+> `components/` and also imports Recharts there; nothing else imports it.
+
+[ADR-0045, Consequences](../../../docs/decisions/0045-pulse-charts-recharts.md#consequences)
 
 `dataviz` depends on the operator's installation and may be missing.

@@ -96,10 +96,10 @@ session), skip this step.
   `codex exec`, which cannot ask the operator anything. Open the tab with
   `mcp__terminal__open_terminal_tab` (deferred: load it with `ToolSearch`), cd
   to the repo, and run `codex "<prompt>"`, which starts an interactive session
-  with that prompt. Following the context protocol in root `CLAUDE.md`, the
-  prompt tells Codex to read `memory/INDEX.md` first, then the memory entry it
-  routes to, then this skill, and finally the hand-off file by its absolute
-  path. It also tells Codex that writing the hand-off file (outside the repo)
+  with that prompt. The prompt tells Codex to read `memory/INDEX.md` first,
+  then the memory entry it routes to, then root `CLAUDE.md` and this skill,
+  and finally the hand-off file by its absolute path. It also tells Codex
+  that writing the hand-off file (outside the repo)
   and `git push` may need the operator's approval in Codex's sandbox; the
   operator approves them in the tab.
 - **Codex runs flat.** It does not start or talk to Claude lead sessions.

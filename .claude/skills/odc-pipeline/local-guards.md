@@ -13,10 +13,12 @@ Before pushing, run each guard that applies to the diff.
   `.github/scripts/fixtures-manifest.sh`. **Commit first** for diff-based guards,
   then compare `origin/master...HEAD`. See [contracts discipline](../odc-contracts/SKILL.md).
 - The changed unit's own tests (`go test ./...`, `pnpm --filter <pkg> test`, etc.).
-- For import-boundary changes, run the checks in
-  [the boundary policy](../odc-service-boundaries/SKILL.md#the-apps-boundary).
-  Turbo does not cache lint because resolution depends on shared configs,
-  workspace metadata and symlinks outside a package.
+- Import-boundary changes: `pnpm test:boundaries`. The root and package lint
+  commands are also required CI enforcement. Turbo does not cache lint: import
+  resolution depends on shared configs, workspace metadata and symlinks outside
+  a package. See [the boundary policy](../odc-service-boundaries/SKILL.md)
+  and [ADR-0042](../../../docs/decisions/0042-import-boundary-enforcement.md)
+  for the rule's exact limits.
 - Test-selection changes: `node --test .github/scripts/select-tests.test.mjs`
   and `node --test .github/scripts/select-tests.integration.test.mjs` after
   installing dependencies. The latter checks the real workspace dependency

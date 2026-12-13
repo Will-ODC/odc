@@ -1,7 +1,7 @@
 ---
 name: odc-design
 description: >-
-  Finds, authors and publishes ODC design-of-record mockups. Use for “what should this look like,” a screen mockup, visual direction, a palette decision, or a design Artifact, before implementing UI code.
+  Finds, authors and publishes ODC design-of-record mockups. Use when designing a screen, creating or editing a mockup, choosing a visual direction or palette, asking “what should this look like,” or publishing a design Artifact. For writing the UI code, use odc-ui.
 ---
 
 # ODC Design of Record
@@ -50,8 +50,9 @@ for the current conversation card’s selection and submission behavior.
 
 ## Review the design
 
-For operator review, walkthroughs or anything the operator will look at
-outside a local preview, [publish an Artifact](preview-and-publishing.md#publishing-a-design-as-an-artifact).
+For review, a walk-through, or anything the operator will look at rather than
+open locally, publish it as an Artifact.
+See [Artifact publishing](preview-and-publishing.md#publishing-a-design-as-an-artifact).
 Use [local preview](preview-and-publishing.md#showing-work-locally) to iterate,
 one screen at a time with feedback between screens.
 

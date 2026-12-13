@@ -38,9 +38,12 @@ Then findings, each tagged:
   Every `[BLOCKING]` cites file:line and says concretely what to change.
   Max ~10 findings; prioritize. A wall of nits is a failed review.
 
-Fix findings about this PR on its branch before merge. When a finding is
-too large for the PR, file one issue and say why in the PR, per
-[What gets an issue](../create-issue/SKILL.md#what-gets-an-issue-operator-2026-11-14).
+Findings about this PR are fixed on its branch before merge, not filed as
+issues (`create-issue`, "What gets an issue").
+When a finding is too large for the PR, file one issue for
+it and say why in the PR.
+Filing an issue cannot clear an open blocking or should-fix finding under the
+[merge gate](../odc-orchestration/SKILL.md#merging).
 
 ## Scope: which checklist applies
 

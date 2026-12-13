@@ -6,9 +6,11 @@ description: >-
 
 # ODC Storage Discipline
 
-Apply the [repository storage rules](../../../CLAUDE.md#non-negotiable-rules-from-the-implementation-plan)
-to charter-governed services. For the charter-exempt apps, see the
-[workstream index](../../../memory/INDEX.md#workstreams-different-rules).
+This entire skill applies to charter-governed services. Follow the
+[repository storage rules](../../../CLAUDE.md#non-negotiable-rules-from-the-implementation-plan)
+there. All of `apps/**` is exempt from this skill. See the
+[workstream index](../../../memory/INDEX.md#workstreams-different-rules)
+for app-specific guidance.
 
 ## Two-role pattern (every service with a DB)
 
