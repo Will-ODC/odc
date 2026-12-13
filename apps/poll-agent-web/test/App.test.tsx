@@ -2524,8 +2524,10 @@ describe("Poll Agent Web UI", () => {
       "tok_ok",
     );
     expect(urls).toEqual(["/api/embed/token?refresh=1", "/api/embed/token"]);
-    code = 429;
-    await expect(fetchEmbedToken({ refresh: true })).rejects.toThrow();
-    expect(urls).toHaveLength(3);
+    for (const status of [429, 502]) {
+      code = status;
+      await expect(fetchEmbedToken({ refresh: true })).rejects.toThrow();
+    }
+    expect(urls).toHaveLength(4);
   });
 });

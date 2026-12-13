@@ -190,6 +190,12 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         forceRefresh &&
         (!refreshVoterId || !issuedVoterIds.has(refreshVoterId))
       ) {
+        if (parseCookies(req.headers.cookie)[VOTER_COOKIE]) {
+          reply.header(
+            "Set-Cookie",
+            `${VOTER_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
+          );
+        }
         return reply
           .code(403)
           .send({ error: "Voter session required to refresh embed token" });

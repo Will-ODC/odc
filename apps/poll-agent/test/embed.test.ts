@@ -404,118 +404,118 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
     assert.equal(tokenMints, 2);
 
     // HTTP level: ?refresh=1 without cookie returns 403; with cookie ?refresh=1|true bypass cache and rate-limit at 5.
+    const origin = "http://127.0.0.1:5174";
+    const post = (
+      srv: ReturnType<typeof buildServer>,
+      url: string,
+      headers: Record<string, string> = { origin },
+    ) => srv.inject({ method: "POST", url, headers });
+    const tok = (res: Awaited<ReturnType<typeof post>>) =>
+      (res.json() as { embedToken: string }).embedToken;
     const app = buildServer({ embed });
+    let cookie = "";
     try {
-      const noCookieRefresh = await app.inject({
-        method: "POST",
-        url: "/api/embed/token?refresh=1",
-        headers: { origin: "http://127.0.0.1:5174" },
-      });
-      assert.equal(noCookieRefresh.statusCode, 403);
-      assert.equal(noCookieRefresh.headers["set-cookie"], undefined);
-      assert.deepEqual(noCookieRefresh.json(), {
+      const noCookie = await post(app, "/api/embed/token?refresh=1");
+      assert.equal(noCookie.statusCode, 403);
+      assert.equal(noCookie.headers["set-cookie"], undefined);
+      assert.deepEqual(noCookie.json(), {
         error: "Voter session required to refresh embed token",
       });
-      const forgedSession = await app.inject({
-        method: "POST",
-        url: "/api/polls/park-upgrade/sessions",
-        headers: { cookie: "poll_voter_id=forged-id" },
-      });
+      const forgedSession = await post(
+        app,
+        "/api/polls/park-upgrade/sessions",
+        { cookie: "poll_voter_id=forged-id" },
+      );
       assert.equal(forgedSession.statusCode, 201);
-      const forgedRefresh = await app.inject({
-        method: "POST",
-        url: "/api/embed/token?refresh=1",
-        headers: {
-          origin: "http://127.0.0.1:5174",
-          cookie: "poll_voter_id=forged-id",
-        },
+      const forgedRefresh = await post(app, "/api/embed/token?refresh=1", {
+        origin,
+        cookie: "poll_voter_id=forged-id",
       });
       assert.equal(forgedRefresh.statusCode, 403);
+      assert.match(
+        String(forgedRefresh.headers["set-cookie"]),
+        /poll_voter_id=;.*Max-Age=0/,
+      );
       assert.equal(tokenMints, 2);
 
-      const first = await app.inject({
-        method: "POST",
-        url: "/api/embed/token",
-        headers: { origin: "http://127.0.0.1:5174" },
-      });
+      const first = await post(app, "/api/embed/token");
       assert.equal(first.statusCode, 200);
-      const cookie = String(first.headers["set-cookie"]).split(";")[0] ?? "";
-      assert.equal(
-        (first.json() as { embedToken: string }).embedToken,
-        "tok_ref_3",
-      );
+      cookie = String(first.headers["set-cookie"]).split(";")[0] ?? "";
+      assert.equal(tok(first), "tok_ref_3");
 
-      const cached = await app.inject({
-        method: "POST",
-        url: "/api/embed/token",
-        headers: { origin: "http://127.0.0.1:5174", cookie },
-      });
+      const cached = await post(app, "/api/embed/token", { origin, cookie });
       assert.equal(cached.statusCode, 200);
-      assert.equal(
-        (cached.json() as { embedToken: string }).embedToken,
-        "tok_ref_3",
-      );
+      assert.equal(tok(cached), "tok_ref_3");
 
-      const refreshed1 = await app.inject({
-        method: "POST",
-        url: "/api/embed/token?refresh=1",
-        headers: { origin: "http://127.0.0.1:5174", cookie },
+      const r1 = await post(app, "/api/embed/token?refresh=1", {
+        origin,
+        cookie,
       });
-      assert.equal(refreshed1.statusCode, 200);
-      assert.equal(
-        (refreshed1.json() as { embedToken: string }).embedToken,
-        "tok_ref_4",
-      );
+      assert.equal(r1.statusCode, 200);
+      assert.equal(tok(r1), "tok_ref_4");
 
-      const refreshedTrue = await app.inject({
-        method: "POST",
-        url: "/api/embed/token?refresh=true",
-        headers: { origin: "http://127.0.0.1:5174", cookie },
+      const rTrue = await post(app, "/api/embed/token?refresh=true", {
+        origin,
+        cookie,
       });
-      assert.equal(refreshedTrue.statusCode, 200);
-      assert.equal(
-        (refreshedTrue.json() as { embedToken: string }).embedToken,
-        "tok_ref_5",
-      );
+      assert.equal(rTrue.statusCode, 200);
+      assert.equal(tok(rTrue), "tok_ref_5");
 
-      const cachedAfterRefresh = await app.inject({
-        method: "POST",
-        url: "/api/embed/token",
-        headers: { origin: "http://127.0.0.1:5174", cookie },
-      });
-      assert.equal(cachedAfterRefresh.statusCode, 200);
-      assert.equal(
-        (cachedAfterRefresh.json() as { embedToken: string }).embedToken,
-        "tok_ref_5",
-      );
+      const cached2 = await post(app, "/api/embed/token", { origin, cookie });
+      assert.equal(cached2.statusCode, 200);
+      assert.equal(tok(cached2), "tok_ref_5");
       assert.equal(childCreates, 2);
       assert.equal(tokenMints, 5);
 
       // 3 more force-refreshes across both allowed origins share the 5-per-window voter budget; the 6th returns 429 without minting.
-      for (const origin of [
-        "http://127.0.0.1:5174",
+      for (const o of [
+        origin,
         "http://localhost:5174",
         "http://localhost:5174",
       ]) {
-        const extra = await app.inject({
-          method: "POST",
-          url: "/api/embed/token?refresh=1",
-          headers: { origin, cookie },
+        const extra = await post(app, "/api/embed/token?refresh=1", {
+          origin: o,
+          cookie,
         });
         assert.equal(extra.statusCode, 200);
       }
-      const rateLimited = await app.inject({
-        method: "POST",
-        url: "/api/embed/token?refresh=1",
-        headers: { origin: "http://localhost:5174", cookie },
+      const limited = await post(app, "/api/embed/token?refresh=1", {
+        origin: "http://localhost:5174",
+        cookie,
       });
-      assert.equal(rateLimited.statusCode, 429);
-      assert.deepEqual(rateLimited.json(), {
+      assert.equal(limited.statusCode, 429);
+      assert.deepEqual(limited.json(), {
         error: "Too many embed token refresh requests",
       });
       assert.equal(tokenMints, 8);
     } finally {
       await app.close();
+    }
+
+    // Restart recovery: stale cookie from instance 1 is cleared on 403, plain POST re-issues, next refresh=1 succeeds.
+    const app2 = buildServer({ embed });
+    try {
+      const stale = await post(app2, "/api/embed/token?refresh=1", {
+        origin,
+        cookie,
+      });
+      assert.equal(stale.statusCode, 403);
+      assert.match(
+        String(stale.headers["set-cookie"]),
+        /poll_voter_id=;.*Max-Age=0/,
+      );
+      const reissued = await post(app2, "/api/embed/token");
+      assert.equal(reissued.statusCode, 200);
+      const cookie2 =
+        String(reissued.headers["set-cookie"]).split(";")[0] ?? "";
+      assert.notEqual(cookie2, cookie);
+      const afterRestart = await post(app2, "/api/embed/token?refresh=1", {
+        origin,
+        cookie: cookie2,
+      });
+      assert.equal(afterRestart.statusCode, 200);
+    } finally {
+      await app2.close();
     }
   });
 
