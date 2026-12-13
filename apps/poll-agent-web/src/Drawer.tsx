@@ -11,7 +11,7 @@ function setInert(el: HTMLElement, on: boolean): void {
 
 function restoreFocus(el: HTMLElement | null): void {
   if (el && el !== document.body && el.isConnected && !el.closest("[inert]")) {
-    el.focus();
+    el.focus({ preventScroll: true });
   }
 }
 
@@ -22,7 +22,7 @@ function trapTab(e: KeyboardEvent, box: HTMLElement | null): void {
   );
   if (!list.length) {
     e.preventDefault();
-    box.focus();
+    box.focus({ preventScroll: true });
     return;
   }
   const f = list[0]!;
@@ -30,10 +30,10 @@ function trapTab(e: KeyboardEvent, box: HTMLElement | null): void {
   const cur = document.activeElement;
   if (e.shiftKey && (cur === f || cur === box || !box.contains(cur))) {
     e.preventDefault();
-    l.focus();
+    l.focus({ preventScroll: true });
   } else if (!e.shiftKey && (cur === l || !box.contains(cur))) {
     e.preventDefault();
-    f.focus();
+    f.focus({ preventScroll: true });
   }
 }
 
@@ -67,7 +67,7 @@ export function Drawer(props: DrawerProps) {
     if (!open) return;
     const cur = document.activeElement;
     prevFocusRef.current = cur instanceof HTMLElement ? cur : null;
-    panelRef.current?.focus();
+    panelRef.current?.focus({ preventScroll: true });
   }, [open]);
 
   useEffect(() => {
@@ -88,7 +88,7 @@ export function Drawer(props: DrawerProps) {
         }
       }
       document.body.style.overflow = "hidden";
-      if (!inPanel()) panelRef.current?.focus();
+      if (!inPanel()) panelRef.current?.focus({ preventScroll: true });
     }
     const onKey = (e: KeyboardEvent) => {
       // Cross-origin LL-Lamb iframe keys never reach window; Close button & backdrop still work.

@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef, useState, type Ref } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Drawer } from "../src/Drawer.js";
 
 afterEach(() => {
@@ -40,6 +40,7 @@ describe("Drawer", () => {
     render(<Harness refObj={ref} />);
     const trigger = screen.getByRole("button", { name: "Toggle" });
     const panel = document.getElementById("test-drawer")!;
+    const focusSpy = vi.spyOn(panel, "focus");
     const frame = panel.querySelector("iframe")!;
     expect(ref.current).toBe(panel);
     expect(panel.getAttribute("aria-hidden")).toBe("true");
@@ -47,6 +48,7 @@ describe("Drawer", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
 
     await user.click(trigger);
+    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
     const dialog = screen.getByRole("dialog", { name: "Custom panel" });
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     expect(dialog.contains(document.activeElement)).toBe(true);
