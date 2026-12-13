@@ -32,6 +32,11 @@
   --radius: 12px;
   --radius-lg: 16px;
   --radius-xl: 20px;
+  --header-height: 52px;
+  --ai-drawer-width: 400px;
+  --drawer-duration: 220ms;
+  /* Single place to tune LL-Lamb top-bar crop (cross-origin controls stay tabbable if resized). */
+  --embed-chrome-offset: 48px;
   --ease: 150ms cubic-bezier(0.2, 0, 0, 1);
   font-family:
     Inter,
@@ -613,42 +618,95 @@ body {
   min-height: 360px;
 }
 
-.feed-drawer-backdrop {
+.drawer-root {
   position: fixed;
   inset: 0;
-  z-index: 35;
-  display: flex;
-  justify-content: flex-start;
+  z-index: 40;
+  overflow: clip;
+  pointer-events: none;
+  transition: background var(--drawer-duration) ease-out;
+}
+.drawer-root.is-modal.is-open {
+  pointer-events: auto;
   background: var(--backdrop);
 }
-
-.feed-drawer {
-  width: min(400px, 92vw);
-  height: 100dvh;
+.drawer-root.is-docked {
+  top: var(--header-height);
+  left: auto;
+  width: var(--ai-drawer-width);
+  z-index: 15;
+}
+.drawer-panel {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(100vw, 420px);
   display: flex;
   flex-direction: column;
   background: var(--surface);
-  border-right: 1px solid var(--border-strong);
+  border-left: 1px solid var(--border-strong);
+  transform: translateX(100%);
+  transition: transform var(--drawer-duration) ease-out;
+  pointer-events: none;
+}
+.drawer-root.is-open .drawer-panel {
+  transform: translateX(0);
+  pointer-events: auto;
+}
+.drawer-root.is-modal.is-open .drawer-panel {
   box-shadow: var(--shadow-elevated);
 }
-
-.feed-drawer:focus:not(:focus-visible) {
+.drawer-root.is-docked .drawer-panel {
+  width: 100%;
+  border-left-color: var(--border);
+}
+.drawer-panel:focus,
+.messages:focus {
   outline: none;
 }
-
-.overlay-title {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
-}
-
-.feed-drawer-head {
+.drawer-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 6px 8px 6px 16px;
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.drawer-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.drawer-close {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.35rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.drawer-close:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.drawer-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.drawer-body,
+.ai-drawer-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ai-drawer-body {
+  overflow: hidden;
 }
 
 .feed-drawer-body {
@@ -662,6 +720,12 @@ body {
   border: 0;
   padding: 4px;
   background: transparent;
+}
+
+@media (max-width: 520px) {
+  .drawer-panel {
+    width: 100vw;
+  }
 }
 
 .ai-column > .embed-shell {
@@ -995,20 +1059,33 @@ body {
   background: var(--bg);
 }
 
-.embed-frame-host {
-  width: 100%;
-  height: 160px;
-  transition: height 220ms ease;
+.embed-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
 }
 
-.embed-frame-host[data-expanded="true"] {
-  height: 520px;
+.embed-frame-clip {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.embed-frame-host {
+  position: absolute;
+  inset: calc(-1 * var(--embed-chrome-offset)) 0 auto;
+  height: calc(100% + var(--embed-chrome-offset));
 }
 
 .embed-frame-host iframe {
   display: block;
-  max-width: 100%;
-  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  border: 0;
 }
 
 /* ── Built-in Chat Stream & Floating Composer ─────────────────────── */
@@ -1314,7 +1391,10 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .embed-frame-host,
+  .drawer-root,
+  .drawer-panel,
+  .layout,
+  .path-header,
   .sidebar,
   .back-link,
   .ghost-btn,
@@ -1699,9 +1779,15 @@ svg.line .dot {
 .path-header {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 20;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
+}
+
+.path-header .header-toggle.is-active {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 
 .path-header-inner,
@@ -1709,6 +1795,31 @@ svg.line .dot {
   width: min(100%, 680px);
   margin-inline: auto;
   padding-inline: 16px;
+}
+
+@media (min-width: 1100px) {
+  .path-header {
+    height: var(--header-height);
+    display: flex;
+    align-items: center;
+    transition:
+      margin-right var(--drawer-duration) ease-out,
+      padding-right var(--drawer-duration) ease-out;
+  }
+  .layout {
+    transition: padding-right var(--drawer-duration) ease-out;
+  }
+  .layout.ai-docked-open {
+    padding-right: var(--ai-drawer-width);
+  }
+  .layout.ai-docked-open .path-header {
+    margin-right: calc(-1 * var(--ai-drawer-width));
+    padding-right: var(--ai-drawer-width);
+  }
+  .path-header-inner,
+  .poll-path {
+    padding-inline: 24px;
+  }
 }
 
 .path-header-inner {
@@ -1772,20 +1883,14 @@ svg.line .dot {
   background: var(--dot-current);
 }
 
-.poll-path:not([hidden]),
-.ask-section {
+.poll-path:not([hidden]) {
   display: grid;
   gap: 14px;
   padding-block: 20px 32px;
 }
 
-.ask-section {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .folded-poll,
-.path-article,
-.ask-section {
+.path-article {
   padding: 12px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -1983,22 +2088,26 @@ svg.line .dot {
 }
 
 .builtin-chat-card {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
 .builtin-chat-card .messages {
-  max-height: 420px;
-  padding: 0;
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  padding: 14px 16px;
   gap: 10px;
 }
 
-.builtin-chat-card .messages:has(.bubble) {
-  margin-bottom: 12px;
+.builtin-chat-card .composer {
+  padding: 10px 14px 14px;
 }
 
-.builtin-chat-card .composer {
-  padding: 12px 0 0;
+.ai-drawer-body .question-chips {
+  padding: 8px 14px;
 }
 
 .question-chips {

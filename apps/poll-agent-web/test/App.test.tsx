@@ -283,11 +283,14 @@ describe("Poll Agent Web UI", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Auto-opens directly into the trending poll with the first-time welcome.
+    // The trending poll opens first. The welcome is inside Ask AI.
+    await waitFor(questionCard);
+    await user.click(screen.getByRole("button", { name: "Ask AI" }));
+    const ai = screen.getByRole("dialog", { name: "Ask AI" });
     expect(
-      await screen.findByText(/Welcome to Online Democracy Commons/i),
+      await within(ai).findByText(/Welcome to Online Democracy Commons/i),
     ).toBeTruthy();
-    // The results-and-reference strip above the chat was removed (operator, 2026-12-12).
+    await user.keyboard("{Escape}");
     expect(
       screen.queryByRole("region", { name: "Poll snapshot and reference" }),
     ).toBeNull();
@@ -410,19 +413,32 @@ describe("Poll Agent Web UI", () => {
       }),
     );
 
+    // Saved open state must not auto-open the modal drawer on narrow screens.
+    window.sessionStorage.setItem("odc_poll_agent_ai_drawer_open_v1", "1");
+    const user = userEvent.setup();
     render(<App />);
 
-    expect(
-      await screen.findByRole("region", { name: "LL-Lamb embedded poll chat" }),
-    ).toBeTruthy();
-    const header = within(screen.getByRole("banner"));
+    const header = within(await screen.findByRole("banner"));
     expect(header.getByRole("link", { name: "Browse all" })).toBeTruthy();
     const comments = header.getByRole("button", { name: "Comments" });
-    expect(header.getAllByRole("button")).toEqual([comments]);
+    const askAi = header.getByRole("button", { name: "Ask AI" });
+    expect(header.getAllByRole("button")).toEqual([comments, askAi]);
+    expect(askAi.getAttribute("aria-expanded")).toBe("false");
+    expect(askAi.getAttribute("aria-controls")).toBe("ai-drawer");
     expect(
       header.getByRole("img", { name: "0 of 1 polls answered" }),
     ).toBeTruthy();
-    await userEvent.setup().click(comments);
+
+    await user.click(askAi);
+    expect(askAi.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      await screen.findByRole("region", { name: "LL-Lamb embedded poll chat" }),
+    ).toBeTruthy();
+
+    // Close Ask AI to return to the header and open Comments.
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(askAi.getAttribute("aria-expanded")).toBe("false");
+    await user.click(comments);
     expect(screen.getByRole("dialog", { name: "Community feed" })).toBeTruthy();
   });
 
@@ -514,7 +530,13 @@ describe("Poll Agent Web UI", () => {
     expect(openSessions[0]).toEqual({ key: "welcome:park-upgrade" });
     expect(sentMessages).toEqual([]);
 
-    // Check that browsing keeps the iframe and its token.
+    // Opening and closing the AI drawer keeps the iframe mounted.
+    const askAi = screen.getByRole("button", { name: "Ask AI" });
+    await user.click(askAi);
+    await user.keyboard("{Escape}");
+    await user.click(askAi);
+    expect(embedMock).toHaveBeenCalledTimes(1);
+    await user.keyboard("{Escape}");
     await user.click(await screen.findByRole("link", { name: "Browse all" }));
     await user.click(
       screen.getByRole("button", { name: /Local Transit Priority/i }),
@@ -620,6 +642,8 @@ describe("Poll Agent Web UI", () => {
       render(<App />);
 
       await waitFor(() => expect(tools.length).toBeGreaterThan(0));
+      const askAi = screen.getByRole("button", { name: "Ask AI" });
+      await user.click(askAi);
       const proposeVote = tools.find((t) => t.name === "propose_vote")!;
       const optionLabels = ["Night trail lighting"];
       await act(async () => {
@@ -627,6 +651,7 @@ describe("Poll Agent Web UI", () => {
       });
       const card = questionCard();
       expect(document.activeElement).toBe(card);
+      expect(askAi.getAttribute("aria-expanded")).toBe("false");
       const suggested = within(card).getByRole(
         method === "single" ? "button" : "checkbox",
         { name: /^Night trail lighting/ },
@@ -998,30 +1023,31 @@ describe("Poll Agent Web UI", () => {
 
       const user = userEvent.setup();
       render(<App />);
-      const composer = await screen.findByLabelText(
-        "Share your view in your own words",
-      );
+      await waitFor(questionCard);
       expect(screen.queryByRole("dialog")).toBeNull();
+      const askAi = screen.getByRole("button", { name: "Ask AI" });
+      await user.click(askAi);
+      const ai = within(screen.getByRole("dialog", { name: "Ask AI" }));
+      const composer = ai.getByLabelText("Share your view in your own words");
       const scrolled: Element[] = [];
       Element.prototype.scrollIntoView = function (this: Element) {
         scrolled.push(this);
       };
       if (source === "suggested") {
         await user.click(
-          screen.getByRole("button", { name: "What are neighbors saying?" }),
+          ai.getByRole("button", { name: "What are neighbors saying?" }),
         );
       } else {
         await user.type(composer, "I want night trail lighting for safety");
-        await user.click(screen.getByRole("button", { name: "Send" }));
+        await user.click(ai.getByRole("button", { name: "Send" }));
       }
 
       // The card is pre-filled and focused before the voter taps a tile.
       await waitFor(() => expect(document.activeElement).toBe(questionCard()));
       const card = questionCard();
       expect(scrolled).toEqual([card]);
-      expect(
-        screen.queryByRole("button", { name: "What are neighbors saying?" }),
-      ).toBeNull();
+      expect(askAi.getAttribute("aria-expanded")).toBe("false");
+      expect(ai.queryByText("What are neighbors saying?")).toBeNull();
       const tile = within(card).getByRole("button", {
         name: /^Night trail lighting/,
       });
@@ -1035,9 +1061,11 @@ describe("Poll Agent Web UI", () => {
         await within(card).findByRole("region", { name: "Poll results" }),
       ).toBeTruthy();
       expect(saves).toBe(1);
-      expect(
-        screen.getByRole("button", { name: /neighbors saying/ }),
-      ).toHaveProperty("disabled", false);
+      await user.click(askAi);
+      const chip = ai.getByRole("button", {
+        name: "What are neighbors saying?",
+      });
+      expect(chip).toHaveProperty("disabled", false);
     },
   );
 
@@ -1128,6 +1156,7 @@ describe("Poll Agent Web UI", () => {
     ).toBeTruthy();
     expect(started).toEqual(["sess-1"]);
 
+    await user.click(screen.getByRole("button", { name: "Ask AI" }));
     expect(await screen.findByText("Your vote is recorded.")).toBeTruthy();
     const neighborsChip = () =>
       screen.getByRole("button", { name: "What are neighbors saying?" });
@@ -1165,6 +1194,7 @@ describe("Poll Agent Web UI", () => {
     const error = await within(conversation).findByRole("alert");
     expect(error.textContent).toBe("Try asking again.");
     expect(scrolled).toHaveLength(scrollCount);
+    await user.keyboard("{Escape}");
     expect(
       within(card()).getByText("Night trail lighting · your pick"),
     ).toBeTruthy();
@@ -1221,11 +1251,13 @@ describe("Poll Agent Web UI", () => {
       await within(card).findByRole("button", { name: "Change my vote" }),
     );
     await user.click(pick(/^Fenced dog park/));
+    await user.click(screen.getByRole("button", { name: "Ask AI" }));
     await user.click(
       screen.getByRole("button", { name: "What are neighbors saying?" }),
     );
     await screen.findByText("Lighting helps.");
     await waitFor(() => expect(refetches).toBeGreaterThanOrEqual(2));
+    await user.keyboard("{Escape}");
     expect(pick(/^Fenced dog park/).getAttribute("aria-checked")).toBe("true");
     await act(async () => {
       resolveRefetch(
@@ -1727,6 +1759,7 @@ describe("Poll Agent Web UI", () => {
     // Built-in chat proposes a brand-new answer: the add row is filled in.
     enableEmbed = false;
     act(() => onError({ message: "Token expired" }));
+    await user.click(screen.getByRole("button", { name: "Ask AI" }));
     await user.type(
       screen.getByLabelText("Share your view in your own words"),
       "A splash pad",
@@ -1818,15 +1851,94 @@ describe("Poll Agent Web UI", () => {
     ).toBe("true");
 
     // A one-option chat suggestion cannot answer a score poll: taps and focus stay.
+    await user.click(screen.getByRole("button", { name: "Ask AI" }));
     const composer = screen.getByLabelText("Share your view in your own words");
     await user.type(composer, "dogs");
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(screen.queryByText("Thinking…")).toBeNull());
+    await user.keyboard("{Escape}");
     expect(document.activeElement).not.toBe(questionCard());
     expect(
       within(lighting)
         .getByRole("radio", { name: "4 out of 5" })
         .getAttribute("aria-checked"),
     ).toBe("true");
+  });
+
+  it("docks Ask AI on desktop (>=1100px), switches modes across breakpoint without remounting embed, and keeps docked open when Comments opens", async () => {
+    let onMediaChange: ((e: MediaQueryListEvent) => void) | undefined;
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((q: string) => ({
+        matches: q.includes("min-width: 1100px"),
+        media: q,
+        addEventListener: (_: string, fn: (e: MediaQueryListEvent) => void) => {
+          if (q.includes("min-width: 1100px")) onMediaChange = fn;
+        },
+        removeEventListener: vi.fn(),
+      })),
+    );
+    const embedMock = vi.fn(() => {
+      const c = {
+        setContext: () => c,
+        defineAgent: () => c,
+        on: () => c,
+        openSession: () => c,
+        destroy: vi.fn(),
+      };
+      return c;
+    });
+    window.OnStep = { defineTool: (d) => d, embed: embedMock };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/polls") return jsonResponse({ polls: [SAMPLE_POLL] });
+        if (url.endsWith("/sessions"))
+          return jsonResponse({ session: makeSession() }, 201);
+        if (url === "/api/embed/token") return jsonResponse(COMMENT_EMBED);
+        if (url.includes("/comments"))
+          return jsonResponse({ pollId: "park-upgrade", comments: [] });
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    const askAi = await screen.findByRole("button", { name: "Ask AI" });
+    await user.click(askAi);
+    await waitFor(() => expect(embedMock).toHaveBeenCalledTimes(1));
+    expect(
+      window.sessionStorage.getItem("odc_poll_agent_ai_drawer_open_v1"),
+    ).toBe("1");
+    const aiPanel = document.getElementById("ai-drawer")!;
+    expect(document.activeElement).toBe(aiPanel);
+    expect(aiPanel.getAttribute("role")).toBeNull();
+
+    // Flip docked -> modal with focus outside: focus lands in drawer, embed does not remount.
+    askAi.focus();
+    act(() => onMediaChange?.({ matches: false } as MediaQueryListEvent));
+    expect(aiPanel.getAttribute("role")).toBe("dialog");
+    expect(aiPanel.getAttribute("aria-modal")).toBe("true");
+    expect(aiPanel.contains(document.activeElement)).toBe(true);
+    expect(embedMock).toHaveBeenCalledTimes(1);
+
+    // Flip modal -> docked with focus inside: focus stays in drawer, embed does not remount.
+    const aiClose = within(aiPanel).getByRole("button", { name: "Close" });
+    aiClose.focus();
+    act(() => onMediaChange?.({ matches: true } as MediaQueryListEvent));
+    expect(aiPanel.getAttribute("role")).toBeNull();
+    expect(aiPanel.getAttribute("aria-modal")).toBeNull();
+    expect(document.activeElement).toBe(aiClose);
+    expect(embedMock).toHaveBeenCalledTimes(1);
+
+    const commentsBtn = screen.getByRole("button", { name: "Comments" });
+    await user.click(commentsBtn);
+    expect(screen.getByRole("dialog", { name: "Community feed" })).toBeTruthy();
+    expect(askAi.getAttribute("aria-expanded")).toBe("true");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
+    expect(document.activeElement).toBe(commentsBtn);
+    expect(aiPanel.closest("[inert]")).toBeNull();
+    expect(askAi.getAttribute("aria-expanded")).toBe("true");
   });
 });

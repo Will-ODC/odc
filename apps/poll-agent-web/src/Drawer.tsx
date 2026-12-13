@@ -1,0 +1,165 @@
+import { useEffect, useId, useRef, type ReactNode, type Ref } from "react";
+import { createPortal } from "react-dom";
+
+const FOCUSABLE =
+  'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+function setInert(el: HTMLElement, on: boolean): void {
+  el.toggleAttribute("inert", on);
+  if ("inert" in el) (el as HTMLElement & { inert: boolean }).inert = on;
+}
+
+function restoreFocus(el: HTMLElement | null): void {
+  if (el && el !== document.body && el.isConnected && !el.closest("[inert]")) {
+    el.focus({ preventScroll: true });
+  }
+}
+
+function trapTab(e: KeyboardEvent, box: HTMLElement | null): void {
+  if (e.key !== "Tab" || !box) return;
+  const list = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    (el) => !el.closest("[hidden],[inert]"),
+  );
+  if (!list.length) {
+    e.preventDefault();
+    box.focus({ preventScroll: true });
+    return;
+  }
+  const f = list[0]!;
+  const l = list[list.length - 1]!;
+  const cur = document.activeElement;
+  if (e.shiftKey && (cur === f || cur === box || !box.contains(cur))) {
+    e.preventDefault();
+    l.focus({ preventScroll: true });
+  } else if (!e.shiftKey && (cur === l || !box.contains(cur))) {
+    e.preventDefault();
+    f.focus({ preventScroll: true });
+  }
+}
+
+export interface DrawerProps {
+  open: boolean;
+  onClose: () => void;
+  side?: "right";
+  title: string;
+  id?: string;
+  labelledBy?: string;
+  "aria-label"?: string;
+  docked?: boolean;
+  className?: string;
+  ref?: Ref<HTMLElement>;
+  children: ReactNode;
+}
+
+export function Drawer(props: DrawerProps) {
+  const { open, onClose, side = "right", title, id, docked = false } = props;
+  const autoTitleId = useId();
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (panelRef.current) setInert(panelRef.current, !open);
+    if (!open) return;
+    const cur = document.activeElement;
+    prevFocusRef.current = cur instanceof HTMLElement ? cur : null;
+    panelRef.current?.focus({ preventScroll: true });
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const inPanel = () =>
+      Boolean(panelRef.current?.contains(document.activeElement));
+    const inerted: HTMLElement[] = [];
+    const prevOverflow = document.body.style.overflow;
+    if (!docked) {
+      for (const el of rootRef.current?.parentElement?.children ?? []) {
+        if (
+          el !== rootRef.current &&
+          el instanceof HTMLElement &&
+          !el.hasAttribute("inert")
+        ) {
+          setInert(el, true);
+          inerted.push(el);
+        }
+      }
+      document.body.style.overflow = "hidden";
+      if (!inPanel()) panelRef.current?.focus({ preventScroll: true });
+    }
+    const onKey = (e: KeyboardEvent) => {
+      // Cross-origin LL-Lamb iframe keys never reach window; Close button & backdrop still work.
+      if (e.key === "Escape") {
+        if (!docked || inPanel()) {
+          e.preventDefault();
+          onCloseRef.current();
+        }
+      } else if (!docked) trapTab(e, panelRef.current);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      if (!docked) {
+        document.body.style.overflow = prevOverflow;
+        for (const el of inerted) setInert(el, false);
+      }
+      if (!openRef.current && (!docked || inPanel())) {
+        restoreFocus(prevFocusRef.current);
+        prevFocusRef.current = null;
+      }
+    };
+  }, [open, docked]);
+
+  const ariaLabel = props["aria-label"];
+  const drawer = (
+    <div
+      ref={rootRef}
+      className={`drawer-root drawer-${side} ${docked ? "is-docked" : "is-modal"}${open ? " is-open" : ""}`}
+      role="presentation"
+      onClick={(e) => {
+        if (!docked && open && e.target === e.currentTarget) onClose();
+      }}
+    >
+      <aside
+        {...(id ? { id } : {})}
+        ref={(node) => {
+          panelRef.current = node;
+          if (typeof props.ref === "function") props.ref(node);
+          else if (props.ref) props.ref.current = node;
+        }}
+        className={
+          props.className ? `drawer-panel ${props.className}` : "drawer-panel"
+        }
+        role={docked ? undefined : "dialog"}
+        aria-modal={!docked && open ? true : undefined}
+        aria-hidden={open ? undefined : true}
+        {...(ariaLabel
+          ? { "aria-label": ariaLabel }
+          : { "aria-labelledby": props.labelledBy ?? autoTitleId })}
+        inert={!open}
+        tabIndex={-1}
+      >
+        <div className="drawer-header">
+          <h2 id={autoTitleId} className="drawer-title">
+            {title}
+          </h2>
+          <button
+            type="button"
+            className="drawer-close"
+            aria-label="Close"
+            onClick={onClose}
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        </div>
+        <div className="drawer-body">{props.children}</div>
+      </aside>
+    </div>
+  );
+  return typeof document === "undefined"
+    ? drawer
+    : createPortal(drawer, document.body);
+}

@@ -29,6 +29,7 @@ import {
   type VotePair,
 } from "./api.js";
 import { ConversationFeed } from "./ConversationFeed.js";
+import { Drawer } from "./Drawer.js";
 import {
   EmbedChatPane,
   QuestionChips,
@@ -44,6 +45,8 @@ import { useMyVote } from "./useMyVote.js";
 
 const EMBED_TOKEN_CACHE_KEY = "odc_poll_agent_embed_token_v1";
 const SEEN_INTRO_KEY = "odc_poll_agent_seen_intro_v1";
+const AI_DRAWER_OPEN_KEY = "odc_poll_agent_ai_drawer_open_v1";
+const DESKTOP_DRAWER_MEDIA = "(min-width: 1100px)";
 const EMBED_TOKEN_REFRESH_BUFFER_MS = 5 * 60_000;
 
 function isEmbedTokenFresh(
@@ -151,36 +154,29 @@ function foldedAnswer(
   return `${picked} · ${Math.round(share * 100)}% agree`;
 }
 
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+function readAiDrawerOpen(): boolean {
+  try {
+    return window.sessionStorage.getItem(AI_DRAWER_OPEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
-function handleDialogTabTrap(
-  e: globalThis.KeyboardEvent,
-  container: HTMLElement | null,
-) {
-  if (e.key !== "Tab" || !container) return;
-  const focusables = Array.from(
-    container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+function useIsDesktop(): boolean {
+  const [desktop, setDesktop] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.(DESKTOP_DRAWER_MEDIA).matches),
   );
-  if (focusables.length === 0) {
-    e.preventDefault();
-    container.focus();
-    return;
-  }
-  const first = focusables[0]!;
-  const last = focusables[focusables.length - 1]!;
-  if (e.shiftKey) {
-    if (
-      document.activeElement === first ||
-      document.activeElement === container
-    ) {
-      e.preventDefault();
-      last.focus();
-    }
-  } else if (document.activeElement === last) {
-    e.preventDefault();
-    first.focus();
-  }
+  useEffect(() => {
+    const mql = window.matchMedia?.(DESKTOP_DRAWER_MEDIA);
+    if (!mql) return;
+    setDesktop(mql.matches);
+    const onChange = (e: MediaQueryListEvent) => setDesktop(e.matches);
+    mql.addEventListener?.("change", onChange);
+    return () => mql.removeEventListener?.("change", onChange);
+  }, []);
+  return desktop;
 }
 
 export function App() {
@@ -212,6 +208,12 @@ export function App() {
   const [pathReady, setPathReady] = useState(false);
   const checkedPathRef = useRef(false);
   const cards = useCards(activePollId);
+  const isDesktop = useIsDesktop();
+  const isDesktopRef = useRef(isDesktop);
+  isDesktopRef.current = isDesktop;
+  const [aiDrawerOpen, setAiDrawerOpen] = useState<boolean>(
+    () => isDesktop && readAiDrawerOpen(),
+  );
   const [feedDrawerOpen, setFeedDrawerOpen] = useState(false);
   const [comments, setComments] = useState<PollComment[]>([]);
   const [endorsedCommentIds, setEndorsedCommentIds] = useState<Set<string>>(
@@ -253,8 +255,6 @@ export function App() {
   const resultsReqRef = useRef(0);
   const sessionReqRef = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const feedDrawerRef = useRef<HTMLElement | null>(null);
-  const feedPreviousFocusRef = useRef<HTMLElement | null>(null);
   const commentsReqRef = useRef(0);
   const conversationRef = useRef<HTMLElement | null>(null);
   const browseHeadingRef = useRef<HTMLHeadingElement | null>(null);
@@ -263,10 +263,25 @@ export function App() {
   const [revealReply, setRevealReply] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
 
-  // Scroll to the inline Question card and move focus to it.
+  // Close modal drawers so the voter can tap an answer on a Pick one poll
+  // or use Confirm on other polls.
   const focusQuestion = useCallback(() => {
     setFeedDrawerOpen(false);
+    if (!isDesktopRef.current) setAiDrawerOpen(false);
     setQuestionFocus((n) => n + 1);
+  }, []);
+
+  const openFeedDrawer = useCallback(() => {
+    if (!isDesktopRef.current) setAiDrawerOpen(false);
+    setFeedDrawerOpen(true);
+  }, []);
+
+  const toggleAiDrawer = useCallback(() => {
+    setAiDrawerOpen((open) => {
+      const next = !open;
+      if (next) setFeedDrawerOpen(false);
+      return next;
+    });
   }, []);
 
   const loadComments = useCallback(
@@ -481,34 +496,24 @@ export function App() {
   }, [polls, session]);
 
   useEffect(() => {
-    if (!feedDrawerOpen) return;
-    feedPreviousFocusRef.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    feedDrawerRef.current?.focus();
-
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setFeedDrawerOpen(false);
-        return;
-      }
-      handleDialogTabTrap(e, feedDrawerRef.current);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      const prev = feedPreviousFocusRef.current;
-      feedPreviousFocusRef.current = null;
-      if (prev && prev.isConnected) {
-        prev.focus();
-      }
-    };
-  }, [feedDrawerOpen]);
+    try {
+      window.sessionStorage.setItem(
+        AI_DRAWER_OPEN_KEY,
+        aiDrawerOpen ? "1" : "0",
+      );
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [aiDrawerOpen]);
 
   useEffect(() => {
-    // Scroll only the message list, so the Question card above stays in view.
+    if (!isDesktop && feedDrawerOpen && aiDrawerOpen) {
+      setAiDrawerOpen(false);
+    }
+  }, [isDesktop, feedDrawerOpen, aiDrawerOpen]);
+
+  useEffect(() => {
+    // Keep chat scrolling inside the drawer.
     const box = messagesEndRef.current?.parentElement;
     if (!box || typeof box.scrollTo !== "function") return;
     box.scrollTo({ top: box.scrollHeight, behavior: scrollBehavior() });
@@ -788,7 +793,7 @@ export function App() {
     anonymous?: boolean;
   }) => {
     setCommentDraftFromAgent(input);
-    setFeedDrawerOpen(true);
+    openFeedDrawer();
     return { ok: true };
   };
 
@@ -903,9 +908,12 @@ export function App() {
     activeSession.state !== "recorded" &&
     activeSession.turnCount >= activeSession.maxTurns;
   const inputDisabled = busy || !activeSession || atTurnCap;
+  const aiAvailable = Boolean(activePoll || embedReady);
+  const aiOpen = aiAvailable && aiDrawerOpen && !showHome;
+  const feedOpen = Boolean(activePoll && feedDrawerOpen && !showHome);
 
   return (
-    <div className="layout">
+    <div className={`layout${aiOpen && isDesktop ? " ai-docked-open" : ""}`}>
       {showHome && (
         <main className="home-shell" id="browse">
           <header className="home-header">
@@ -1002,8 +1010,24 @@ export function App() {
             />
           )}
           {activePoll && (
-            <button type="button" onClick={() => setFeedDrawerOpen(true)}>
+            <button
+              type="button"
+              aria-expanded={feedOpen}
+              aria-controls="community-feed-drawer"
+              onClick={openFeedDrawer}
+            >
               Comments
+            </button>
+          )}
+          {aiAvailable && (
+            <button
+              type="button"
+              className={aiOpen ? "header-toggle is-active" : "header-toggle"}
+              aria-expanded={aiOpen}
+              aria-controls="ai-drawer"
+              onClick={toggleAiDrawer}
+            >
+              Ask AI
             </button>
           )}
           <a
@@ -1088,10 +1112,17 @@ export function App() {
             )}
           </>
         )}
-        {(activePoll || embedReady) && (
-          <section className="ask-section" aria-label="Ask about this poll">
-            <h2 className="overlay-title">Ask about this poll</h2>
-            <div>
+        {aiAvailable && (
+          <Drawer
+            id="ai-drawer"
+            open={aiOpen}
+            onClose={() => setAiDrawerOpen(false)}
+            side="right"
+            title="Ask AI"
+            docked={isDesktop}
+            className="ai-drawer"
+          >
+            <div className="ai-drawer-body">
               {embedReady &&
                 embedInfo?.embedToken &&
                 embedInfo.appOrigin &&
@@ -1132,12 +1163,11 @@ export function App() {
                         <div>
                           Welcome to Online Democracy Commons! Neighbors use
                           this space to discuss local ideas and vote together.
-                          Answer the question above, or share your view below.
                         </div>
                       </div>
                     )}
                     {activeSession?.messages
-                      // The question is on the card above; don't repeat it.
+                      // The poll card already shows the question.
                       .filter((m) => m.content !== activePoll.prompt)
                       .map((msg, idx) => (
                         <div
@@ -1220,56 +1250,37 @@ export function App() {
                 </div>
               )}
             </div>
-          </section>
+          </Drawer>
         )}
 
-        {activePoll && feedDrawerOpen && (
-          <div
-            className="feed-drawer-backdrop"
-            role="presentation"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setFeedDrawerOpen(false);
-            }}
+        {activePoll && (
+          <Drawer
+            id="community-feed-drawer"
+            open={feedOpen}
+            onClose={() => setFeedDrawerOpen(false)}
+            side="right"
+            title="Community feed"
+            className="feed-drawer"
           >
-            <aside
-              id="community-feed-drawer"
-              ref={feedDrawerRef}
-              className="feed-drawer"
-              role="dialog"
-              aria-modal="true"
-              aria-label="Community feed"
-              tabIndex={-1}
-            >
-              <div className="feed-drawer-head">
-                <h2 className="overlay-title">Community feed</h2>
-                <button
-                  type="button"
-                  className="ghost-btn btn-sm"
-                  onClick={() => setFeedDrawerOpen(false)}
-                >
-                  Close
-                </button>
-              </div>
-              <div className="feed-drawer-body">
-                <ConversationFeed
-                  poll={activePoll}
-                  polls={polls}
-                  comments={comments}
-                  framing={commentFraming}
-                  loading={commentsLoading}
-                  error={commentsError}
-                  endorsedIds={endorsedCommentIds}
-                  endorsingIds={endorsingCommentIds}
-                  onRetry={() => void loadComments(activePoll.id, "balanced")}
-                  onSelectPoll={goToPoll}
-                  onOpenVote={focusQuestion}
-                  onEndorseComment={handleEndorseComment}
-                  draftFromAgent={commentDraftFromAgent}
-                  onPostComment={handlePostComment}
-                />
-              </div>
-            </aside>
-          </div>
+            <div className="feed-drawer-body">
+              <ConversationFeed
+                poll={activePoll}
+                polls={polls}
+                comments={comments}
+                framing={commentFraming}
+                loading={commentsLoading}
+                error={commentsError}
+                endorsedIds={endorsedCommentIds}
+                endorsingIds={endorsingCommentIds}
+                onRetry={() => void loadComments(activePoll.id, "balanced")}
+                onSelectPoll={goToPoll}
+                onOpenVote={focusQuestion}
+                onEndorseComment={handleEndorseComment}
+                draftFromAgent={commentDraftFromAgent}
+                onPostComment={handlePostComment}
+              />
+            </div>
+          </Drawer>
         )}
       </main>
     </div>
