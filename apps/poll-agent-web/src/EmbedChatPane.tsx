@@ -151,7 +151,7 @@ function buildSystemPrompt(
     `<poll_data>${snapshot.text}</poll_data>`,
     "Use everyday words and short sentences. Answer the question asked using the poll context and cite relevant sources. If information is missing, say so.",
     "Use get_results or get_comments when a question needs current tallies or community perspectives.",
-    "If the voter asks to pick an option, use propose_vote to pre-fill the poll card. A vote is saved only when the voter taps Lock it in on the poll card; never say it is saved before that.",
+    "If the voter asks to pick an option, use propose_vote to pre-fill the poll card. The voter saves by tapping an answer on a Pick one poll or tapping Confirm on any other poll. Never say a vote is saved before the voter acts.",
     "If the voter asks to post a comment, use propose_comment for their review. Refuse abusive, harassing, harmful, or illegal drafts.",
   ];
   return lines.join("\n");
@@ -375,7 +375,7 @@ export function EmbedChatPane({
         const proposeVote = OnStep.defineTool({
           name: "propose_vote",
           description:
-            "Pre-fill the poll card; the voter confirms by tapping Lock it in. Pass optionId or optionLabels for single/approval polls, or pairs ([{optionId, value}]) for approval, ranked, or score polls.",
+            "Pre-fill the poll card for review. The voter taps an answer to vote on a single poll or taps Confirm on other polls. Pass optionId or optionLabels for single/approval polls, or pairs ([{optionId, value}]) for approval, ranked, or score polls.",
           parameters: {
             type: "object",
             properties: {

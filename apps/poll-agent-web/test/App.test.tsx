@@ -9,7 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
-import type { PollResults } from "../src/api.js";
+import type { PollResults, VotePair } from "../src/api.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -219,7 +219,16 @@ describe("Poll Agent Web UI", () => {
         if (url === "/api/polls/park-upgrade/cards") {
           return jsonResponse({
             pollId: "park-upgrade",
-            articles: [],
+            articles: [
+              {
+                id: "park-plans",
+                title: "Riverside Park plans",
+                source: "Park board",
+                readTime: "2 min read",
+                summary: "A look at the park improvements.",
+                body: "Work starts next year.",
+              },
+            ],
             reference: null,
             copy: {
               hello: "Hi",
@@ -230,19 +239,24 @@ describe("Poll Agent Web UI", () => {
           });
         }
         if (url === "/api/sessions/sess-1/ballot" && init?.method === "POST") {
-          ballots.push(JSON.parse(String(init.body ?? "{}")));
+          const ballot = JSON.parse(String(init.body)) as { pairs: VotePair[] };
+          ballots.push(ballot);
+          const optionId = ballot.pairs[0]?.optionId;
+          const pickedPickleball = optionId === "pickleball";
           return jsonResponse({
             session: makeSession({
               state: "recorded",
               messages: [
                 {
                   role: "assistant",
-                  content: 'Vote recorded under "Pickleball courts".',
+                  content: pickedPickleball
+                    ? 'Vote recorded under "Pickleball courts".'
+                    : 'Vote recorded under "Night trail lighting".',
                   createdAt: "2026-12-07T00:00:03Z",
                 },
               ],
-              recordedOptionId: "pickleball",
-              recordedBallot: [{ optionId: "pickleball", value: 1 }],
+              recordedOptionId: optionId,
+              recordedBallot: ballot.pairs,
             }),
             results: {
               pollId: "park-upgrade",
@@ -251,12 +265,12 @@ describe("Poll Agent Web UI", () => {
                 {
                   optionId: "pickleball",
                   label: "Pickleball courts",
-                  count: 1,
+                  count: pickedPickleball ? 1 : 0,
                 },
                 {
                   optionId: "lighting",
                   label: "Night trail lighting",
-                  count: 0,
+                  count: pickedPickleball ? 0 : 1,
                 },
               ],
             },
@@ -284,10 +298,7 @@ describe("Poll Agent Web UI", () => {
     expect(screen.queryByText(/tokens used/i)).toBeNull();
     const card = questionCard();
 
-    // Tap an option, then add a new one inline: the new one becomes the pick.
-    await user.click(
-      within(card).getByRole("radio", { name: /^Night trail lighting/ }),
-    );
+    // Adding an answer highlights it. Tapping the tile votes for it.
     await user.click(
       within(card).getByRole("button", { name: "+ Add an answer" }),
     );
@@ -300,7 +311,8 @@ describe("Poll Agent Web UI", () => {
     expect(added.getAttribute("aria-checked")).toBe("true");
     expect(ballots).toEqual([]);
 
-    await user.click(within(card).getByRole("button", { name: "Lock it in" }));
+    expect(within(card).queryByRole("button", { name: "Confirm" })).toBeNull();
+    await user.click(added);
     expect(ballots).toEqual([
       { pairs: [{ optionId: "pickleball", value: 1 }] },
     ]);
@@ -315,13 +327,20 @@ describe("Poll Agent Web UI", () => {
     expect(
       within(card).getByText("Pickleball courts · your pick"),
     ).toBeTruthy();
+    expect(await screen.findByText("Riverside Park plans")).toBeTruthy();
     expect(document.activeElement).toBe(card);
     await user.click(
       within(card).getByRole("button", { name: "Change my vote" }),
     );
-    expect(document.activeElement).toBe(
-      within(card).getByRole("radio", { name: /Pickleball courts/ }),
-    );
+    const savedTile = within(card).getByRole("radio", {
+      name: /Pickleball courts/,
+    });
+    expect(document.activeElement).toBe(savedTile);
+    await user.click(savedTile);
+    expect(
+      within(card).getByRole("region", { name: "Poll results" }),
+    ).toBeTruthy();
+    expect(ballots).toHaveLength(1);
     await user.click(
       await screen.findByRole("button", { name: /^Next poll · 3 of 3/ }),
     );
@@ -335,6 +354,19 @@ describe("Poll Agent Web UI", () => {
     expect(
       within(questionCard()).getByRole("region", { name: "Poll results" }),
     ).toBeTruthy();
+
+    const reopened = within(questionCard());
+    const change = reopened.getByRole("button", { name: "Change my vote" });
+    await waitFor(() => expect(change).toHaveProperty("disabled", false));
+    await user.click(change);
+    await user.click(
+      reopened.getByRole("radio", { name: /^Night trail lighting/ }),
+    );
+    expect(
+      await reopened.findByText("Night trail lighting · your pick"),
+    ).toBeTruthy();
+    expect(ballots).toHaveLength(2);
+    expect(ballots[1]).toEqual({ pairs: [{ optionId: "lighting", value: 1 }] });
 
     // Browse all focuses the list heading; Back to poll returns focus.
     const browse = screen.getByRole("link", { name: "Browse all" });
@@ -490,116 +522,131 @@ describe("Poll Agent Web UI", () => {
     expect(sentMessages).toEqual([]);
   });
 
-  it("pre-fills the inline card from the propose_vote bridge tool and saves only on Lock it in", async () => {
-    const approvalPoll = {
-      ...SAMPLE_POLL,
-      id: "meeting-format",
-      title: "Monthly Community Meetings",
-      method: "approval" as const,
-    };
-    let submittedPairs: unknown = null;
-    let tools: Array<{ name: string; handler?: (a: unknown) => unknown }> = [];
-    window.OnStep = {
-      defineTool: (def) => def,
-      embed: vi.fn(() => {
-        const ctrl = {
-          setContext: vi.fn(() => ctrl),
-          defineAgent: vi.fn((def: { tools: typeof tools }) => {
-            tools = def.tools;
-            return ctrl;
-          }),
-          on: vi.fn(() => ctrl),
-          openSession: vi.fn(() => ctrl),
-          sendMessage: vi.fn(() => ctrl),
-          destroy: vi.fn(),
-        };
-        return ctrl;
-      }) as unknown as NonNullable<typeof window.OnStep>["embed"],
-    };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url === "/api/polls") {
-          return jsonResponse({ polls: [approvalPoll] });
-        }
-        if (
-          url === "/api/polls/meeting-format/sessions" &&
-          init?.method === "POST"
-        ) {
-          return jsonResponse({
-            session: makeSession({ pollId: "meeting-format" }),
-          });
-        }
-        if (url === "/api/embed/token" && init?.method === "POST") {
-          return jsonResponse({
-            enabled: true,
-            embedToken: "tok_demo",
-            appOrigin: "https://ll-lamb.com",
-            mode: "bridge",
-          });
-        }
-        if (url === "/api/sessions/sess-1/ballot" && init?.method === "POST") {
-          submittedPairs = JSON.parse(String(init.body ?? "{}")) as unknown;
-          return jsonResponse({
-            session: makeSession({
-              pollId: "meeting-format",
-              state: "recorded",
-              recordedBallot: [
-                { optionId: "lighting", value: 1 },
-                { optionId: "dog-park", value: 1 },
-              ],
+  it.each(["single", "approval"] as const)(
+    "%s: the propose_vote bridge only pre-fills until the voter acts",
+    async (method) => {
+      const poll = {
+        ...SAMPLE_POLL,
+        id: "meeting-format",
+        title: "Monthly Community Meetings",
+        method,
+      };
+      const ballots: unknown[] = [];
+      let tools: Array<{ name: string; handler?: (a: unknown) => unknown }> =
+        [];
+      window.OnStep = {
+        defineTool: (def) => def,
+        embed: vi.fn(() => {
+          const ctrl = {
+            setContext: vi.fn(() => ctrl),
+            defineAgent: vi.fn((def: { tools: typeof tools }) => {
+              tools = def.tools;
+              return ctrl;
             }),
-            results: {
-              pollId: "meeting-format",
-              method: "approval",
-              totalVotes: 1,
-              counts: [
-                {
-                  optionId: "lighting",
-                  label: "Night trail lighting",
-                  count: 1,
-                },
-                { optionId: "dog-park", label: "Fenced dog park", count: 1 },
-              ],
-            },
-          });
-        }
-        return jsonResponse({ error: "Not found" }, 404);
-      }),
-    );
+            on: vi.fn(() => ctrl),
+            openSession: vi.fn(() => ctrl),
+            sendMessage: vi.fn(() => ctrl),
+            destroy: vi.fn(),
+          };
+          return ctrl;
+        }) as unknown as NonNullable<typeof window.OnStep>["embed"],
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url === "/api/polls") {
+            return jsonResponse({ polls: [poll] });
+          }
+          if (
+            url === "/api/polls/meeting-format/sessions" &&
+            init?.method === "POST"
+          ) {
+            return jsonResponse({
+              session: makeSession({ pollId: "meeting-format" }),
+            });
+          }
+          if (url === "/api/embed/token" && init?.method === "POST") {
+            return jsonResponse({
+              enabled: true,
+              embedToken: "tok_demo",
+              appOrigin: "https://ll-lamb.com",
+              mode: "bridge",
+            });
+          }
+          if (
+            url === "/api/sessions/sess-1/ballot" &&
+            init?.method === "POST"
+          ) {
+            const ballot = JSON.parse(String(init.body)) as {
+              pairs: VotePair[];
+            };
+            ballots.push(ballot);
+            return jsonResponse({
+              session: makeSession({
+                pollId: "meeting-format",
+                state: "recorded",
+                recordedBallot: ballot.pairs,
+              }),
+              results: {
+                pollId: "meeting-format",
+                method,
+                totalVotes: 1,
+                counts: [
+                  {
+                    optionId: "lighting",
+                    label: "Night trail lighting",
+                    count: 1,
+                  },
+                  {
+                    optionId: "dog-park",
+                    label: "Fenced dog park",
+                    count: method === "approval" ? 1 : 0,
+                  },
+                ],
+              },
+            });
+          }
+          return jsonResponse({ error: "Not found" }, 404);
+        }),
+      );
 
-    const user = userEvent.setup();
-    render(<App />);
+      const user = userEvent.setup();
+      render(<App />);
 
-    // The agent proposes one answer: the card is pre-filled and focused, nothing saved.
-    await waitFor(() => expect(tools.length).toBeGreaterThan(0));
-    const proposeVote = tools.find((t) => t.name === "propose_vote")!;
-    await act(async () => {
-      await proposeVote.handler!({ optionLabels: ["Night trail lighting"] });
-    });
-    const card = questionCard();
-    expect(document.activeElement).toBe(card);
-    expect(card.textContent).toContain("Tap every one you'd be happy with.");
-    expect(submittedPairs).toBeNull();
-
-    // The voter adds a second answer and locks it in.
-    await user.click(
-      within(card).getByRole("checkbox", { name: /^Fenced dog park/ }),
-    );
-    await user.click(within(card).getByRole("button", { name: "Lock it in" }));
-
-    expect(submittedPairs).toEqual({
-      pairs: [
-        { optionId: "lighting", value: 1 },
-        { optionId: "dog-park", value: 1 },
-      ],
-    });
-    expect(
-      await screen.findByRole("region", { name: "Poll results" }),
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Change my vote" })).toBeTruthy();
-  });
+      await waitFor(() => expect(tools.length).toBeGreaterThan(0));
+      const proposeVote = tools.find((t) => t.name === "propose_vote")!;
+      await act(async () => {
+        await proposeVote.handler!({ optionLabels: ["Night trail lighting"] });
+      });
+      const card = questionCard();
+      expect(document.activeElement).toBe(card);
+      const suggested = within(card).getByRole(
+        method === "single" ? "radio" : "checkbox",
+        { name: /^Night trail lighting/ },
+      );
+      expect(suggested.getAttribute("aria-checked")).toBe("true");
+      expect(ballots).toEqual([]);
+      const expected = [{ optionId: "lighting", value: 1 }];
+      if (method === "single") {
+        await user.click(suggested);
+      } else {
+        await user.click(
+          within(card).getByRole("checkbox", { name: /^Fenced dog park/ }),
+        );
+        expect(ballots).toEqual([]);
+        expected.push({ optionId: "dog-park", value: 1 });
+        await user.click(within(card).getByRole("button", { name: "Confirm" }));
+      }
+      expect(ballots).toEqual([{ pairs: expected }]);
+      expect(
+        await screen.findByRole("region", { name: "Poll results" }),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Change my vote" }),
+      ).toBeTruthy();
+    },
+  );
 
   it("ranks options, shows IRV winner, and keeps the taps with an inline retry if Change my answer fails", async () => {
     const rankedPoll = {
@@ -677,7 +724,7 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       screen.getByRole("button", { name: /Night trail lighting/ }),
     );
-    await user.click(screen.getByRole("button", { name: "Lock it in" }));
+    await user.click(screen.getByRole("button", { name: "Confirm" }));
 
     const results = await screen.findByRole("region", {
       name: "Poll results",
@@ -686,7 +733,7 @@ describe("Poll Agent Web UI", () => {
 
     // Change my answer and fail the save: taps stay, the alert is inside the card.
     await user.click(screen.getByRole("button", { name: "Change my vote" }));
-    await user.click(screen.getByRole("button", { name: "Lock it in" }));
+    await user.click(screen.getByRole("button", { name: "Confirm" }));
     const card = questionCard();
     expect((await within(card).findByRole("alert")).textContent).toContain(
       "Your vote didn't save.",
@@ -696,7 +743,7 @@ describe("Poll Agent Web UI", () => {
         name: "Fenced dog park Your 1st choice",
       }),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Lock it in" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
   });
 
   it("loads Conversation feed with Balanced/Trending/Random sort, anonymous posting, and moderation error retention", async () => {
@@ -849,8 +896,9 @@ describe("Poll Agent Web UI", () => {
   });
 
   it.each(["typed", "suggested"])(
-    "focuses the card after a %s question gets a vote proposal and waits for Lock it in",
+    "pre-fills a single pick after a %s question and waits for a tile tap",
     async (source) => {
+      let saves = 0;
       vi.stubGlobal(
         "fetch",
         vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -892,6 +940,7 @@ describe("Poll Agent Web UI", () => {
             url === "/api/sessions/sess-1/ballot" &&
             init?.method === "POST"
           ) {
+            saves += 1;
             return jsonResponse({
               session: makeSession({
                 state: "recorded",
@@ -936,24 +985,23 @@ describe("Poll Agent Web UI", () => {
         await user.click(screen.getByRole("button", { name: "Send" }));
       }
 
-      // The card is pre-filled and focused; the voter still taps Lock it in.
+      // The card is pre-filled and focused before the voter taps a tile.
       await waitFor(() => expect(document.activeElement).toBe(questionCard()));
       const card = questionCard();
       expect(scrolled).toEqual([card]);
       expect(
         screen.queryByRole("button", { name: "What are neighbors saying?" }),
       ).toBeNull();
-      expect(
-        within(card)
-          .getByRole("radio", { name: /^Night trail lighting/ })
-          .getAttribute("aria-checked"),
-      ).toBe("true");
-      await user.click(
-        within(card).getByRole("button", { name: "Lock it in" }),
-      );
+      const tile = within(card).getByRole("radio", {
+        name: /^Night trail lighting/,
+      });
+      expect(tile.getAttribute("aria-checked")).toBe("true");
+      expect(saves).toBe(0);
+      await user.click(tile);
       expect(
         await within(card).findByRole("region", { name: "Poll results" }),
       ).toBeTruthy();
+      expect(saves).toBe(1);
       expect(
         screen.getByRole("button", { name: /neighbors saying/ }),
       ).toHaveProperty("disabled", false);
@@ -1042,9 +1090,6 @@ describe("Poll Agent Web UI", () => {
         name: /^Night trail lighting/,
       }),
     );
-    await user.click(
-      within(card()).getByRole("button", { name: "Lock it in" }),
-    );
     expect(
       await within(card()).findByRole("region", { name: "Poll results" }),
     ).toBeTruthy();
@@ -1096,6 +1141,7 @@ describe("Poll Agent Web UI", () => {
   });
 
   it("keeps an unsaved pick in edit mode when a chip starts a new session and my-vote refetches", async () => {
+    const poll = { ...SAMPLE_POLL, method: "approval" as const };
     let sessions = 0;
     let refetches = 0;
     const saved = [{ optionId: "lighting", value: 1 }];
@@ -1107,7 +1153,7 @@ describe("Poll Agent Web UI", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
-        if (url === "/api/polls") return jsonResponse({ polls: [SAMPLE_POLL] });
+        if (url === "/api/polls") return jsonResponse({ polls: [poll] });
         if (url === "/api/embed/token") return jsonResponse({ enabled: false });
         if (url === "/api/polls/park-upgrade/sessions") {
           const s =
@@ -1137,7 +1183,7 @@ describe("Poll Agent Web UI", () => {
     const user = userEvent.setup();
     render(<App />);
     const card = await waitFor(questionCard);
-    const pick = (name: RegExp) => within(card).getByRole("radio", { name });
+    const pick = (name: RegExp) => within(card).getByRole("checkbox", { name });
     await user.click(
       await within(card).findByRole("button", { name: "Change my vote" }),
     );
@@ -1153,9 +1199,7 @@ describe("Poll Agent Web UI", () => {
         jsonResponse({ pollId: "park-upgrade", ballot: [...saved] }),
       );
     });
-    expect(
-      within(card).getByRole("button", { name: "Lock it in" }),
-    ).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Confirm" })).toBeTruthy();
     expect(pick(/^Fenced dog park/).getAttribute("aria-checked")).toBe("true");
   });
 
@@ -1228,12 +1272,10 @@ describe("Poll Agent Web UI", () => {
       expect(parkOption.hasAttribute("disabled")).toBe(false),
     );
     await user.click(parkOption);
-    await user.click(parkCard.getByRole("button", { name: "Lock it in" }));
     await user.click(
       await parkCard.findByRole("button", { name: "Change my vote" }),
     );
     await user.click(parkCard.getByRole("radio", { name: /^Fenced dog park/ }));
-    await user.click(parkCard.getByRole("button", { name: "Lock it in" }));
     expect(parkSaves).toBe(2);
 
     await user.click(screen.getByRole("button", { name: /Next poll/ }));
@@ -1264,7 +1306,6 @@ describe("Poll Agent Web UI", () => {
     ).toBeNull();
 
     await user.click(transitOption);
-    await user.click(transitCard.getByRole("button", { name: "Lock it in" }));
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/sessions/sess-2/ballot",
       expect.objectContaining({
@@ -1727,7 +1768,7 @@ describe("Poll Agent Web UI", () => {
     expect(results.textContent).toContain("4.0 / 5");
     expect(results.textContent).toContain("No ratings yet");
     expect(results.textContent).not.toContain("0.0 / 5");
-    expect(screen.queryByRole("button", { name: "Lock it in" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Change my vote" }));
     const lighting = screen.getByRole("radiogroup", {
