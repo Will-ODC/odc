@@ -1,13 +1,10 @@
 ---
 name: odc-pipeline
-description: CI/CD, git hooks, and branch discipline for the ODC monorepo. Use this skill whenever setting up or modifying CI, creating branches or PRs, configuring hooks, preparing a merge, or when the user mentions pipelines, CI, deployment, merging, or automation. Also consult before the first commit of any new service.
+description: >-
+  Handles ODC branches, PR flow, CI, Git hooks and merge mechanics. Use for “open a PR,” “why is CI red,” “rebase the stack,” “merge this PR,” or before the first commit of a new service.
 ---
 
 # ODC Pipeline & Branch Discipline
-
-Free, simple equivalents of the commercial tools: GitHub Actions replaces
-Buildkite; a scripted fresh-context Claude review (see `odc-code-review`)
-replaces CodeRabbit; lefthook provides local hooks.
 
 ## CI (GitHub Actions)
 
@@ -31,92 +28,48 @@ shared-script lint and guard regression tests always run. Package checks use
   PR, skipping builds/scans when no image input changed; its weekly/manual
   runs always build and scan.
 
-Stages for selected packages, with builds supplied by Turbo dependencies:
-
-1. `lint` + `format --check`
-2. `typecheck`
-3. `unit` (fails fast)
-4. `api-tests` (service + throwaway DB via docker-compose)
-5. `golden-fixtures` (from `contracts/fixtures/`)
-6. `build`
+For selected packages, `checks` runs lint, typecheck and tests through
+`.github/scripts/select-tests.mjs`. Turbo supplies build dependencies; CI
+provisions PostgreSQL for Pulse and ledger. API and golden-vector checks run
+through the selected test suites and the dedicated core checks below.
 
 Additional repository checks:
 
-- `contracts-guard` — fails if any diff touches `contracts/` without a
-  version bump and a `CONTRACTS-CHANGE.md` entry; fails on ANY edit to
-  frozen hashing rules.
+- `guard` in the `contracts-guard` workflow enforces the
+  [contracts change](../odc-contracts/SKILL.md#changing-contracts) and
+  [freeze rules](../odc-contracts/genesis-rehearsal.md).
+- `diff-size`, `memory-index`, and `guard-tests` run from `repo.yml`.
 - Core/full runs check ledger exports through both independent verifiers,
-  anchor precedence, the rehearsal's tamper cases and fixture manifests.
+  anchor precedence and the rehearsal’s tamper cases. The fixture manifest
+  runs on every PR against the base script, and on core/full runs.
 
-Merges to `master` require: green CI + one review + linear history. The
-orchestrator merges once a PR is properly reviewed; the operator merges the
-PRs on the operator-merges list (operator, 2026-11-07). The definition and the
-list live in `odc-orchestration`, "Merging".
+Keep `master` linear. Use [Merging](../odc-orchestration/SKILL.md#merging)
+for the CI and review gate and who can merge.
 No direct pushes to `master`, no exceptions, including the operator.
 
 ## Local hooks (lefthook)
 
 - pre-commit: format + lint on staged files only (must run < 5s)
-- pre-push: unit tests of changed services
+- pre-push: tests of changed packages and their dependents via
+  `TURBO_SCM_BASE=master pnpm turbo run test --affected`
 - Never hook anything slower; slow hooks get bypassed and then trusted falsely.
 
 ## Reproduce the guards locally before pushing
 
-The CI guards are plain scripts — run the ones your diff touches **before** you
-push, so a PR lands green on the first try instead of round-tripping through red
-CI. This is the standing loop for every branch:
-
-- `pnpm -s format:check` — prettier. Markdown is checked (docs, memory, skills);
-  `contracts/` is excluded (`.prettierignore`). Fix with
-  `pnpm exec prettier --write` (the repo's pinned prettier, not a global one) and
-  eyeball the diff (it is usually just `*em*` → `_em_`).
-- `BASE=origin/master HEAD=HEAD bash .github/scripts/diff-size.sh` — the scripts
-  are the source of truth for the ceiling and the exemptions.
-- Touching `contracts/**`: `.github/scripts/contracts-guard.sh` (needs the touched
-  spec's `Version:` bumped **and** a `CONTRACTS-CHANGE.md` entry). If fixtures
-  changed, regenerate them and run `.github/scripts/fixtures-manifest.sh`. Note
-  the guards diff `origin/master...HEAD`, so **commit first**, then run them.
-- The changed unit's own tests (`go test ./...`, `pnpm --filter <pkg> test`, etc.).
-- Import-boundary changes: `pnpm test:boundaries`. The root and package lint
-  commands are also required CI enforcement. Turbo does not cache lint: import
-  resolution depends on shared configs, workspace metadata and symlinks outside
-  a package. See [the boundary policy](../odc-service-boundaries/SKILL.md)
-  and [ADR-0042](../../../docs/decisions/0042-import-boundary-enforcement.md)
-  for the rule's exact limits.
-- Test-selection changes: `node --test .github/scripts/select-tests.test.mjs`
-  and `node --test .github/scripts/select-tests.integration.test.mjs` after
-  installing dependencies. The latter checks the real workspace dependency
-  graph; new packages or dependency changes must preserve the relevant seams.
-
-**Fresh-clone caveat (Claude Code on the web).** lefthook's hooks are NOT
-installed until `pnpm install` runs, so the pre-commit format/lint hook may not
-fire on the first commits of a new session — run `format:check` by hand rather
-than trusting the hook to catch it. Once `pnpm install` has run, the hooks are
-live for the rest of the session.
-
-## Why small branches (the point of all of this)
-
-Small branches simulate a ticket/Jira pipeline for AI development: each branch
-is one ticket-sized unit that a single agent session can produce, a fresh
-session can review, and CI can test — independently and in parallel. Big
-branches break every stage of that loop: they exceed one session's reliable
-context, reviews degrade into skims, and failures stop isolating. The branch
-IS the ticket.
+Run the [local guard commands](local-guards.md) for the diff, including
+formatting and the changed unit’s tests.
 
 ## Ticket-shaped workflow
 
-1. **The architect (`odc-architect`) cuts issues** from the plan: each issue = one behavior, with
-   3–5 acceptance bullets (the ticket shape is the `create-issue` skill). If it
-   can't be described that tightly, split it. Dependent issues are planned as
-   an ordered stack up front.
+1. **The architect (`odc-architect`) cuts issues** from the plan. Use
+   [create-issue](../create-issue/SKILL.md) for scope and acceptance criteria.
+   Plan dependent issues as an ordered stack up front.
 2. **One issue = one branch = one PR = one session**, on the model
    `odc-orchestration` routes it to. The issue text is the session's prompt.
 3. **The ticket number is the one handle for the work** — the operator and
    every agent say "#301" and mean the same thing everywhere:
    - **Branch:** `<area>/<issue>-<short>`, the GitHub issue number, never a
      running count (`ledger/14-insert-only-guard`, `pulse/301-conversation-page`).
-     Pulse once used `pulse/<n>` as a counter, which is how `pulse/38-vote-card`
-     came to mean #299.
    - **PR:** the title or first line names the ticket, and the body says
      `Closes #N` (or `Part of #N` for one slice of a larger ticket).
    - **Commits:** the message references the ticket.
@@ -129,20 +82,18 @@ IS the ticket.
      its PR and commits name that step and where it is written
      (`ADR-0037 creation routes`) instead of `Closes #N`. That name is its
      handle.
-4. **Review in a fresh context** per `odc-code-review`; **CI green** per this
-   skill; **squash-merge** so master reads as one commit per ticket (or
-   planned step), message referencing it.
+4. Follow the [merge checklist](#merge-checklist-owned-by-odc-navigator-on-master).
 5. Board columns = pipeline stages: Backlog → In progress (branch open) →
    Review (PR open) → Done (merged). GitHub Projects, nothing fancier.
 6. WIP limit: one active branch per service — an agent should never
-   conflict with its own unmerged work.
+   conflict with its own unmerged work. See the [lead delivery exception](../odc-orchestration/leads.md#what-a-lead-does-in-order).
 
 ## Branch rules
 
 - One branch = one reviewable idea. Target diff < 400 lines (WARN); hard ceiling
   1000 (FAIL). `.github/scripts/diff-size.sh` is the one home for the live
-  thresholds and the exempt paths.
-  Bigger? Split it.
+  thresholds and the exempt paths, including `apps/pulse/` and
+  `apps/pulse-web/`. Split larger diffs as required by the guard.
 - **Prefer one branch off `master` at a time.** Merge, then branch the next.
   Independent work has no reason to stack, and every stacked level costs a
   rebase once the level below it merges.
@@ -150,7 +101,7 @@ IS the ticket.
   and keep it shallow — two or three deep.** The real cost is review, not the
   merge: until the base lands, the child's diff carries the base's changes too,
   and `odc-code-review`'s fresh-context rule gets harder to honour the deeper
-  you go. Five deep (the `#128`-`#135` pulse stack) was too deep.
+  you go.
 - **Capture the base's tip sha before you merge it** — `git rev-parse <base>`.
   The merge takes the branch and the sha with it, and the sha is exactly what
   the rebase below needs.
@@ -172,20 +123,6 @@ IS the ticket.
   re-applies the base's changes on top of themselves.
 - Force-push only with `--force-with-lease`, never `--force`.
 
-  > **Why this is a discipline and not a ban.** These rules replace a blanket
-  > "do not stack PRs in this repo", which was generalized from a single
-  > 2026-07-25 incident: PR #11 was stacked on #10, #10 squash-merged first, and
-  > #11 was then merged into its dead base — reporting "merged" while delivering
-  > nothing. That failure was merging a child into a base nobody re-checked,
-  > which the rules above catch directly. The ban was then contradicted in
-  > practice twice in two days (the pulse story-UI stack, and `#136`/`#137`),
-  > because dependent work has to wait on review latency otherwise. Do not
-  > re-derive the ban from that incident.
-
-- Branch names: `<area>/<issue>-<short-description>`, the issue number as in
-  "The ticket number is the one handle" above (e.g. `ledger/14-insert-only-guard`,
-  `pulse/301-conversation-page`); a planned step with no ticket uses
-  `<area>/<short-description>` (see "Planned steps get no ticket").
 - Commits: imperative subject ≤ 72 chars; body says WHY, not what, and names
   the ticket.
 - PR description: what changed, how it was tested, which contract version
@@ -194,16 +131,12 @@ IS the ticket.
 
 ## Merge checklist (owned by odc-navigator, on master)
 
-1. CI green, all required stages.
-2. Review verdict recorded (APPROVE or APPROVE WITH NITS, per `odc-code-review`)
-   on the head commit being merged, plus the `odc-ui-reviewer` verdict for a UI
-   PR (`odc-orchestration`, "Merging"), and the PR is not on that section's
-   operator-merges list.
-3. Squash-merge with `gh pr merge <N> --squash --match-head-commit <approved
-sha>`; message references the issue.
-4. Update the **workstream's** memory entry (done / next / blockers):
-   `memory/STATE.md` for the ODC core, `memory/pulse.md` for pulse — see
-   `memory/INDEX.md`. This happens HERE, on master at merge time, never on
-   feature branches (parallel agents would conflict). If the change started a
-   workstream `memory/INDEX.md` does not list, add the row in the same PR.
-5. Move the board card to Done.
+1. Verify [the merge gate](../odc-orchestration/SKILL.md#merging), including
+   green CI, recorded verdicts for the current head, and who may merge.
+2. Squash-merge with `gh pr merge <N> --squash --match-head-commit <approved-sha>`.
+   Reference the issue or planned step in the message.
+3. Update the workstream’s memory entry on master at merge time, per the
+   [context protocol](../../../CLAUDE.md#context-protocol-read-this-order-every-session)
+   and [memory index](../../../memory/INDEX.md#where-new-information-goes--decide-this-before-you-write-it-down).
+   For a new workstream, add its index row in the same PR.
+4. Move the board card to Done.

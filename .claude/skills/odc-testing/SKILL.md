@@ -1,19 +1,17 @@
 ---
 name: odc-testing
-description: Testing requirements for all ODC code — services/, tools/, and apps/ alike. Use this skill whenever writing, modifying, or reviewing any code in the ODC monorepo — new endpoints, event handling, tally logic, bug fixes, or refactors — even if the user doesn't mention tests. No change merges without the tests this skill requires.
+description: >-
+  Selects required tests for ODC code changes across services, tools and apps. Use when implementing a feature, fixing a bug, refactoring code, planning coverage or diagnosing a flaky test.
 ---
 
 # ODC Testing Requirements
 
-Applies to everything in the repo, `apps/pulse`, `apps/pulse-web`, and the
-`@odc/pulse-integration` test workspace included — the charter exemption covers
-what pulse must guarantee, never how we work. The "ODC-specific required
-tests" below are charter-side and apply to `services/` only; the pyramid and
-the rules apply everywhere.
+Apply the pyramid and rules repo-wide, including both charter-exempt app
+workstreams and `@odc/pulse-integration`. Apply the ODC-specific required tests
+only to `services/`.
 
-Pulse cross-package suites live in `tests/pulse-integration/`
-([ADR-0041](../../../docs/decisions/0041-pulse-integration-test-workspace.md));
-import-boundary rules are in [`odc-service-boundaries`](../odc-service-boundaries/SKILL.md).
+See [Pulse integration test commands](../../../tests/pulse-integration/README.md)
+and [ADR-0041](../../../docs/decisions/0041-pulse-integration-test-workspace.md).
 
 ## The pyramid, per service or app
 
@@ -55,8 +53,8 @@ adapter end to end, and service-to-service calls at an integration seam.
 - **Rebuild test (tally):** compute tallies from live API, then from a cold
   export replay → results must be identical. This test is the proof that
   tally holds no truth.
-- **Golden fixtures:** `contracts/fixtures/` holds canonical events with
-  precomputed hashes. Every service that touches events must pass them.
+- **Golden fixtures:** every service that touches events must pass the
+  [canonical vectors](../odc-contracts/SKILL.md#golden-fixtures).
   Never regenerate golden hashes to make a failing test pass — a hash
   mismatch means the code is wrong or the contract changed illegally.
 - **Linkage leak test (identity):** every API response and log line is

@@ -1,12 +1,20 @@
 ---
 name: odc-contracts
-description: Spec-writing and canonical-hashing discipline for contracts/, including the genesis rehearsal gate. Use this skill whenever drafting or editing anything in contracts/, defining event schemas, hashing rules, serialization, export formats, or fixtures, and when preparing or running the genesis rehearsal before freeze.
+description: >-
+  Drafts and reviews ODC protocol specs and fixtures. Use for changes under contracts/, event schemas, canonical hashing or serialization, export formats, golden vectors, or the genesis rehearsal.
 ---
 
 # ODC Contracts Discipline
 
-The one domain where a confident agent will produce something subtly wrong,
-and where wrong is permanent by the project's own definition. Slow down here.
+## Changing contracts
+
+Follow the [repository rules](../../../CLAUDE.md#non-negotiable-rules-from-the-implementation-plan).
+
+1. Propose the change in `contracts/CONTRACTS-CHANGE.md` with what changes, why and which services it affects.
+2. Bump the touched spec's version. Keep old events valid and verifiers compatible with every published version.
+3. Add or extend golden fixtures for the new version.
+4. Never rename or remove fields, alter hashing or reinterpret existing types.
+   Stop and escalate to `odc-architect` if the change needs any of these.
 
 ## Spec style
 
@@ -38,25 +46,6 @@ Fixtures are checked by the `checks` job in `.github/workflows/repo.yml`
 `fixtures-manifest.sh`). **Cross-language gate:** identical fixture hashes must be
 independently reproduced in TypeScript and Go before freeze.
 
-## Genesis rehearsal (the gate to RELEASE CANDIDATE — a checklist, not a vibe)
+## Genesis rehearsal
 
-1. Build a throwaway chain against the draft contracts (one context).
-2. Export it. Verify it with a throwaway Go verifier built by
-   `odc-verifier-builder` from the drafts ALONE (fresh context).
-3. Run the tamper matrix — each case must yield INVALID at the right line:
-   byte flip · line deletion · line reordering · truncation · duplicated seq ·
-   wrong prev_hash · re-serialized-but-equivalent line · wrong `--head`.
-4. Every ambiguity either implementation hit becomes a spec edit; then the
-   rehearsal RERUNS from step 1.
-5. Passing the rehearsal (and the T9 audit) exits `contracts/` to **RELEASE
-   CANDIDATE — NOT to a freeze.** ADR-0007 deferred the `contracts-v1` tag until
-   real operational use, so Phase 1 builds against the RC while specs stay
-   fixable. Three states: DRAFTING → RELEASE CANDIDATE → FROZEN. The freeze, when
-   it comes, is a status flip in `contracts/README.md` + the `contracts-v1` tag +
-   `contracts-guard` enforcing it; what the tag makes immutable is defined by
-   **ADR-0008's four file-kind rules** (golden data add-only; `index.json`
-   append-only; `MANIFEST.sha256` regenerable-not-deletable; `fixtures/README.md`
-   exempt), not the blanket "nothing under `fixtures/`" rule that predated it.
-
-Keep the rehearsal scripts (`pnpm --filter @odc/rehearsal rehearse`, run in
-the `checks` job); they seed `just smoke`, still a Phase 2 TODO in the justfile.
+When preparing or running the gate, follow the [rehearsal and freeze checklist](genesis-rehearsal.md).

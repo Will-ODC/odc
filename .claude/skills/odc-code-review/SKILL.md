@@ -1,17 +1,17 @@
 ---
 name: odc-code-review
-description: Code review procedure and checklist for ODC. Use this skill whenever reviewing a PR, diff, branch, or any code in the ODC monorepo, whenever the user asks "review this", and as the required pre-merge step for every change. Review runs in a FRESH context that did not write the code.
+description: >-
+  Reviews an ODC PR, branch or diff in a fresh context and issues a verdict. Use for “review this PR,” “review the diff,” or the required pre-merge code review. UI review is a separate gate.
 ---
 
 # ODC Code Review
 
 ## Procedure
 
-1. Reviews run in a fresh session that did not write or orchestrate the
-   change: Opus when Claude orchestrates, a fresh Codex process when Codex
-   orchestrates (`odc-orchestration`, "Merging"). Input: the diff, the PR
-   description, the service's `API.md`, and `contracts/`. Not the
-   implementation conversation.
+1. Review in a fresh session that neither wrote nor orchestrated the change.
+   Follow [review setup](../odc-orchestration/review-setup.md) for routing and
+   verifier isolation. Read the diff, PR description, the service’s `API.md`
+   and `contracts/` subject to that isolation. Keep the implementation conversation out.
 2. Read the PR description first; if you can't tell what/why/how-tested,
    that alone is a blocking finding. Then read **the ticket it names**
    (`gh issue view N`; a Codex reviewer, which has no network, reads
@@ -22,9 +22,8 @@ description: Code review procedure and checklist for ODC. Use this skill wheneve
    and flag it only if it names neither.
 3. Walk the checklist below, then read the diff once more top-to-bottom for
    anything the checklist missed.
-4. A UI PR (as `odc-orchestration`, "Merging", defines it) also gets a
-   separate fresh `odc-ui-reviewer`, which checks the screens in the real
-   browser. Both verdicts are needed before merge.
+4. Follow the [merge gate](../odc-orchestration/SKILL.md#merging), including the
+   additional browser verdict for UI PRs.
 
 ## Output format
 
@@ -39,29 +38,28 @@ Then findings, each tagged:
   Every `[BLOCKING]` cites file:line and says concretely what to change.
   Max ~10 findings; prioritize. A wall of nits is a failed review.
 
-Findings about this PR are fixed on its branch before merge, not filed as
-issues (`create-issue`, "What gets an issue").
+Route findings through [What gets an issue](../create-issue/SKILL.md#what-gets-an-issue-operator-2026-11-14).
 
 ## Scope: which checklist applies
 
 Check first whether the diff is charter-governed.
 
 - **`contracts/`, `services/`, `tools/`** — everything below applies.
-- **`apps/pulse`, `apps/pulse-web`** — **charter-EXEMPT** (`apps/pulse/CLAUDE.md`,
-  `memory/pulse.md`). The "Charter red flags" block does **not** apply: pulse
-  votes are deliberately a plain, mutable record with no keys, no signatures and
-  no hash chain. **Do not raise them as findings there** — a reviewer who blocks
-  a pulse PR for a mutable vote has misread the repo. Boundaries, Security and
-  Quality still apply, plus one pulse-specific blocking rule: **any read or write
-  from `apps/**` into `services/**` or `contracts/**` is a boundary violation.**
+- **Pulse and Poll Agent** — both app pairs are charter-exempt per the
+  [workstream index](../../../memory/INDEX.md#workstreams-different-rules).
+  Apply Boundaries, Security and Quality. Skip Charter red flags. Treat any
+  read or write that violates the
+  [app/core boundary](../odc-service-boundaries/SKILL.md#the-apps-boundary)
+  as blocking. In Pulse, mutable votes without keys, signatures or a hash
+  chain are intentional.
 
 ## Checklist
 
 **Boundaries & contracts**
 
 - No reads of another service's tables or private modules.
-- No event schema drift: fields, types, hashing untouched, or a legal
-  additive contracts change is included with version bump.
+- Check event schema, fields, types and hashing for drift. Verify any
+  intentional change against [contracts discipline](../odc-contracts/SKILL.md#changing-contracts).
 - New/changed endpoints are reflected in the service's `API.md`.
 
 **Charter red flags (always blocking)**

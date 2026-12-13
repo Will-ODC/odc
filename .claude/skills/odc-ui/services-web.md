@@ -1,8 +1,7 @@
 # `services/web` UI rules (charter-side)
 
-These rules belong to `services/web`, the charter-governed human client (Phase
-2, not started). They do not apply to `apps/pulse-web`; `SKILL.md` in this
-folder covers everything both clients share.
+Use these rules for the charter-governed human client in `services/web`.
+See [odc-ui](SKILL.md) for shared UI rules.
 
 ## Plain-language dictionary
 
@@ -27,7 +26,7 @@ itself is signed by the registrar, never by the voter's key (ADR-0004;
   plus a one-paragraph plain explanation of what the verifier proves.
 - Anything monetizable (future sentiment instruments) is visually
   unmistakable from governance, with the consent sentence at the point of
-  action — per the charter, never buried in settings.
+  action, per the charter. Never bury consent in settings.
 
 ## Hub feed rules (post-MVP — do not build a feed before it is planned)
 

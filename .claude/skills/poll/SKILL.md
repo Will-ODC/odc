@@ -1,12 +1,10 @@
 ---
 name: poll
-description: Walk through open design, UI, and behaviour questions from the Poll Agent backlog one at a time using native multiple-choice popups with short, simple, understandable options, record decisions, remove answered items from the open backlog, and deduplicate new questions. Use when the user invokes /poll or asks to vote on backlog design questions.
+description: >-
+  Runs one-at-a-time operator votes on open Poll Agent backlog questions and records or deduplicates the decisions. Use for /poll or “vote on the Poll Agent design questions.”
 ---
 
 # Poll — Design Backlog Voting
-
-Help the operator make design, UI, and behaviour decisions from
-`memory/poll-agent-questions.md` on their own schedule, with minimal effort.
 
 ## Paramount rule: simple, concise, short, understandable options
 
@@ -27,8 +25,6 @@ Every question and every option shown in `/poll` MUST obey these limits:
    for, e.g. `/poll ui`). If the `Open` section is empty, say so briefly.
 3. Present it using the host's native multiple-choice popup (`ask_question`,
    `is_multi_select: false` unless choices genuinely combine).
-   - Keep the question and option labels short, simple, and immediately
-     understandable.
    - If the host has no popup tool, show one compact numbered question in chat.
 4. When the operator answers:
    - Move the question out of `## Open` and into `## Decided` in
@@ -42,8 +38,7 @@ Every question and every option shown in `/poll` MUST obey these limits:
 
 ## Adding & deduplicating questions
 
-Whenever implementation, testing, or review surfaces a new UI, behaviour, or
-product choice:
+When implementation, testing, or review surfaces a Poll Agent UI, behaviour or product choice:
 
 1. **Search `memory/poll-agent-questions.md` first** — check both `## Open` and
    `## Decided` by topic slug and underlying intent, not just exact wording.

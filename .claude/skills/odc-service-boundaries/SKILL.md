@@ -1,26 +1,28 @@
 ---
 name: odc-service-boundaries
-description: Rules for creating services, adding endpoints, consuming other services, and changing contracts in the ODC monorepo. Use this skill whenever scaffolding a new service, adding or modifying any API endpoint, writing a client for another service, touching anything in contracts/, wiring services together, or changing the import-boundary lint.
+description: >-
+  Defines ODC service ownership and interfaces. Use when adding an endpoint or service, calling another service, sharing types, wiring services, or changing import-boundary lint.
 ---
 
 # ODC Service Boundaries
 
 ## The `apps/**` boundary
 
-`apps/pulse` and `apps/pulse-web` are a separate, charter-exempt workstream.
+Find the charter-exempt Pulse and Poll Agent workstreams in [the memory index](../../../memory/INDEX.md#workstreams-different-rules).
 **Nothing in `apps/**` may read or write into `services/**`, `contracts/**` or
 `tools/**`** — no imports, no shared types, no shared storage. Pulse owns its
 storage and stands alone. If it ever publishes to the ledger it does so through the ledger's public
 HTTP API like any other outside client. This runs in both directions: nothing in
 `services/**` or `tools/**` may depend on `apps/**` either.
 
-This skill is the single home for import-boundary rules. Lint enforces the
-source-import part statically (not a sandbox; Go is out of scope). The only
+The root and package lint commands enforce source imports statically. Go is
+out of scope and lint is not a sandbox. The linter also rejects imports
+between any sibling apps. The only
 cross-app exception is `tests/pulse-integration/`, for test code only: it
 may import both Pulse apps, never `services/**`, `contracts/**` or `tools/**`. Run
 `pnpm test:boundaries`; scope and limits are in [ADR-0042](../../../docs/decisions/0042-import-boundary-enforcement.md).
 
-## Every service ships
+## Service checklist
 
 ```
 services/<name>/
@@ -51,17 +53,7 @@ If the API can't be written down simply, the design isn't done.
 - Every client call handles: timeout, non-2xx, malformed body. The other
   service being down must degrade, not crash.
 
-## Changing `contracts/`
-
-Additive only. The procedure:
-
-1. Propose in `CONTRACTS-CHANGE.md`: what, why, which services affected.
-2. Bump the version; old events remain valid forever; verifiers must
-   accept all published versions.
-3. Add/extend golden fixtures for the new version.
-4. NEVER: rename/remove fields, alter hashing, reinterpret existing types.
-   If it feels necessary, stop and escalate to an `odc-architect` planning session —
-   this is an architecture decision, not an edit.
+Use [odc-contracts](../odc-contracts/SKILL.md#changing-contracts) for shared interface changes under `contracts/`.
 
 ## Encapsulation test
 

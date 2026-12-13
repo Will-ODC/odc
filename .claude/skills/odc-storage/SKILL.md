@@ -1,20 +1,14 @@
 ---
 name: odc-storage
-description: Append-only database and migration discipline for ODC services. Use this skill whenever creating or modifying any database schema, migration, table grant, or ORM configuration in any service — especially anything touching event tables.
+description: >-
+  Defines schema, migration, role and grant discipline for charter-governed ODC service databases. Use for “add a migration,” “change table grants,” ORM setup, or an insert-only event table under services/.
 ---
 
 # ODC Storage Discipline
 
-Rule 4 says any UPDATE/DELETE on event tables is a bug. This skill is how
-that rule survives contact with real tooling. Agents default to ORM
-auto-migrations with full DDL/DML rights — which silently violates the rule
-while all tests pass. Never do that.
-
-## Out of scope: `apps/**`
-
-Pulse is charter-exempt and has no event tables: its votes are a plain, mutable
-record by design (`apps/pulse/CLAUDE.md`). **Nothing in this skill applies there**, and
-nothing here is a reason to "fix" it.
+Apply the [repository storage rules](../../../CLAUDE.md#non-negotiable-rules-from-the-implementation-plan)
+to charter-governed services. For the charter-exempt apps, see the
+[workstream index](../../../memory/INDEX.md#workstreams-different-rules).
 
 ## Two-role pattern (every service with a DB)
 
@@ -22,8 +16,7 @@ nothing here is a reason to "fix" it.
 - **Runtime role**: what the service connects as. On event tables it has
   `INSERT, SELECT` only — migrations explicitly
   `REVOKE UPDATE, DELETE, TRUNCATE` from it.
-- Belt-and-suspenders: a trigger on event tables that raises on
-  UPDATE/DELETE regardless of role.
+- Add a trigger on event tables that raises on UPDATE/DELETE regardless of role.
 - Grants are PART OF THE MIGRATION, never manual setup. A fresh
   `docker compose up` must land in the correct-grants state.
 
@@ -34,8 +27,8 @@ nothing here is a reason to "fix" it.
   NEVER `ALTER` a column that participates in the hash preimage.
 - No ORM auto-migrate against event tables — migrations are explicit,
   reviewed SQL files.
-- Every migration PR re-runs the insert-only guard test from `odc-testing`
-  (attempt UPDATE and DELETE as the runtime role; both must fail).
+- Re-run the [insert-only guard test](../odc-testing/SKILL.md#odc-specific-required-tests)
+  on every migration PR.
 
 ## Non-event tables
 
