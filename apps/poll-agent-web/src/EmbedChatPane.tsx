@@ -7,7 +7,6 @@ import type {
   PollSummary,
   VotePair,
 } from "./api.js";
-import { scrollBehavior } from "./scrollBehavior.js";
 import { getPollReference } from "./pollReferences.js";
 
 const EMBED_SDK_VERSION = "1.7.0";
@@ -243,17 +242,13 @@ export function EmbedChatPane({
   const activeKeyRef = useRef<string>("");
   const [embedError, setEmbedError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
-  const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [startedKey, setStartedKey] = useState<string | null>(null);
   const sessionKey = sessionKeyFor(poll.id, isFirstVisit);
 
   const sendQuestion = (question: string) => {
-    setExpandedKey(sessionKey);
     setStartedKey(sessionKey);
     instanceRef.current?.sendMessage?.(question);
-    const host = containerRef.current;
-    host?.scrollIntoView?.({ block: "nearest", behavior: scrollBehavior() });
-    host?.querySelector("iframe")?.focus();
+    containerRef.current?.querySelector("iframe")?.focus();
   };
 
   useEffect(() => {
@@ -261,18 +256,16 @@ export function EmbedChatPane({
     let instance: OnStepBridgeInstance | null = null;
     // Bridge instances confirm a session ID for each scope they open.
     const sessions = new Map<string, string>();
-    const expand = (started = false) => {
-      if (cancelled) return;
-      setExpandedKey(activeKeyRef.current);
-      if (started) setStartedKey(activeKeyRef.current);
+    const markStarted = () => {
+      if (!cancelled) setStartedKey(activeKeyRef.current);
     };
-    const expandForActiveRun = (payload: unknown) => {
+    const markStartedForActiveRun = (payload: unknown) => {
       const id = eventField(payload, "session_id");
       const activeId = sessions.get(activeKeyRef.current);
       if (activeId !== undefined) {
-        if (id === activeId) expand(true);
+        if (id === activeId) markStarted();
       } else if (![...sessions.values()].some((knownId) => knownId === id)) {
-        expand(true);
+        markStarted();
       }
     };
     setEmbedError(null);
@@ -375,7 +368,7 @@ export function EmbedChatPane({
         const proposeVote = OnStep.defineTool({
           name: "propose_vote",
           description:
-            "Pre-fill the poll card for review. The voter taps an answer to vote on a single poll or taps Confirm on other polls. Pass optionId or optionLabels for single/approval polls, or pairs ([{optionId, value}]) for approval, ranked, or score polls.",
+            "Pre-fill the poll card for review. The voter taps an answer to vote on a Pick one poll or taps Confirm on other polls. Pass optionId or optionLabels for single/approval polls, or pairs ([{optionId, value}]) for approval, ranked, or score polls.",
           parameters: {
             type: "object",
             properties: {
@@ -479,7 +472,7 @@ export function EmbedChatPane({
         const proposeNewOption = OnStep.defineTool({
           name: "propose_new_option",
           description:
-            "Add a new concise poll option when the voter suggests a distinct idea not on the list, then open confirmation.",
+            "Add a concise option to the poll card when the voter suggests a distinct idea that is not on the list.",
           parameters: {
             type: "object",
             properties: {
@@ -581,8 +574,7 @@ export function EmbedChatPane({
               embedded.setAppearance?.({ mode: "light" });
             }
           })
-          .on("composerFocus", () => expand())
-          .on("runStarted", expandForActiveRun)
+          .on("runStarted", markStartedForActiveRun)
           .on("sessionOpened", (payload) => {
             const key = eventField(payload, "scope_key");
             const id = eventField(payload, "session_id");
@@ -627,7 +619,6 @@ export function EmbedChatPane({
     if (!embedded) return;
     if (sessionKey === activeKeyRef.current) return;
     activeKeyRef.current = sessionKey;
-    setExpandedKey(null);
     setStartedKey(null);
     embedded
       .defineAgent({
@@ -657,11 +648,9 @@ export function EmbedChatPane({
       {!ready && !embedError && (
         <p className="embed-loading">Opening poll chat…</p>
       )}
-      <div
-        ref={containerRef}
-        className="embed-frame-host"
-        data-expanded={expandedKey === sessionKey}
-      />
+      <div className="embed-frame-clip">
+        <div ref={containerRef} className="embed-frame-host" />
+      </div>
     </div>
   );
 }

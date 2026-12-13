@@ -165,10 +165,9 @@ describe("EmbedChatPane & pollReferences", () => {
     expect(tools.map(({ name }) => name)).not.toContain("create_form");
 
     act(() => sdk.emit("ready"));
-    const frame = container.querySelector(".embed-frame-host")!;
-    expect(frame.getAttribute("data-expanded")).toBe("false");
-    act(() => sdk.emit("composerFocus"));
-    expect(frame.getAttribute("data-expanded")).toBe("true");
+    const clip = container.querySelector(".embed-frame-clip")!;
+    const frame = clip.querySelector(".embed-frame-host")!;
+    expect(frame).toBeTruthy();
     expect(sdk.sentMessages).toEqual([]);
     expect(
       screen.getByRole("button", { name: "What are neighbors saying?" }),
@@ -203,12 +202,10 @@ describe("EmbedChatPane & pollReferences", () => {
     });
 
     expect(sdk.sentMessages).toHaveLength(0);
-    expect(frame.getAttribute("data-expanded")).toBe("false");
     await user.click(
       screen.getByRole("button", { name: "What are neighbors saying?" }),
     );
     expect(sdk.sentMessages).toEqual(["What are neighbors saying?"]);
-    expect(frame.getAttribute("data-expanded")).toBe("true");
     expect(
       screen.queryByRole("button", { name: "What are neighbors saying?" }),
     ).toBeNull();
@@ -220,7 +217,7 @@ describe("EmbedChatPane & pollReferences", () => {
     expect(onAuthError).toHaveBeenCalledTimes(1);
   });
 
-  it("grows the frame when a run starts in this poll's session, not a previous poll's", async () => {
+  it("hides suggested chips when a run starts in this poll's session, not a previous poll's", async () => {
     const sdk = installMockOnStep();
     const pane = (poll: PollSummary) => (
       <EmbedChatPane
@@ -231,11 +228,9 @@ describe("EmbedChatPane & pollReferences", () => {
         onAddAndSelectOption={async () => ({ ok: true })}
       />
     );
-    const { container, rerender } = render(pane(POLL_A));
+    const { rerender } = render(pane(POLL_A));
     await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
     act(() => sdk.emit("ready"));
-    const frame = container.querySelector(".embed-frame-host")!;
-    expect(frame.getAttribute("data-expanded")).toBe("false");
 
     // Payload shapes as the live LL-Lamb SDK sends them (2026-12-12).
     const opened = (key: string, id: string) =>
@@ -251,43 +246,35 @@ describe("EmbedChatPane & pollReferences", () => {
     const chip = () =>
       screen.queryByRole("button", { name: "What are neighbors saying?" });
 
-    // Before any session id is known, a run grows the frame.
+    expect(chip()).toBeTruthy();
     run("sess-a");
-    expect(frame.getAttribute("data-expanded")).toBe("true");
     expect(chip()).toBeNull();
     opened("poll:park-upgrade", "sess-a");
 
-    // While the new session opens, reject a run known to be from the previous
-    // poll. An unfamiliar run can still expand before the SDK confirms its ID.
+    // Reject a run known to be from the previous poll; allow an unfamiliar run.
     rerender(pane(POLL_B));
-    expect(frame.getAttribute("data-expanded")).toBe("false");
+    expect(chip()).toBeTruthy();
     opened("poll:park-upgrade", "sess-a");
     run("sess-a");
-    expect(frame.getAttribute("data-expanded")).toBe("false");
     expect(chip()).toBeTruthy();
     run("sess-b");
-    expect(frame.getAttribute("data-expanded")).toBe("true");
     expect(chip()).toBeNull();
 
     rerender(pane(POLL_A));
     rerender(pane(POLL_B));
     opened("poll:transit-priority", "sess-b");
     run("sess-a");
-    expect(frame.getAttribute("data-expanded")).toBe("false");
+    expect(chip()).toBeTruthy();
     opened("poll:park-upgrade", "sess-a");
     run("sess-a");
-    expect(frame.getAttribute("data-expanded")).toBe("false");
+    expect(chip()).toBeTruthy();
     run("sess-b");
-    expect(frame.getAttribute("data-expanded")).toBe("true");
+    expect(chip()).toBeNull();
   });
 
-  it("scrolls the chat into view and focuses it when a suggested question is tapped", async () => {
+  it("sends the question and focuses the iframe when a suggested question is tapped", async () => {
     const sdk = installMockOnStep();
     const user = userEvent.setup();
-    const scrolled: Array<{ el: Element; opts: unknown }> = [];
-    Element.prototype.scrollIntoView = function (this: Element, opts) {
-      scrolled.push({ el: this, opts });
-    };
     const { container } = render(
       <EmbedChatPane
         poll={POLL_A}
@@ -303,17 +290,10 @@ describe("EmbedChatPane & pollReferences", () => {
     const iframe = document.createElement("iframe");
     frame.appendChild(iframe);
 
-    try {
-      await user.click(
-        screen.getByRole("button", { name: "How much does each option cost?" }),
-      );
-      expect(sdk.sentMessages).toEqual(["How much does each option cost?"]);
-      expect(scrolled).toEqual([
-        { el: frame, opts: { block: "nearest", behavior: "smooth" } },
-      ]);
-      expect(document.activeElement).toBe(iframe);
-    } finally {
-      delete (Element.prototype as Partial<Element>).scrollIntoView;
-    }
+    await user.click(
+      screen.getByRole("button", { name: "How much does each option cost?" }),
+    );
+    expect(sdk.sentMessages).toEqual(["How much does each option cost?"]);
+    expect(document.activeElement).toBe(iframe);
   });
 });
