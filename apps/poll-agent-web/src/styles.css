@@ -1713,14 +1713,14 @@ svg.line .dot {
 
 .path-header-inner {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }
 
 .path-header-inner .brand {
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 auto;
+  white-space: nowrap;
 }
 
 .poll-path a,
@@ -1847,11 +1847,6 @@ svg.line .dot {
   }
   .folded-check {
     grid-row: 1 / span 2;
-  }
-  .folded-answer {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
 }
 
