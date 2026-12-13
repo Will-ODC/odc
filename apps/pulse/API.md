@@ -1961,9 +1961,9 @@ can receive up to 500 messages, with at most 20 from one account. Identical
 idempotent retries do not consume another entry.
 
 `GET /api/contributions/:id/messages` returns `{messages:[{id,message,createdAt}]}`
-to the organizer. A signed-in non-organizer receives 403. Both routes require
-sign-in and return 404 for an unknown contribution. Public responses never
-include messages or sender information.
+to the organizer in the order messages were accepted. A signed-in non-organizer
+receives 403. Both routes require sign-in and return 404 for an unknown
+contribution. Public responses never include messages or sender information.
 
 All POST bodies require `accountId`, a nonempty string containing the `/api/me`
 account ID the page believes it is writing for. A missing or invalid field

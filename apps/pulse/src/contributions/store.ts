@@ -43,7 +43,7 @@ interface OrganizerMessage {
   message: string;
   createdAt: string;
 }
-interface StoredMessage extends OrganizerMessage {
+export interface StoredMessage extends OrganizerMessage {
   senderId: string;
   key: string;
 }
@@ -51,7 +51,6 @@ export interface StoredContribution {
   ownerId: string;
   public: ContributionRecord;
   image?: ItemImage;
-  privateMessages?: StoredMessage[];
 }
 export interface MutationResult {
   contribution: Contribution;
@@ -76,6 +75,11 @@ export interface ContributionTransaction {
   senderEntries(kind: "participate", contributionId: string): Promise<number>;
   get(id: string): Promise<StoredContribution | undefined>;
   save(record: StoredContribution, isNew: boolean): Promise<void>;
+  /** Locks the contribution after the actor account and returns its organizer. */
+  lockOwner(id: string): Promise<string | undefined>;
+  /** Inbox operations require the contribution lock. */
+  readMessages(id: string): Promise<readonly StoredMessage[]>;
+  appendMessage(id: string, message: StoredMessage): Promise<void>;
   setPicture(
     id: string,
     now: Date,
@@ -259,11 +263,12 @@ export class ContributionsStore {
   }
   async messages(actor: PublicationActor, id: string) {
     return this.repository.transaction(actor, async (tx) => {
-      const record = await this.required(tx, id);
-      if (record.ownerId !== actor.voterId)
+      const ownerId = await tx.lockOwner(id);
+      if (ownerId === undefined) throw new ContributionError("not_found");
+      if (ownerId !== actor.voterId)
         throw new ContributionError("organizer_required");
       return {
-        messages: (record.privateMessages ?? []).map(
+        messages: (await tx.readMessages(id)).map(
           ({ id, message, createdAt }) => ({
             id,
             message,
@@ -283,8 +288,9 @@ export class ContributionsStore {
     const { message } = parse(messageSchema, raw);
     key = requestKey(key);
     return this.repository.transaction(actor, async (tx) => {
-      const record = await this.required(tx, id);
-      const messages = record.privateMessages ?? [];
+      if ((await tx.lockOwner(id)) === undefined)
+        throw new ContributionError("not_found");
+      const messages = await tx.readMessages(id);
       const existing = messages.find(
         (entry) => entry.senderId === actor.voterId && entry.key === key,
       );
@@ -300,15 +306,13 @@ export class ContributionsStore {
         throw new ContributionError("sender_limit");
       if (messages.length >= 500) throw new ContributionError("record_full");
       const messageId = randomUUID();
-      messages.push({
+      await tx.appendMessage(id, {
         id: messageId,
         message,
         createdAt: this.clock().toISOString(),
         senderId: actor.voterId,
         key,
       });
-      record.privateMessages = messages;
-      await tx.save(record, false);
       return { id: messageId, replayed: false };
     });
   }

@@ -19,9 +19,11 @@ import {
   type ContributionTransaction,
   type Replay,
   type StoredContribution,
+  type StoredMessage,
 } from "./store.js";
-class MemoryRepository implements ContributionRepository {
+export class MemoryContributionRepository implements ContributionRepository {
   private records = new Map<string, StoredContribution>();
+  private readonly inboxes = new Map<string, StoredMessage[]>();
   private replays = new Map<string, Replay>();
   private readonly pictures: MemoryImageDatabase;
   constructor(
@@ -77,6 +79,9 @@ class MemoryRepository implements ContributionRepository {
         throw new ContributionError("signed_out");
       const records = new Map(this.records);
       const replays = new Map(this.replays);
+      const inboxWrites = new Map<string, StoredMessage[]>();
+      const messages = (id: string) =>
+        inboxWrites.get(id) ?? this.inboxes.get(id) ?? [];
       const replayKey = (key: string) => JSON.stringify([actor.voterId, key]);
       const communityId = account.community ?? "pulse-general";
       let commitPicture: (() => void) | undefined;
@@ -112,11 +117,13 @@ class MemoryRepository implements ContributionRepository {
             structuredClone({
               ownerId: record.ownerId,
               public: record.public,
-              ...(record.privateMessages
-                ? { privateMessages: record.privateMessages }
-                : {}),
             }),
           );
+        },
+        lockOwner: async (id) => records.get(id)?.ownerId,
+        readMessages: async (id) => structuredClone(messages(id)),
+        appendMessage: async (id, message) => {
+          inboxWrites.set(id, [...messages(id), structuredClone(message)]);
         },
         setPicture: async (id, now, operation) => {
           const db = this.pictures;
@@ -163,6 +170,7 @@ class MemoryRepository implements ContributionRepository {
       commitPicture?.();
       this.records = records;
       this.replays = replays;
+      for (const [id, entries] of inboxWrites) this.inboxes.set(id, entries);
       return structuredClone(result);
     });
   }
@@ -177,7 +185,11 @@ export class InMemoryContributionsStore extends ContributionsStore {
     } = {},
   ) {
     super(
-      new MemoryRepository(voters, votes, new Map(options.communityLabels)),
+      new MemoryContributionRepository(
+        voters,
+        votes,
+        new Map(options.communityLabels),
+      ),
       options.clock,
     );
   }

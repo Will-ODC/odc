@@ -285,7 +285,10 @@ and independent verification are future work.
 The API is documented in [API.md](./API.md#contributions-246-247-252).
 Picture removal can name the upload the organizer confirmed. If the
 attachment changed before the removal runs, the request leaves it intact.
-Migration 013 adds contribution records and durable retries. Migration 014 adds private messages and stores retry revisions. Production
-uses Postgres. Development follows its existing storage selection, so the default
-in-memory demonstration loses records on restart. User text and public names
-are visible to everyone. Account IDs, email and session data stay private.
+Migration 013 adds contribution records and durable retries. Migration 014 adds
+the private inbox and stores retry revisions. The API reads and writes the inbox
+separately from the public record, and checks organizer ownership before reading
+messages for display. Production uses Postgres. Development follows its existing
+storage selection, so the default in-memory demonstration loses records on
+restart. Text posted to the public record and public names are visible to
+everyone. Account IDs, email and session data stay private.

@@ -791,11 +791,17 @@ test(
 );
 
 test(
-  "Postgres HTTP reads return a private generic 500 for unexpected database faults",
+  "Postgres HTTP separates inbox reads from public projections and masks read failures",
   options,
   async (t) => {
     const f = await fixture(t);
     const { id } = await f.create();
+    const key = randomUUID();
+    await response(
+      await f.post(`/${id}/updates`, update, organizer, key),
+      201,
+      mutationSchema,
+    );
     const before = await f.snapshot();
     // A real database failure on SELECT, isolated to this test's schema. The
     // replay foreign key follows the renamed table and is restored with it.
@@ -807,7 +813,22 @@ test(
         `create function fail_read(jsonb) returns jsonb language plpgsql as $$ begin perform nextval('fail_read_calls'); raise exception 'private database detail'; end $$`,
       );
       await f.pool.query(
-        `create view contribution as select id, owner_id, created_at, fail_read(public_record) as public_record, private_messages, image_id from contribution_saved`,
+        `create view contribution as select id, owner_id, created_at, public_record, (private_messages::text || 'invalid')::jsonb as private_messages, image_id from contribution_saved`,
+      );
+      await response(await f.get(), 200, pageSchema);
+      await response(await f.get(`/${id}`), 200, detailSchema);
+      await errorResponse(
+        await f.get(`/${id}/messages`, sender),
+        403,
+        "organizer_required",
+      );
+      await response(
+        await f.post(`/${id}/updates`, update, organizer, key),
+        200,
+        mutationSchema,
+      );
+      await f.pool.query(
+        `create or replace view contribution as select id, owner_id, created_at, fail_read(public_record) as public_record, fail_read(private_messages) as private_messages, image_id from contribution_saved`,
       );
       for (const [index, path] of reads(id).entries()) {
         const body = await errorResponse(
