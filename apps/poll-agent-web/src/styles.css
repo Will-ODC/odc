@@ -32,8 +32,12 @@
   --radius-lg: 16px;
   --radius-xl: 20px;
   --header-height: 52px;
+  --left-drawer-width: 320px;
   --ai-drawer-width: 400px;
   --drawer-duration: 220ms;
+  --path-width: 680px;
+  --edge-toggle-height: 44px;
+  --edge-toggle-gap: 8px;
   /* Single place to tune LL-Lamb top-bar crop (cross-origin controls stay tabbable if resized). */
   --embed-chrome-offset: 48px;
   --ease: 150ms cubic-bezier(0.2, 0, 0, 1);
@@ -63,6 +67,9 @@ body {
 /* ── App Shell Layout ─────────────────────────────────────────────── */
 
 .layout {
+  --path-gutter: 16px;
+  --path-left: 0px;
+  --path-right: 0px;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -635,6 +642,14 @@ body {
   width: var(--ai-drawer-width);
   z-index: 15;
 }
+.drawer-right.is-docked {
+  transition: width var(--drawer-duration) ease-out;
+}
+.drawer-left.is-docked {
+  left: 0;
+  right: auto;
+  width: var(--left-drawer-width);
+}
 .drawer-panel {
   position: absolute;
   inset: 0 0 0 auto;
@@ -647,6 +662,13 @@ body {
   transition: transform var(--drawer-duration) ease-out;
   pointer-events: none;
 }
+.drawer-left .drawer-panel {
+  left: 0;
+  right: auto;
+  border-left: 0;
+  border-right: 1px solid var(--border-strong);
+  transform: translateX(-100%);
+}
 .drawer-root.is-open .drawer-panel {
   transform: translateX(0);
   pointer-events: auto;
@@ -657,6 +679,9 @@ body {
 .drawer-root.is-docked .drawer-panel {
   width: 100%;
   border-left-color: var(--border);
+}
+.drawer-left.is-docked .drawer-panel {
+  border-right-color: var(--border);
 }
 .drawer-panel:focus {
   outline: none;
@@ -693,6 +718,39 @@ body {
   color: var(--text);
 }
 .drawer-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.drawer-edge-toggle {
+  position: fixed;
+  top: calc(var(--header-height) + var(--edge-toggle-gap));
+  z-index: 21;
+  min-width: var(--edge-toggle-height);
+  min-height: var(--edge-toggle-height);
+  padding-inline: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--border);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.drawer-edge-left {
+  left: 0;
+  border-left: 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+.drawer-edge-right {
+  right: 0;
+  border-right: 0;
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+.drawer-edge-toggle:hover {
+  background: var(--surface-hover);
+}
+.drawer-edge-toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -1391,9 +1449,8 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .drawer-root,
+  .drawer-right.is-docked,
   .drawer-panel,
-  .layout,
-  .path-header,
   .sidebar,
   .back-link,
   .ghost-btn,
@@ -1781,57 +1838,63 @@ svg.line .dot {
   }
 }
 
-.path-header {
+.path-header:not([hidden]) {
   position: sticky;
   top: 0;
   z-index: 20;
+  display: flex;
+  align-items: center;
+  min-height: var(--header-height);
+  padding-inline: var(--path-left) var(--path-right);
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
-.path-header .header-toggle.is-active {
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-
-.path-header-inner,
-.poll-path {
-  width: min(100%, 680px);
+.path-header-inner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, var(--path-width));
   margin-inline: auto;
-  padding-inline: 16px;
+  padding-inline: var(--path-gutter);
 }
 
 @media (min-width: 1100px) {
-  .path-header {
-    height: var(--header-height);
-    display: flex;
-    align-items: center;
-    transition:
-      margin-right var(--drawer-duration) ease-out,
-      padding-right var(--drawer-duration) ease-out;
-  }
   .layout {
-    transition: padding-right var(--drawer-duration) ease-out;
+    --path-gutter: 24px;
   }
   .layout.ai-docked-open {
-    padding-right: var(--ai-drawer-width);
+    --path-right: var(--ai-drawer-width);
   }
-  .layout.ai-docked-open .path-header {
-    margin-right: calc(-1 * var(--ai-drawer-width));
-    padding-right: var(--ai-drawer-width);
+  .layout.comments-docked-open {
+    --path-left: var(--left-drawer-width);
   }
-  .path-header-inner,
-  .poll-path {
-    padding-inline: 24px;
+  body:has(.layout.comments-docked-open) {
+    --ai-drawer-width: clamp(360px, calc(12.5vw + 200px), 380px);
   }
 }
 
-.path-header-inner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
+/* Reserve a strip below the sticky header where the tabs can't fit beside the card. */
+@media (width < 960px) {
+  .layout:has(.drawer-edge-toggle) {
+    --edge-toggle-strip: calc(
+      var(--edge-toggle-height) + 2 * var(--edge-toggle-gap)
+    );
+  }
+}
+@media (1100px <= width < 1360px) {
+  .layout.ai-docked-open:not(.comments-docked-open):has(.drawer-edge-left) {
+    --edge-toggle-strip: calc(
+      var(--edge-toggle-height) + 2 * var(--edge-toggle-gap)
+    );
+  }
+}
+.path-header:not([hidden])::after {
+  content: "";
+  position: absolute;
+  inset: 100% var(--path-right) auto 0;
+  height: var(--edge-toggle-strip, 0px);
+  background: var(--bg);
 }
 
 .path-header-inner .brand {
@@ -1880,6 +1943,15 @@ svg.line .dot {
   background: var(--border-strong);
 }
 
+@media (max-width: 480px) {
+  .path-dots {
+    gap: 3px;
+  }
+  .path-dots span {
+    min-width: 3px;
+  }
+}
+
 .path-dots [data-state="done"] {
   background: var(--accent-hover);
 }
@@ -1890,8 +1962,24 @@ svg.line .dot {
 
 .poll-path:not([hidden]) {
   display: grid;
+  grid-template-columns: minmax(
+    0,
+    calc(var(--path-width) - 2 * var(--path-gutter))
+  );
+  justify-content: center;
+  margin-inline: var(--path-left) var(--path-right);
   gap: 14px;
-  padding-block: 20px 32px;
+  padding-block: calc(20px + var(--edge-toggle-strip, 0px)) 32px;
+  padding-inline: var(--path-gutter);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .path-header {
+    transition: padding-inline var(--drawer-duration) ease-out;
+  }
+  .poll-path {
+    transition: margin-inline var(--drawer-duration) ease-out;
+  }
 }
 
 .folded-poll,

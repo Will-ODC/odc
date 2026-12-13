@@ -46,7 +46,9 @@ import { useMyVote } from "./useMyVote.js";
 const EMBED_TOKEN_CACHE_KEY = "odc_poll_agent_embed_token_v1";
 const SEEN_INTRO_KEY = "odc_poll_agent_seen_intro_v1";
 const AI_DRAWER_OPEN_KEY = "odc_poll_agent_ai_drawer_open_v1";
+const FEED_DRAWER_OPEN_KEY = "odc_poll_agent_feed_drawer_open_v1";
 const DESKTOP_DRAWER_MEDIA = "(min-width: 1100px)";
+const LEFT_DRAWER_MEDIA = "(min-width: 1280px)";
 const EMBED_TOKEN_REFRESH_BUFFER_MS = 5 * 60_000;
 
 function isEmbedTokenFresh(
@@ -154,28 +156,36 @@ function foldedAnswer(
   return `${picked} · ${Math.round(share * 100)}% agree`;
 }
 
-function readAiDrawerOpen(): boolean {
+function readDrawerPreference(key: string): boolean {
   try {
-    return window.sessionStorage.getItem(AI_DRAWER_OPEN_KEY) !== "0";
+    return window.sessionStorage.getItem(key) !== "0";
   } catch {
     return true;
   }
 }
 
-function useIsDesktop(): boolean {
+function writeDrawerPreference(key: string, open: boolean): void {
+  try {
+    window.sessionStorage.setItem(key, open ? "1" : "0");
+  } catch {
+    // The drawer still works when storage is unavailable.
+  }
+}
+
+function useDrawerMedia(query: string): boolean {
   const [desktop, setDesktop] = useState(
     () =>
       typeof window !== "undefined" &&
-      Boolean(window.matchMedia?.(DESKTOP_DRAWER_MEDIA).matches),
+      Boolean(window.matchMedia?.(query).matches),
   );
   useEffect(() => {
-    const mql = window.matchMedia?.(DESKTOP_DRAWER_MEDIA);
+    const mql = window.matchMedia?.(query);
     if (!mql) return;
     setDesktop(mql.matches);
     const onChange = (e: MediaQueryListEvent) => setDesktop(e.matches);
     mql.addEventListener?.("change", onChange);
     return () => mql.removeEventListener?.("change", onChange);
-  }, []);
+  }, [query]);
   return desktop;
 }
 
@@ -208,14 +218,20 @@ export function App() {
   const [pathReady, setPathReady] = useState(false);
   const checkedPathRef = useRef(false);
   const cards = useCards(activePollId);
-  const isDesktop = useIsDesktop();
+  const isDesktop = useDrawerMedia(DESKTOP_DRAWER_MEDIA);
+  const isWideDesktop = useDrawerMedia(LEFT_DRAWER_MEDIA);
   const isDesktopRef = useRef(isDesktop);
   isDesktopRef.current = isDesktop;
+  const isWideDesktopRef = useRef(isWideDesktop);
+  isWideDesktopRef.current = isWideDesktop;
   const [aiDrawerOpen, setAiDrawerOpen] = useState<boolean>(
-    () => isDesktop && readAiDrawerOpen(),
+    () => isDesktop && readDrawerPreference(AI_DRAWER_OPEN_KEY),
   );
-  const aiDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const [feedDrawerOpen, setFeedDrawerOpen] = useState(false);
+  const aiEdgeRef = useRef<HTMLButtonElement>(null);
+  const feedEdgeRef = useRef<HTMLButtonElement>(null);
+  const [feedDrawerOpen, setFeedDrawerOpen] = useState(
+    () => isWideDesktop && readDrawerPreference(FEED_DRAWER_OPEN_KEY),
+  );
   const [comments, setComments] = useState<PollComment[]>([]);
   const [endorsedCommentIds, setEndorsedCommentIds] = useState<Set<string>>(
     () => new Set(),
@@ -267,33 +283,30 @@ export function App() {
   // Close modal drawers so the voter can tap an answer on a Pick one poll
   // or use Confirm on other polls.
   const focusQuestion = useCallback(() => {
-    setFeedDrawerOpen(false);
+    if (!isWideDesktopRef.current) setFeedDrawerOpen(false);
     if (!isDesktopRef.current) setAiDrawerOpen(false);
     setQuestionFocus((n) => n + 1);
   }, []);
 
-  const openFeedDrawer = useCallback(() => {
+  function openFeedDrawer() {
     if (!isDesktopRef.current) setAiDrawerOpen(false);
     setFeedDrawerOpen(true);
-  }, []);
-
-  function setAiDrawerPreference(open: boolean) {
-    setAiDrawerOpen(open);
-    try {
-      window.sessionStorage.setItem(AI_DRAWER_OPEN_KEY, open ? "1" : "0");
-    } catch {
-      // The drawer still works when storage is unavailable.
-    }
+    writeDrawerPreference(FEED_DRAWER_OPEN_KEY, true);
   }
 
-  function toggleAiDrawer() {
-    if (!aiDrawerOpen) setFeedDrawerOpen(false);
-    setAiDrawerPreference(!aiDrawerOpen);
+  function closeFeedDrawer() {
+    setFeedDrawerOpen(false);
+    writeDrawerPreference(FEED_DRAWER_OPEN_KEY, false);
+  }
+
+  function openAiDrawer() {
+    setAiDrawerOpen(true);
+    writeDrawerPreference(AI_DRAWER_OPEN_KEY, true);
   }
 
   function closeAiDrawer() {
-    setAiDrawerPreference(false);
-    if (isDesktop) aiDrawerTriggerRef.current?.focus({ preventScroll: true });
+    setAiDrawerOpen(false);
+    writeDrawerPreference(AI_DRAWER_OPEN_KEY, false);
   }
 
   const loadComments = useCallback(
@@ -403,7 +416,7 @@ export function App() {
       setResults(resultsCacheRef.current.get(pollId) ?? null);
       setDraftBallot(null);
       setSuggestedOption(null);
-      setFeedDrawerOpen(false);
+      if (!isWideDesktopRef.current) setFeedDrawerOpen(false);
       setCommentDraftFromAgent(null);
       setDraft("");
       setThinking(false);
@@ -932,12 +945,18 @@ export function App() {
     activeSession?.messages.filter(
       (message) => message.content !== activePoll?.prompt,
     ) ?? [];
-  const aiAvailable = Boolean(activePoll);
-  const aiOpen = aiAvailable && aiDrawerOpen && !showHome;
+  const aiAvailable = Boolean(activePoll) && !showHome;
   const feedOpen = Boolean(activePoll && feedDrawerOpen && !showHome);
+  const aiOpen = aiAvailable && aiDrawerOpen && (isDesktop || !feedOpen);
+  const commentsLabel =
+    !commentsLoading && !commentsError
+      ? `Comments (${comments.length})`
+      : "Comments";
 
   return (
-    <div className={`layout${aiOpen && isDesktop ? " ai-docked-open" : ""}`}>
+    <div
+      className={`layout${feedOpen && isWideDesktop ? " comments-docked-open" : ""}${aiOpen && isDesktop ? " ai-docked-open" : ""}`}
+    >
       {showHome && (
         <main className="home-shell" id="browse">
           <header className="home-header">
@@ -1038,21 +1057,9 @@ export function App() {
               type="button"
               aria-expanded={feedOpen}
               aria-controls="community-feed-drawer"
-              onClick={openFeedDrawer}
+              onClick={feedOpen ? closeFeedDrawer : openFeedDrawer}
             >
               Comments
-            </button>
-          )}
-          {aiAvailable && (
-            <button
-              ref={aiDrawerTriggerRef}
-              type="button"
-              className={aiOpen ? "header-toggle is-active" : "header-toggle"}
-              aria-expanded={aiOpen}
-              aria-controls="ai-drawer"
-              onClick={toggleAiDrawer}
-            >
-              Ask AI
             </button>
           )}
           <a
@@ -1067,6 +1074,30 @@ export function App() {
           </a>
         </div>
       </header>
+      {activePoll && !showHome && !feedOpen && (
+        <button
+          ref={feedEdgeRef}
+          type="button"
+          className="drawer-edge-toggle drawer-edge-left"
+          aria-expanded={false}
+          aria-controls="community-feed-drawer"
+          onClick={openFeedDrawer}
+        >
+          {commentsLabel}
+        </button>
+      )}
+      {aiAvailable && !aiOpen && (
+        <button
+          ref={aiEdgeRef}
+          type="button"
+          className="drawer-edge-toggle drawer-edge-right"
+          aria-expanded={false}
+          aria-controls="ai-drawer"
+          onClick={openAiDrawer}
+        >
+          Ask AI
+        </button>
+      )}
       <main className="poll-path" hidden={showHome}>
         {error && (
           <div className="error-banner" role="alert">
@@ -1141,11 +1172,12 @@ export function App() {
             )}
           </>
         )}
-        {aiAvailable && (
+        {activePoll && (
           <Drawer
             id="ai-drawer"
             open={aiOpen}
             onClose={closeAiDrawer}
+            returnFocusRef={aiEdgeRef}
             closeLabel={isDesktop ? "Minimize AI drawer" : "Close"}
             side="right"
             title="Ask AI"
@@ -1305,8 +1337,11 @@ export function App() {
           <Drawer
             id="community-feed-drawer"
             open={feedOpen}
-            onClose={() => setFeedDrawerOpen(false)}
-            side="right"
+            onClose={closeFeedDrawer}
+            returnFocusRef={feedEdgeRef}
+            side="left"
+            docked={isWideDesktop}
+            closeLabel={isWideDesktop ? "Minimize comments drawer" : "Close"}
             title="Community feed"
             className="feed-drawer"
           >
