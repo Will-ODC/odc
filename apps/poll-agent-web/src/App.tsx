@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -27,7 +28,12 @@ import {
   type VotePair,
 } from "./api.js";
 import { ConversationFeed } from "./ConversationFeed.js";
-import { EmbedChatPane, preloadOnStepSdk } from "./EmbedChatPane.js";
+import {
+  EmbedChatPane,
+  QuestionChips,
+  preloadOnStepSdk,
+} from "./EmbedChatPane.js";
+import { scrollBehavior } from "./scrollBehavior.js";
 import { PollCard, type SaveOutcome } from "./PollCard.js";
 import { keepOrder } from "./pollThemes.js";
 import { draftForOption } from "./questionAnswer.js";
@@ -111,6 +117,15 @@ function pickTrendingPoll(polls: PollSummary[]): PollSummary | null {
   );
 }
 
+function ballotKey(ballot: VotePair[] | null): string {
+  return (
+    ballot
+      ?.map((p) => `${p.optionId}:${p.value}`)
+      .sort()
+      .join(",") ?? ""
+  );
+}
+
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -159,6 +174,14 @@ export function App() {
   const [thinking, setThinking] = useState(false);
   const activeSession = session?.pollId === activePollId ? session : null;
   const myVote = useMyVote(activePollId, activeSession?.id ?? null);
+  const [answers, setAnswers] = useState(() => new Map<string, VotePair[]>());
+  const rawBallot =
+    activeSession?.recordedBallot ??
+    myVote ??
+    (activePollId ? answers.get(activePollId) : null) ??
+    null;
+  const savedBallotKey = `${activePollId ?? ""}\n${ballotKey(rawBallot)}`;
+  const savedBallot = useMemo(() => rawBallot, [savedBallotKey]);
   const cards = useCards(activePollId);
   const [feedDrawerOpen, setFeedDrawerOpen] = useState(false);
   const [comments, setComments] = useState<PollComment[]>([]);
@@ -207,6 +230,9 @@ export function App() {
   const feedDrawerRef = useRef<HTMLElement | null>(null);
   const feedPreviousFocusRef = useRef<HTMLElement | null>(null);
   const commentsReqRef = useRef(0);
+  const conversationRef = useRef<HTMLElement | null>(null);
+  const [revealReply, setRevealReply] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
 
   // Scroll to the inline Question card and move focus to it. Nothing is
   // saved until the voter taps Lock it in (ADR-0036).
@@ -325,6 +351,9 @@ export function App() {
       setFeedDrawerOpen(false);
       setCommentDraftFromAgent(null);
       setDraft("");
+      setThinking(false);
+      setRevealReply(false);
+      setChatError(null);
       setIsFirstVisit(Boolean(opts?.firstVisit));
       setSession(null);
       setActivePollId(pollId);
@@ -399,6 +428,12 @@ export function App() {
     void loadInitialPolls();
   }, [loadInitialPolls]);
 
+  // Keeps a returning voter's ballot while a new chat session refetches it.
+  useEffect(() => {
+    if (!activePollId || !myVote?.length) return;
+    setAnswers((prev) => new Map(prev).set(activePollId, myVote));
+  }, [activePollId, myVote]);
+
   useEffect(() => {
     if (!feedDrawerOpen) return;
     feedPreviousFocusRef.current =
@@ -430,34 +465,55 @@ export function App() {
     // Scroll only the message list, so the Question card above stays in view.
     const box = messagesEndRef.current?.parentElement;
     if (!box || typeof box.scrollTo !== "function") return;
-    const reduced =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    box.scrollTo({
-      top: box.scrollHeight,
-      behavior: reduced ? "auto" : "smooth",
-    });
+    box.scrollTo({ top: box.scrollHeight, behavior: scrollBehavior() });
   }, [session?.messages.length, session?.state, thinking, results]);
+
+  // Reveal the reply (or error) once for each suggested question.
+  useEffect(() => {
+    if (!revealReply || thinking) return;
+    const items = conversationRef.current?.querySelectorAll(
+      ".bubble, [role=alert]",
+    );
+    items?.[items.length - 1]?.scrollIntoView?.({
+      block: "nearest",
+      behavior: scrollBehavior(),
+    });
+    setRevealReply(false);
+  }, [revealReply, thinking]);
 
   const activePoll = polls.find((p) => p.id === activePollId) ?? null;
 
-  const submitMessage = async () => {
-    const text = draft.trim();
+  const askSuggested = (question: string) => {
+    conversationRef.current?.focus();
+    void submitMessage(question, true);
+  };
+
+  const submitMessage = async (question = draft, reveal = false) => {
+    const text = question.trim();
+    const current = activeSession;
     if (
-      !session ||
+      !current ||
       !text ||
       busy ||
-      session.state === "recorded" ||
-      session.turnCount >= session.maxTurns
+      (current.state !== "recorded" && current.turnCount >= current.maxTurns)
     ) {
       return;
     }
+    const request = sessionReqRef.current;
     setBusy(true);
     setThinking(true);
-    setError(null);
+    setRevealReply(reveal);
+    setChatError(null);
     try {
-      const { session: updated } = await sendMessage(session.id, text);
+      // The server closes a chat session when a vote is saved.
+      const chat =
+        current.state === "recorded"
+          ? (await startSession(current.pollId)).session
+          : current;
+      if (sessionReqRef.current !== request) return;
+      setSession(chat);
+      const { session: updated } = await sendMessage(chat.id, text);
+      if (sessionReqRef.current !== request) return;
       setSession(updated);
       const proposal = updated.state === "confirming" ? updated.proposal : null;
       if (proposal?.isNewOption) {
@@ -465,16 +521,23 @@ export function App() {
           label: proposal.optionLabel,
           summary: proposal.summary,
         });
+        setRevealReply(false);
         focusQuestion();
-      } else if (proposal) {
-        prefillOption(proposal.optionId);
+      } else if (proposal && prefillOption(proposal.optionId)) {
+        setRevealReply(false);
       }
-      setDraft("");
+      if (question === draft) setDraft("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not send message.");
+      if (sessionReqRef.current === request) {
+        setChatError(
+          err instanceof Error ? err.message : "Could not send message.",
+        );
+      }
     } finally {
-      setBusy(false);
-      setThinking(false);
+      if (sessionReqRef.current === request) {
+        setBusy(false);
+        setThinking(false);
+      }
     }
   };
 
@@ -549,19 +612,22 @@ export function App() {
     setBusy(true);
     try {
       const res = await submitBallot(activeSession.id, pairs);
+      const ballot = res.session.recordedBallot ?? pairs;
+      setAnswers((prev) => new Map(prev).set(pollId, ballot));
+      resultsCacheRef.current.set(pollId, res.results);
+      if (res.themes) {
+        updatePollThemes(pollId, res.themes, res.results.totalVotes);
+      }
       if (
         sessionReqRef.current !== sessionReqId ||
         res.session.pollId !== pollId
       ) {
         return { ok: false, error: "Poll changed" };
       }
+      resultsReqRef.current += 1;
       setSession(res.session);
       setResults(res.results);
-      resultsCacheRef.current.set(pollId, res.results);
       setDraftBallot(null);
-      if (res.themes) {
-        updatePollThemes(pollId, res.themes, res.results.totalVotes);
-      }
       return { ok: true };
     } catch (err) {
       return {
@@ -749,25 +815,11 @@ export function App() {
       )
     : polls;
 
-  const inputDisabled =
-    busy ||
-    !session ||
-    session.state === "recorded" ||
-    session.turnCount >= session.maxTurns;
-
   const atTurnCap =
-    Boolean(session) &&
-    session!.state !== "recorded" &&
-    session!.turnCount >= session!.maxTurns;
-
-  const composerPlaceholder =
-    session?.state === "recorded"
-      ? "Your vote is saved. Use Change my vote above to change it."
-      : atTurnCap
-        ? session?.state === "confirming"
-          ? `Limit reached (${session.maxTurns} / ${session.maxTurns}). Tap Lock it in to vote, or start a new chat.`
-          : `Limit reached (${session?.maxTurns} / ${session?.maxTurns}). Start a new chat to try again.`
-        : "Share your view in your own words…";
+    activeSession !== null &&
+    activeSession.state !== "recorded" &&
+    activeSession.turnCount >= activeSession.maxTurns;
+  const inputDisabled = busy || !activeSession || atTurnCap;
 
   return (
     <div className="layout">
@@ -945,11 +997,7 @@ export function App() {
                 key={activePoll.id}
                 poll={activePoll}
                 session={activeSession}
-                savedBallot={
-                  activeSession
-                    ? (activeSession.recordedBallot ?? myVote)
-                    : null
-                }
+                savedBallot={savedBallot}
                 results={results}
                 copy={cards.status === "ready" ? cards.cards.copy : null}
                 draftPairs={draftBallot}
@@ -971,6 +1019,7 @@ export function App() {
                     appOrigin={embedInfo.appOrigin}
                     results={results}
                     comments={comments}
+                    cards={cards.status === "ready" ? cards.cards : null}
                     isFirstVisit={isFirstVisit}
                     hidden={!showEmbedPane}
                     onAuthError={() => {
@@ -990,9 +1039,11 @@ export function App() {
               {!showEmbedPane && activePoll && (
                 <div className="builtin-chat-card">
                   <section
+                    ref={conversationRef}
                     className="messages"
                     aria-label="Poll conversation"
                     aria-live="polite"
+                    tabIndex={-1}
                   >
                     {isFirstVisit && (
                       <div className="bubble assistant">
@@ -1003,7 +1054,7 @@ export function App() {
                         </div>
                       </div>
                     )}
-                    {session?.messages
+                    {activeSession?.messages
                       // The question is on the card above; don't repeat it.
                       .filter((m) => m.content !== activePoll.prompt)
                       .map((msg, idx) => (
@@ -1042,8 +1093,22 @@ export function App() {
                     {thinking && (
                       <div className="bubble assistant">Thinking…</div>
                     )}
+                    {chatError && (
+                      <p className="chat-error" role="alert">
+                        {chatError}
+                      </p>
+                    )}
                     <div ref={messagesEndRef} aria-hidden="true" />
                   </section>
+                  {(activeSession?.state === "recorded" ||
+                    !activeSession?.messages.some(
+                      (m) => m.content !== activePoll.prompt,
+                    )) && (
+                    <QuestionChips
+                      disabled={inputDisabled}
+                      onAsk={askSuggested}
+                    />
+                  )}
 
                   <form className="composer" onSubmit={handleSubmit}>
                     <div className="composer-box">
@@ -1051,7 +1116,11 @@ export function App() {
                         className="composer-input"
                         rows={2}
                         aria-label="Share your view in your own words"
-                        placeholder={composerPlaceholder}
+                        placeholder={
+                          atTurnCap
+                            ? "This chat has reached its message limit."
+                            : "Ask anything about this poll…"
+                        }
                         value={draft}
                         onChange={(e) => setDraft(e.target.value)}
                         onKeyDown={handleKeyDown}
