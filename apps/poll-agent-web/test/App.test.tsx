@@ -9,6 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
+import { fetchEmbedToken } from "../src/api.js";
 import type { PollResults, VotePair } from "../src/api.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -402,7 +403,7 @@ describe("Poll Agent Web UI", () => {
         ) {
           return jsonResponse({ session: makeSession() }, 201);
         }
-        if (url === "/api/embed/token" && init?.method === "POST") {
+        if (url.startsWith("/api/embed/token") && init?.method === "POST") {
           return jsonResponse({
             enabled: true,
             embedToken: "tok_demo",
@@ -421,8 +422,10 @@ describe("Poll Agent Web UI", () => {
 
     const header = within(await screen.findByRole("banner"));
     expect(header.getByRole("link", { name: "Browse all" })).toBeTruthy();
-    const comments = header.getByRole("button", { name: "Comments" });
     expect(header.queryByRole("button", { name: "Ask AI" })).toBeNull();
+    expect(header.queryByRole("button", { name: /Comments/ })).toBeNull();
+    const comments = screen.getByRole("button", { name: /^Comments/ });
+    expect(comments.matches(".drawer-edge-toggle.drawer-edge-left")).toBe(true);
     const askAi = screen.getByRole("button", { name: "Ask AI" });
     expect(askAi.matches(".drawer-edge-toggle.drawer-edge-right")).toBe(true);
     expect(askAi.getAttribute("aria-expanded")).toBe("false");
@@ -439,7 +442,7 @@ describe("Poll Agent Web UI", () => {
       await screen.findByRole("region", { name: "LL-Lamb embedded poll chat" }),
     ).toBeTruthy();
 
-    // Close Ask AI to return to the header and open Comments.
+    // Close Ask AI to return to the edge tab and open Comments via the left edge tab.
     await user.click(screen.getByRole("button", { name: "Close" }));
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Ask AI" }),
@@ -509,7 +512,7 @@ describe("Poll Agent Web UI", () => {
             201,
           );
         }
-        if (url === "/api/embed/token" && init?.method === "POST") {
+        if (url.startsWith("/api/embed/token") && init?.method === "POST") {
           tokenFetches += 1;
           return jsonResponse({
             enabled: true,
@@ -605,7 +608,7 @@ describe("Poll Agent Web UI", () => {
               session: makeSession({ pollId: "meeting-format" }),
             });
           }
-          if (url === "/api/embed/token" && init?.method === "POST") {
+          if (url.startsWith("/api/embed/token") && init?.method === "POST") {
             return jsonResponse({
               enabled: true,
               embedToken: "tok_demo",
@@ -1792,7 +1795,7 @@ describe("Poll Agent Web UI", () => {
             },
           });
         }
-        if (url === "/api/embed/token" && init?.method === "POST") {
+        if (url.startsWith("/api/embed/token") && init?.method === "POST") {
           tokenCalls += 1;
           return jsonResponse({
             enabled: true,
@@ -1905,7 +1908,7 @@ describe("Poll Agent Web UI", () => {
         if (url === "/api/polls/park-upgrade/sessions") {
           return jsonResponse({ session: makeSession() }, 201);
         }
-        if (url === "/api/embed/token") {
+        if (url.startsWith("/api/embed/token")) {
           return jsonResponse({
             enabled: enableEmbed,
             embedToken: "tok_demo",
@@ -2136,9 +2139,10 @@ describe("Poll Agent Web UI", () => {
     expect(embedMock).toHaveBeenCalledTimes(1);
 
     // Flip docked -> modal with focus outside: focus lands in drawer, embed does not remount.
-    const commentsBtn = within(screen.getByRole("banner")).getByRole("button", {
-      name: "Comments",
-    });
+    const commentsBtn = screen.getByRole("button", { name: /^Comments/ });
+    expect(commentsBtn.matches(".drawer-edge-toggle.drawer-edge-left")).toBe(
+      true,
+    );
     commentsBtn.focus();
     act(() => onMediaChange?.({ matches: false } as MediaQueryListEvent));
     expect(aiPanel.getAttribute("role")).toBe("dialog");
@@ -2163,7 +2167,9 @@ describe("Poll Agent Web UI", () => {
     expect(aiPanel.closest(".is-docked.is-open")).toBeTruthy();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
-    expect(document.activeElement).toBe(commentsBtn);
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: /^Comments/ }),
+    );
     expect(aiPanel.closest("[inert]")).toBeNull();
     expect(aiPanel.closest(".is-docked.is-open")).toBeTruthy();
 
@@ -2254,18 +2260,274 @@ describe("Poll Agent Web UI", () => {
     expect(document.querySelector(".drawer-edge-left")).toBeNull();
     expect(document.activeElement).toBe(document.getElementById(panel.id));
 
-    const headerComments = within(screen.getByRole("banner")).getByRole(
-      "button",
-      { name: "Comments" },
+    const header = within(screen.getByRole("banner"));
+    expect(header.queryByRole("button", { name: /Comments/ })).toBeNull();
+    expect(header.queryByRole("button", { name: "Ask AI" })).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Minimize comments drawer" }),
     );
-    expect(headerComments.getAttribute("aria-expanded")).toBe("true");
-    await user.click(headerComments);
-    expect(headerComments.getAttribute("aria-expanded")).toBe("false");
     expect(
       screen.queryByRole("button", { name: "Minimize comments drawer" }),
     ).toBeNull();
     expect(
       window.sessionStorage.getItem("odc_poll_agent_feed_drawer_open_v1"),
     ).toBe("0");
+  });
+
+  it("caps automatic onAuthError retries at 2 with ?refresh=1, shows manual Retry while keeping poll card usable, and resets after ready", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((q: string) => ({
+        matches: q.includes("min-width: 1100px"),
+        media: q,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    );
+    const tokenUrls: string[] = [];
+    const submittedBallots: Array<{ pairs: VotePair[] }> = [];
+    let tokenSeq = 0;
+    const latestHandlers: {
+      ready?: () => void;
+      error?: (err: unknown) => void;
+    } = {};
+    const embedMock = vi.fn(() => {
+      const ctrl = {
+        setContext: () => ctrl,
+        defineAgent: () => ctrl,
+        setAppearance: () => ctrl,
+        on: (ev: string, fn: (...args: unknown[]) => void) => {
+          if (ev === "ready") latestHandlers.ready = () => fn();
+          if (ev === "error") latestHandlers.error = (e) => fn(e);
+          return ctrl;
+        },
+        openSession: () => ctrl,
+        destroy: vi.fn(),
+      };
+      return ctrl;
+    });
+    window.OnStep = { defineTool: (d) => d, embed: embedMock };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/polls") return jsonResponse({ polls: [SAMPLE_POLL] });
+        if (url.endsWith("/sessions") && init?.method === "POST") {
+          return jsonResponse({ session: makeSession() }, 201);
+        }
+        if (url === "/api/sessions/sess-1/ballot" && init?.method === "POST") {
+          const ballot = JSON.parse(String(init.body)) as { pairs: VotePair[] };
+          submittedBallots.push(ballot);
+          return jsonResponse({
+            session: makeSession({
+              state: "recorded",
+              recordedOptionId: ballot.pairs[0]?.optionId ?? null,
+              recordedBallot: ballot.pairs,
+            }),
+            results: {
+              totalVotes: 4,
+              counts: [
+                {
+                  optionId: "lighting",
+                  label: "Night trail lighting",
+                  count: 3,
+                  share: 0.75,
+                },
+                {
+                  optionId: "dog-park",
+                  label: "Fenced dog park",
+                  count: 1,
+                  share: 0.25,
+                },
+              ],
+            },
+          });
+        }
+        if (url.startsWith("/api/embed/token") && init?.method === "POST") {
+          tokenUrls.push(url);
+          tokenSeq += 1;
+          return jsonResponse({
+            enabled: true,
+            embedToken: `tok_retry_${tokenSeq}`,
+            appOrigin: "https://ll-lamb.com",
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+            mode: "bridge",
+          });
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+    const aiPanel = document.getElementById("ai-drawer")
+      ? document.getElementById("ai-drawer")!
+      : (await screen.findByRole("button", { name: "Minimize AI drawer" })) &&
+        document.getElementById("ai-drawer")!;
+    await within(aiPanel).findByRole("region", {
+      name: "LL-Lamb embedded poll chat",
+    });
+    expect(tokenUrls).toEqual(["/api/embed/token"]);
+
+    // Duplicate onAuthError and late ready callbacks from the same iframe before teardown consume only 1 retry slot and do not reset the retry budget.
+    const staleError = latestHandlers.error;
+    const staleReady = latestHandlers.ready;
+    await act(async () => {
+      staleError?.({ message: "401 unauthorized token" });
+      staleError?.({ message: "401 unauthorized token" });
+      staleReady?.();
+    });
+    await within(aiPanel).findByRole("region", {
+      name: "LL-Lamb embedded poll chat",
+    });
+    // Late ready/error from the old SDK instance after the replacement renders are attributed to the old token and ignored.
+    await act(async () => {
+      staleReady?.();
+      staleError?.({ message: "401 unauthorized token" });
+    });
+    expect(tokenUrls).toEqual([
+      "/api/embed/token",
+      "/api/embed/token?refresh=1",
+    ]);
+    expect(within(aiPanel).queryByRole("alert")).toBeNull();
+
+    // Automatic retry #2 -> calls ?refresh=1.
+    await act(async () => {
+      latestHandlers.error?.({ message: "token expired" });
+    });
+    await within(aiPanel).findByRole("region", {
+      name: "LL-Lamb embedded poll chat",
+    });
+    expect(tokenUrls).toEqual([
+      "/api/embed/token",
+      "/api/embed/token?refresh=1",
+      "/api/embed/token?refresh=1",
+    ]);
+
+    // 3rd auth error hits the retry cap: stops auto-retrying, shows error notice + Retry.
+    await act(async () => {
+      latestHandlers.error?.({ message: "401 unauthorized" });
+    });
+    const alert = await within(aiPanel).findByRole("alert");
+    expect(alert.textContent).toContain(
+      "Could not reconnect to the AI assistant.",
+    );
+    expect(tokenUrls).toHaveLength(3);
+
+    // Q-021: While the terminal embed retry alert is visible, native voting on the poll card still succeeds.
+    const card = questionCard();
+    await user.click(
+      within(card).getByRole("button", { name: /Night trail lighting/i }),
+    );
+    await waitFor(() => {
+      expect(submittedBallots).toEqual([
+        { pairs: [{ optionId: "lighting", value: 1 }] },
+      ]);
+    });
+    expect(within(aiPanel).getByRole("alert").textContent).toContain(
+      "Could not reconnect to the AI assistant.",
+    );
+
+    // Reset check (a): Keyboard-activating manual Retry keeps focus inside #ai-drawer and resets the retry budget even before ready fires.
+    const retryBtn = within(alert).getByRole("button", { name: "Retry" });
+    act(() => retryBtn.focus());
+    await user.keyboard("{Enter}");
+    expect(aiPanel.contains(document.activeElement)).toBe(true);
+    await within(aiPanel).findByRole("region", {
+      name: "LL-Lamb embedded poll chat",
+    });
+    expect(tokenUrls).toHaveLength(4);
+    expect(tokenUrls[3]).toBe("/api/embed/token?refresh=1");
+
+    // Two fresh automatic retries succeed without ready firing first.
+    await act(async () => {
+      latestHandlers.error?.({ message: "401 unauthorized" });
+    });
+    await within(aiPanel).findByRole("region", {
+      name: "LL-Lamb embedded poll chat",
+    });
+    await act(async () => {
+      latestHandlers.error?.({ message: "token expired" });
+    });
+    await within(aiPanel).findByRole("region", {
+      name: "LL-Lamb embedded poll chat",
+    });
+    expect(tokenUrls).toHaveLength(6);
+
+    // 3rd auth error hits the cap again.
+    await act(async () => {
+      latestHandlers.error?.({ message: "401 unauthorized" });
+    });
+    const alert2 = await within(aiPanel).findByRole("alert");
+    expect(alert2.textContent).toContain(
+      "Could not reconnect to the AI assistant.",
+    );
+    expect(tokenUrls).toHaveLength(6);
+
+    // Reset check (b): ready firing after an automatic retry resets the budget so 2 more automatic retries are allowed.
+    await user.click(within(alert2).getByRole("button", { name: "Retry" }));
+    await within(aiPanel).findByRole("region", {
+      name: "LL-Lamb embedded poll chat",
+    });
+    expect(tokenUrls).toHaveLength(7);
+
+    // Consume 1 automatic retry, then report ready to reset the budget back to 0.
+    await act(async () => {
+      latestHandlers.error?.({ message: "token expired" });
+    });
+    await within(aiPanel).findByRole("region", {
+      name: "LL-Lamb embedded poll chat",
+    });
+    expect(tokenUrls).toHaveLength(8);
+
+    await act(async () => {
+      latestHandlers.ready?.();
+    });
+
+    // Two more automatic retries must now be allowed before hitting the cap.
+    await act(async () => {
+      latestHandlers.error?.({ message: "token expired" });
+    });
+    await within(aiPanel).findByRole("region", {
+      name: "LL-Lamb embedded poll chat",
+    });
+    await act(async () => {
+      latestHandlers.error?.({ message: "401 unauthorized" });
+    });
+    await within(aiPanel).findByRole("region", {
+      name: "LL-Lamb embedded poll chat",
+    });
+    expect(tokenUrls).toHaveLength(10);
+    expect(tokenUrls[8]).toBe("/api/embed/token?refresh=1");
+    expect(tokenUrls[9]).toBe("/api/embed/token?refresh=1");
+
+    await act(async () => {
+      latestHandlers.error?.({ message: "401 unauthorized" });
+    });
+    expect((await within(aiPanel).findByRole("alert")).textContent).toContain(
+      "Could not reconnect to the AI assistant.",
+    );
+    expect(tokenUrls).toHaveLength(10);
+  });
+
+  it("falls back once to /api/embed/token on 403 only", async () => {
+    const urls: string[] = [];
+    let code = 403;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const u = String(input);
+      urls.push(u);
+      return u.includes("refresh=1")
+        ? jsonResponse({ error: "rejected" }, code)
+        : jsonResponse({ enabled: true, embedToken: "tok_ok" });
+    });
+    expect((await fetchEmbedToken({ refresh: true })).embedToken).toBe(
+      "tok_ok",
+    );
+    expect(urls).toEqual(["/api/embed/token?refresh=1", "/api/embed/token"]);
+    for (const status of [429, 502]) {
+      code = status;
+      await expect(fetchEmbedToken({ refresh: true })).rejects.toThrow();
+    }
+    expect(urls).toHaveLength(4);
   });
 });
