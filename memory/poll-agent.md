@@ -27,7 +27,7 @@ updates) still applies in full.
 - `ON_STEP_CHILD_ALLOWANCE` — initial child allowance in USD for Bridge embed accounts (default `1.0`).
 - Without `ON_STEP_API_KEY`, the server runs `$0` deterministic `MockLlmAdapter` and built-in chat seamlessly.
 
-## Branch & PR Status (as of 2026-12-11)
+## Branch & PR Status (as of 2026-12-13)
 
 - **Landed on `master` (all independently reviewed & 6/6 CI green):**
   - **PR #792–#799** (`poll-agent PR 1–3c`): Workstream scaffold, domain/store, Fastify HTTP API, Mock/OpenAI/LL-Lamb adapters, Embed Bridge token service, media proxy, dynamic options, vote switching, Home page, and Vitest suite.
@@ -37,20 +37,33 @@ updates) still applies in full.
   - **PR #828, #829**: Chat-first full-screen workspace, slide-over Feed drawer, stripped LL-Lamb welcome/chrome, LL-Lamb built-in `create_form` voting, civic-education chat, implicit feed blend with upvotes, and site/governance meta-polls.
   - **PR #830**: Defaults Bridge embed model to `carbon`, adds 24h server-side token cache per `(voterId, allowedOrigin)` with in-flight deduplication + 5-min refresh buffer (`API.md` updated), persists one `EmbedChatPane` iframe across poll switches (in-place `defineAgent` + `openSession`), preloads fresh sessions in simple language (`Q-007`/`Q-039`), isolates cross-poll snapshots, sanitizes prompt data with untrusted-data boundary, adds per-poll reference links (`pollReferences.ts`), and adds `EmbedChatPane.test.tsx` + backend cache edge-case tests (32 backend, 16 web tests).
   - **PR #831**: Auto-lands visitors directly on the highest-voted trending poll (with first-time simple-language ODC intro via `localStorage`, while `← All polls` keeps browsing/search), caches valid embed tokens in `sessionStorage`, keeps one persistent `<EmbedChatPane>` hidden via CSS across Home/Built-in toggles, adds a visual vote-bar snapshot strip + `Learn more ↗` reference link on every poll load, adds stale-while-revalidate results/comments caches with sequence guards, and strips `<`/`>` in `sanitizePromptData` (18 web tests).
+  - **PR #842** (`31d309f`, `#835`): Card content API — relevant articles, varied wording, and exclusive `Other / Unsure` on every seeded poll.
+  - **PR #847** (`cbb238b`): Removed results and reference strip above chat.
+  - **PR #848–#851** (`2746f62`, `a4aad26`, `b608e4a`, `46b0ddd`; `#836`/`#833`): Inline poll card with answer tiles, result bars, add-an-answer row, and removal of the unused vote popup.
+  - **PR #857** (`7ce71c9`, `#833`): Saved message says chat was cleared only when the voter typed.
+  - **PR #854** (`cc14ee0`, `#833`): Start chat on demand (instant-open poll card, suggested-question chips).
+  - **PR #855** (`a81b509`, `#833`): One-column poll page.
+  - **PR #858** (`b1955d7`, `#833`): One-tap voting on pick-one polls, `Confirm` for approval/ranked/score (`Lock it in` removed), folded rows show `Change`.
+  - **PR #859** (`c61f171`, `#839`/`#833`): AI chat in a sidebar drawer (`Drawer.tsx`, docked ≥1100px / modal <1100px, Comments drawer migrated, `--embed-chrome-offset: 48px` top-bar crop).
+  - **PR #861** (`5a155a8`, `#833`): Follow-up review nits from `#854`/`#858`/`#859` (wrapped neutral chips, repeat-visit prompt, unsaved pending vs saved pick distinction, saved-answer return results refresh, docked Escape focus return, mock LLM copy; 53 backend, 61 web tests).
+  - **PR #864** (`ed082c3`, `#833`): Raised Vitest `testTimeout` to 15 s in `apps/poll-agent-web/vite.config.ts` to stop full-suite CI timeout flakes.
+  - **PR #865** (`e217605`, `#839`/`#833`): Defaulted desktop AI drawer (`>= 1100px`) to expanded with Minimize (`sessionStorage`-persisted, no initial focus steal), added quiet `"Connecting AI assistant…"` state while `/api/embed/token` resolves, and restored automatic per-poll LL-Lamb briefing kickoff (`odc_poll_agent_preloaded_keys_v1` + 2.5 s fallback, aligned with poll card / ADR-0036; 62 web tests).
+  - **PR #866** (`a26efaa`, `#839`/`#833`): Removed `"Ask AI"` from `.path-header`, added right/left edge expand tabs when minimized, added `side="left"` + directional minimize chevrons to `Drawer.tsx`, moved Comments (`#community-feed-drawer`) to a collapsible left drawer (docked open at `>= 1280px` with auto-loaded comments, modal below `1280px`; 64 web tests).
+  - **PR #868** (`1870d2d`, `#839`/`#833`): Added xtrace-safe `~/.poll-agent.env` auto-load in `dev-stack.sh`, server-side Bridge token force-refresh (`POST /api/embed/token?refresh=1|true`) with Origin-first check, decoupled HMAC-SHA256 `poll_embed_session` cookie (`POLL_AGENT_COOKIE_SECRET` / `ON_STEP_API_KEY` derived, 5 attempts / 5 min per-voter quota, `Set-Cookie`-before-mint child reuse on 502), client-side 2-retry `onAuthError` cap with manual `Retry` + `Q-021` alert + `403` restart fallback, and removal of the duplicate `Comments` button from `.path-header` (55 backend, 66 web tests).
 
-## Pending code follow-ups & operator notes (2026-12-10 / 2026-12-11)
+## Pending code follow-ups & operator notes (2026-12-13)
 
-- **Live demo restart needed for `carbon`:** The API process started on 2026-12-10 (`PID 95524` if still running) pre-dates PR #830; restart `pnpm --filter @odc/poll-agent stack` with `ON_STEP_API_KEY` exported and clear `sessionStorage` to switch live embeds from `neon` to `carbon`.
-- **Follow-up nits from PR #830 / #831 reviews:**
-  - Add a force-refresh / cache-invalidation path in `LlLambEmbedService` for early-revoked tokens, and cap automatic `onAuthError` retries in `App.tsx` so a misconfigured upstream key cannot loop indefinitely.
-  - Run a real-browser `odc-ui-reviewer` visual pass on the new `.poll-brief-strip` + persistent iframe layout across desktop and mobile widths.
+- **Open follow-ups & operator notes:**
+  - Verify live LL-Lamb `carbon` layout & 48 px cropped top-bar Tab focus in the demo.
+  - Minor doc nit: note 502 `Set-Cookie` behavior on `POST /api/embed/token` in `apps/poll-agent/API.md`.
+  - `~/.poll-agent.env` is saved locally and auto-loaded by `dev-stack.sh` for live LL-Lamb runs.
 - **2026-12-10 `/poll` decisions (`memory/poll-agent-questions.md` → Decided):**
   - `Q-005` (mobile slide-out drawer), `Q-022` (post-vote shows live tally + comments), `Q-021` (LL-Lamb error notice + retry while native vote still works), `Q-007` (neutral, concise, **as simple to understand as possible — paramount**), `Q-009` (every poll always offers "Other / Unsure"), `Q-010` (polite redirect on off-topic chat), `Q-039` (first-time visitor: AI introduces ODC, explains how it works, suggests an action such as trending votes).
-  - Verify whether `.vote-panel` still collapses to 34px inside `.main-column` (add `flex-shrink: 0;` if still present in any layout) and ensure every seeded poll (`park-satisfaction`, `site-roadmap`, `app-governance`) has an `"Other / Unsure"` option (`Q-009`).
-  - Pending operator answer: drop `Q-027`, `Q-037`, `Q-038`, `Q-030`, `Q-023` as superseded by the chat-first layout (keep open until confirmed).
+  - Pending operator answer: drop `Q-027`, `Q-037`, `Q-038`, `Q-030`, `Q-023` as superseded by the current layout (keep open until confirmed).
 
 ## Next Steps (Handoff)
 
-1. Restart `pnpm --filter @odc/poll-agent stack` from `/Users/williamchu/Desktop/odc-poll-agent` with `ON_STEP_API_KEY` exported to verify `carbon` speed and the preloaded chat + visual snapshot strip live at `http://127.0.0.1:5174/`.
-2. Address the small follow-up nits (backend token force-refresh + `onAuthError` retry cap, `Q-009` `"Other / Unsure"` on all seeded polls, and a real-browser `odc-ui-reviewer` pass).
-3. Run `/poll` to decide the next milestone from the 30 open questions in `memory/poll-agent-questions.md` — highest leverage: **`Q-042` (Postgres vs SQLite persistence)**, **`Q-014`/`Q-041` (poll creation)**, **`Q-017` (voter identity)**, and pruning the 5 superseded questions.
+1. Live demo on `http://127.0.0.1:5174/` (API `8081`) — runs in `mock-llm` out of the box or with `ON_STEP_API_KEY` for live LL-Lamb.
+2. Mockup (`odc-design`) for desktop feed column width + `#860` comments/community feed as a flat stream (Twitter/Reddit/Facebook style, LL-Lamb styling first), plus a future **left navigation bar** (contents not yet decided by operator) in the backlog for desktop layout coordination — operator approves before build.
+3. Ticket hygiene: rewrite `#833`, `#834`, `#837`–`#840`; close `#836` and `#841` if covered by `#858`/`#859` + `docs/mockups/poll-agent-path.html`.
+4. Run `/poll` on the 30 open questions in `memory/poll-agent-questions.md` (`Q-042` Postgres vs SQLite, `Q-014`/`Q-041` poll creation, `Q-017` voter identity, pruning 5 superseded questions).

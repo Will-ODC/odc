@@ -6,6 +6,10 @@ Base URL in local dev: `http://localhost:8081` (proxied from
 Voter sessions use an HttpOnly `poll_voter_id` cookie assigned on session
 creation. Token/cost usage is tracked server-side only (`Q-004`).
 
+When a vote is recorded, the session transcript is replaced with a single
+assistant message (`Q-015`). It says `Saved: <labels>.` and adds `Your chat
+messages were cleared for privacy.` if the transcript contained a user message.
+
 ## Live endpoints
 
 ### `GET /api/health`
@@ -72,17 +76,27 @@ returns updated `results` and `themes` (`Q-012`).
 
 ### `POST /api/embed/token`
 
-Mints (and caches for up to 24h per `(voterId, allowedOrigin)` with a 5-minute
-refresh buffer) an LL-Lamb Bridge embed token (`config.mode: "bridge"`) for the
-caller's voter session cookie, validating `Origin` against
-`POLL_AGENT_ALLOWED_ORIGINS` (defaults to `http://127.0.0.1:5174`,
-`http://localhost:5174`). Defaults to pinning `carbon`
+Mints (and caches for up to 24h per `(embedSessionId, allowedOrigin)` with a
+5-minute refresh buffer) an LL-Lamb Bridge embed token (`config.mode: "bridge"`),
+validating `Origin` against `POLL_AGENT_ALLOWED_ORIGINS` (defaults to
+`http://127.0.0.1:5174`, `http://localhost:5174`). Embed identity uses an
+independent HMAC-signed `HttpOnly` `poll_embed_session` cookie (keyed from
+`POLL_AGENT_COOKIE_SECRET`, or derived from `ON_STEP_API_KEY`, or random
+per-process) without reading or modifying `poll_voter_id`. A plain
+`POST /api/embed/token` reuses a valid `poll_embed_session` or issues a fresh
+signed one when absent, empty, or invalid (such as after secret rotation). Pass
+optional query parameter `?refresh=1` (or `?refresh=true`) to invalidate the
+cached Bridge token for `(embedSessionId, allowedOrigin)` and mint a fresh one
+(for example, after an early-revoked token); `?refresh=1|true` requires a valid
+`poll_embed_session` cookie and returns `403` before checking whether embed is
+enabled if missing, empty, or invalid. Defaults to pinning `carbon`
 (`allowed_models: ["carbon"]`, `ui.model_picker: false`); override via
 `ON_STEP_EMBED_MODEL` or set `ON_STEP_EMBED_MODEL=none` to unpin. Returns
 `{ "enabled": false }` when `ON_STEP_API_KEY` is unset.
 
 - **200 OK:** `{ "enabled": false }` or `{ "enabled": true, "embedToken", "appOrigin", "expiresAt", "mode": "bridge" }`
-- **403 Forbidden:** Untrusted `Origin` header.
+- **403 Forbidden:** Untrusted `Origin` header (checked first), or `?refresh=1|true` without a valid HMAC-signed `poll_embed_session` cookie.
+- **429 Too Many Requests:** Force-refresh rate limit exceeded (five force-refresh mint attempts per embed session per five minutes across all origins; failed attempts count toward the quota).
 - **502 Bad Gateway:** Upstream LL-Lamb child/token mint failure.
 
 ### `GET /api/media/:fileId`

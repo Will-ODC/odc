@@ -1,4 +1,9 @@
-import { randomUUID } from "node:crypto";
+import {
+  createHmac,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import Fastify, {
   type FastifyInstance,
   type FastifyReply,
@@ -15,6 +20,7 @@ import {
 import { InMemoryPollStore, type PollSession } from "./domain.js";
 import {
   createDefaultEmbedService,
+  EmbedRefreshRateLimitError,
   type EmbedService,
 } from "./ll-lamb-embed.js";
 import { createDefaultLlmAdapter, type LlmAdapter } from "./llm.js";
@@ -59,6 +65,7 @@ const CreateCommentBodySchema = z.object({
 });
 
 const VOTER_COOKIE = "poll_voter_id";
+const EMBED_SESSION_COOKIE = "poll_embed_session";
 
 function parseCookies(header: string | undefined): Record<string, string> {
   if (!header) return {};
@@ -90,6 +97,28 @@ function readCallerVoterId(
   }
   const cookies = parseCookies(req.headers.cookie);
   return cookies[VOTER_COOKIE];
+}
+
+function readEmbedSessionToken(req: FastifyRequest): string | undefined {
+  return parseCookies(req.headers.cookie)[EMBED_SESSION_COOKIE];
+}
+
+function signEmbedId(embedId: string, secret: string): string {
+  return `${embedId}.${createHmac("sha256", secret).update(embedId).digest("base64url")}`;
+}
+
+function verifyEmbedSessionCookie(
+  raw: string | undefined,
+  secret: string,
+): string | null {
+  if (!raw) return null;
+  const parts = raw.split(".");
+  if (parts.length !== 2) return null;
+  const [embedId, sig] = parts;
+  if (!embedId || !sig || !/^[a-zA-Z0-9_-]{8,64}$/.test(embedId)) return null;
+  const a = Buffer.from(raw, "utf8");
+  const b = Buffer.from(signEmbedId(embedId, secret), "utf8");
+  return a.length === b.length && timingSafeEqual(a, b) ? embedId : null;
 }
 
 function getOrAssignVoterId(
@@ -150,6 +179,7 @@ export interface ServerDeps {
   embed?: EmbedService | null;
   moderation?: ModerationService;
   allowedEmbedOrigins?: string[];
+  cookieSecret?: string;
   /** Test-only escape hatch; production/dev always use the HttpOnly cookie. */
   allowHeaderVoterId?: boolean;
 }
@@ -164,6 +194,14 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     deps.allowedEmbedOrigins,
   );
   const allowHeaderVoterId = deps.allowHeaderVoterId ?? false;
+  const cookieSecret =
+    deps.cookieSecret?.trim() ||
+    process.env.POLL_AGENT_COOKIE_SECRET?.trim() ||
+    (process.env.ON_STEP_API_KEY?.trim()
+      ? createHmac("sha256", "odc-poll-agent-embed-session-v1")
+          .update(process.env.ON_STEP_API_KEY.trim())
+          .digest("hex")
+      : randomBytes(32).toString("hex"));
   const inFlightSessions = new Set<string>();
   const app = Fastify({ logger: false });
 
@@ -171,33 +209,63 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     return { status: "ok", service: "poll-agent" };
   });
 
-  app.post("/api/embed/token", async (req, reply) => {
-    if (!embed) {
-      return { enabled: false };
-    }
-    const rawOrigin =
-      typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
-    const candidateOrigin =
-      rawOrigin ||
-      (allowedEmbedOrigins.values().next().value ?? "http://127.0.0.1:5174");
-    if (!allowedEmbedOrigins.has(candidateOrigin)) {
-      return reply.code(403).send({ error: "Origin not allowed for embed" });
-    }
-    const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
-    try {
-      const minted = await embed.mintBridgeToken({
-        voterId,
-        allowedOrigin: candidateOrigin,
-      });
-      return { enabled: true, ...minted };
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : "unknown error";
-      console.error(`[poll-agent] embed token mint failed: ${detail}`);
-      return reply
-        .code(502)
-        .send({ error: "Could not initialize embedded LL-Lamb chat" });
-    }
-  });
+  app.post<{ Querystring: { refresh?: unknown } }>(
+    "/api/embed/token",
+    async (req, reply) => {
+      const rawOrigin =
+        typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+      const candidateOrigin =
+        rawOrigin ||
+        (allowedEmbedOrigins.values().next().value ?? "http://127.0.0.1:5174");
+      if (!allowedEmbedOrigins.has(candidateOrigin)) {
+        return reply.code(403).send({ error: "Origin not allowed for embed" });
+      }
+      const rawRefresh =
+        typeof req.query.refresh === "string"
+          ? req.query.refresh.trim().toLowerCase()
+          : "";
+      const forceRefresh = rawRefresh === "1" || rawRefresh === "true";
+      const verifiedEmbedId = verifyEmbedSessionCookie(
+        readEmbedSessionToken(req),
+        cookieSecret,
+      );
+      if (forceRefresh && !verifiedEmbedId) {
+        return reply.code(403).send({
+          error: "Valid embed session required to refresh embed token",
+        });
+      }
+      if (!embed) {
+        return { enabled: false };
+      }
+      const isFresh = !verifiedEmbedId;
+      const embedId = verifiedEmbedId ?? randomUUID();
+      if (isFresh) {
+        reply.header(
+          "Set-Cookie",
+          `${EMBED_SESSION_COOKIE}=${signEmbedId(embedId, cookieSecret)}; Path=/; HttpOnly; SameSite=Lax`,
+        );
+      }
+      try {
+        const minted = await embed.mintBridgeToken({
+          voterId: embedId,
+          allowedOrigin: candidateOrigin,
+          forceRefresh,
+        });
+        return { enabled: true, ...minted };
+      } catch (err) {
+        if (err instanceof EmbedRefreshRateLimitError) {
+          return reply.code(429).send({ error: err.message });
+        }
+        const statusMatch =
+          err instanceof Error ? /\((\d{3})\)/.exec(err.message) : null;
+        const suffix = statusMatch ? ` (upstream HTTP ${statusMatch[1]})` : "";
+        console.error(`[poll-agent] embed token mint failed${suffix}`);
+        return reply
+          .code(502)
+          .send({ error: "Could not initialize embedded LL-Lamb chat" });
+      }
+    },
+  );
 
   app.get("/api/polls", async () => {
     return {

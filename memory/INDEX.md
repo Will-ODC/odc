@@ -45,9 +45,7 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   being live. A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
   an ADR-0050 amendment first. ODC core work resumed (operator, 2026-12-06); Claude orchestrates and reviews; implementation splits about 50/50 Codex/Claude, ties to Codex, no Antigravity (operator, 2026-12-07).
   → `memory/pulse.md`
-- **Poll Agent:** Scaffolding workstream, `/poll` backlog skill, and MVP
-  skeletons (PR 1). Design backlog in `memory/poll-agent-questions.md`.
-  → `memory/poll-agent.md`
+- **Poll Agent:** Epic `#833` inline one-column poll card, one-tap voting, `#861` review nits, `#865`/`#866` drawers, and `#868` (durable LL-Lamb `carbon` embed + clean top bar; 55 backend / 66 web tests) landed; approved mockup at `docs/mockups/poll-agent-path.html`; next: live demo check, `#860` flat-stream comments mockup. → `memory/poll-agent.md`
 
 ## Load order
 

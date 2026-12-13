@@ -635,11 +635,14 @@ export class InMemoryPollStore {
     session.recordedBallot = validation.pairs.map((pair) => ({ ...pair }));
     session.state = "recorded";
     session.proposal = null;
+    const privacyNotice = session.messages.some((msg) => msg.role === "user")
+      ? " Your chat messages were cleared for privacy."
+      : "";
     // Active MVP default (Q-015): discard raw free-form transcript on record.
     session.messages = [
       {
         role: "assistant",
-        content: `Saved: ${labels.join(", ")}. Your chat text was deleted.`,
+        content: `Saved: ${labels.join(", ")}.${privacyNotice}`,
         createdAt: new Date().toISOString(),
       },
     ];
