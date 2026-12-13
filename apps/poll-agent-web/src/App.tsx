@@ -12,6 +12,7 @@ import {
   endorseComment,
   fetchComments,
   fetchEmbedToken,
+  fetchMyVote,
   fetchPolls,
   fetchResults,
   postComment,
@@ -34,9 +35,10 @@ import {
   preloadOnStepSdk,
 } from "./EmbedChatPane.js";
 import { scrollBehavior } from "./scrollBehavior.js";
+import { ArticleCard, FoldedPoll, NextPollCard } from "./PathCards.js";
 import { PollCard, type SaveOutcome } from "./PollCard.js";
 import { keepOrder } from "./pollThemes.js";
-import { draftForOption } from "./questionAnswer.js";
+import { UNSURE_ID, draftForOption } from "./questionAnswer.js";
 import { useCards } from "./useCards.js";
 import { useMyVote } from "./useMyVote.js";
 
@@ -126,6 +128,29 @@ function ballotKey(ballot: VotePair[] | null): string {
   );
 }
 
+function foldedAnswer(
+  poll: PollSummary,
+  ballot: VotePair[],
+  results: PollResults | undefined,
+) {
+  if (poll.method === "approval" && ballot.length > 1) {
+    const byId = new Map(poll.themes.map((t) => [t.optionId, t.label]));
+    const picks = ballot.flatMap((p) => byId.get(p.optionId) ?? []);
+    if (picks.length) return `You picked ${picks.join(", ")}`;
+  }
+  const pick = poll.themes.find((t) => t.optionId === ballot[0]?.optionId);
+  if (!pick || poll.method === "ranked" || poll.method === "score") {
+    return "Your vote is saved.";
+  }
+  const row = results?.counts.find((c) => c.optionId === pick.optionId);
+  const picked = `You picked ${pick.label}`;
+  if (!row || !results?.totalVotes || pick.optionId === UNSURE_ID) {
+    return picked;
+  }
+  const share = row.share ?? row.count / results.totalVotes;
+  return `${picked} · ${Math.round(share * 100)}% agree`;
+}
+
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -173,15 +198,19 @@ export function App() {
   const [questionFocus, setQuestionFocus] = useState(0);
   const [thinking, setThinking] = useState(false);
   const activeSession = session?.pollId === activePollId ? session : null;
+  const recordedBallot = activeSession?.recordedBallot;
   const myVote = useMyVote(activePollId, activeSession?.id ?? null);
   const [answers, setAnswers] = useState(() => new Map<string, VotePair[]>());
   const rawBallot =
-    activeSession?.recordedBallot ??
+    recordedBallot ??
     myVote ??
     (activePollId ? answers.get(activePollId) : null) ??
     null;
   const savedBallotKey = `${activePollId ?? ""}\n${ballotKey(rawBallot)}`;
+  // Equivalent refetches must not reset the card's in-progress edits.
   const savedBallot = useMemo(() => rawBallot, [savedBallotKey]);
+  const [pathReady, setPathReady] = useState(false);
+  const checkedPathRef = useRef(false);
   const cards = useCards(activePollId);
   const [feedDrawerOpen, setFeedDrawerOpen] = useState(false);
   const [comments, setComments] = useState<PollComment[]>([]);
@@ -206,9 +235,6 @@ export function App() {
   const [embedInfo, setEmbedInfo] = useState<EmbedTokenResponse | null>(() =>
     readCachedEmbedToken(),
   );
-  const [chatMode, setChatMode] = useState<"builtin" | "embed">(() =>
-    readCachedEmbedToken()?.enabled ? "embed" : "builtin",
-  );
   const [isFirstVisit, setIsFirstVisit] = useState(false);
   const embedInfoRef = useRef<EmbedTokenResponse | null>(embedInfo);
   embedInfoRef.current = embedInfo;
@@ -231,6 +257,9 @@ export function App() {
   const feedPreviousFocusRef = useRef<HTMLElement | null>(null);
   const commentsReqRef = useRef(0);
   const conversationRef = useRef<HTMLElement | null>(null);
+  const browseHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const browseLinkRef = useRef<HTMLAnchorElement | null>(null);
+  const returnToBrowseLinkRef = useRef(false);
   const [revealReply, setRevealReply] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
 
@@ -354,8 +383,8 @@ export function App() {
       setThinking(false);
       setRevealReply(false);
       setChatError(null);
-      setIsFirstVisit(Boolean(opts?.firstVisit));
       setSession(null);
+      setIsFirstVisit(Boolean(opts?.firstVisit));
       setActivePollId(pollId);
       setView("poll");
       void loadComments(pollId, "balanced");
@@ -370,17 +399,12 @@ export function App() {
           // Results graphic is best-effort on load.
         });
       try {
-        const [{ session: created }, tokenRes] = await Promise.all([
+        const [{ session: created }] = await Promise.all([
           startSession(pollId),
           ensureEmbedToken(),
         ]);
         if (sessionReqRef.current !== sessionReqId) return;
         setSession(created);
-        if (isEmbedTokenFresh(tokenRes)) {
-          setChatMode("embed");
-        } else {
-          setChatMode("builtin");
-        }
       } catch (err) {
         if (sessionReqRef.current !== sessionReqId) return;
         setSession(null);
@@ -430,9 +454,32 @@ export function App() {
 
   // Keeps a returning voter's ballot while a new chat session refetches it.
   useEffect(() => {
-    if (!activePollId || !myVote?.length) return;
-    setAnswers((prev) => new Map(prev).set(activePollId, myVote));
-  }, [activePollId, myVote]);
+    const ballot = recordedBallot ?? myVote;
+    if (!activePollId || !ballot?.length) return;
+    setAnswers((prev) =>
+      prev.get(activePollId) === ballot
+        ? prev
+        : new Map(prev).set(activePollId, ballot),
+    );
+  }, [activePollId, recordedBallot, myVote]);
+
+  // The first session establishes the voter cookie for the other polls' ballots.
+  useEffect(() => {
+    if (!session || checkedPathRef.current) return;
+    checkedPathRef.current = true;
+    const otherPolls = polls.filter((poll) => poll.id !== session.pollId);
+    void Promise.all(
+      otherPolls.map(async ({ id }) => {
+        const ballot = (await fetchMyVote(id).catch(() => null))?.ballot;
+        if (!ballot?.length) return;
+        const tally = await fetchResults(id).catch(() => null);
+        if (tally) resultsCacheRef.current.set(id, tally.results);
+        setAnswers((prev) =>
+          prev.has(id) ? prev : new Map(prev).set(id, ballot),
+        );
+      }),
+    ).finally(() => setPathReady(true));
+  }, [polls, session]);
 
   useEffect(() => {
     if (!feedDrawerOpen) return;
@@ -480,6 +527,21 @@ export function App() {
     });
     setRevealReply(false);
   }, [revealReply, thinking]);
+
+  // Browse all opens at the top with focus on its heading; going back
+  // returns focus to the Browse all link.
+  const shownViewRef = useRef(view);
+  useEffect(() => {
+    if (shownViewRef.current === view) return;
+    shownViewRef.current = view;
+    if (view === "home") {
+      window.scrollTo({ top: 0 });
+      browseHeadingRef.current?.focus();
+    } else if (returnToBrowseLinkRef.current) {
+      returnToBrowseLinkRef.current = false;
+      browseLinkRef.current?.focus();
+    }
+  }, [view]);
 
   const activePoll = polls.find((p) => p.id === activePollId) ?? null;
 
@@ -803,7 +865,29 @@ export function App() {
   const embedReady = isEmbedTokenFresh(embedInfo);
   const pollForEmbed = activePoll ?? polls[0] ?? null;
   const showHome = view === "home";
-  const showEmbedPane = !showHome && chatMode === "embed" && embedReady;
+  const cardContent =
+    cards.status === "ready" && cards.cards.pollId === activePollId
+      ? cards.cards
+      : null;
+  const hasVoted = Boolean(savedBallot?.length);
+  const article = hasVoted ? cardContent?.articles[0] : undefined;
+  const activeIndex = polls.findIndex(({ id }) => id === activePollId);
+  const path = [
+    ...polls.slice(activeIndex + 1),
+    ...polls.slice(0, activeIndex),
+  ];
+  const nextPoll = path.find(({ id }) => !answers.has(id));
+  const answeredCount = polls.filter(({ id }) =>
+    id === activePollId ? hasVoted : answers.has(id),
+  ).length;
+  const dotState = (id: string) => {
+    if (id !== activePollId) return answers.has(id) ? "done" : "todo";
+    return hasVoted ? "done" : "current";
+  };
+  const goToPoll = (id: string) => {
+    void openPollSession(id);
+    focusQuestion();
+  };
 
   const query = searchQuery.trim().toLowerCase();
   const filteredPolls = query
@@ -824,10 +908,24 @@ export function App() {
   return (
     <div className="layout">
       {showHome && (
-        <main className="home-shell">
+        <main className="home-shell" id="browse">
           <header className="home-header">
             <div>
-              <h1 className="brand">Poll Agent</h1>
+              {activePoll && (
+                <button
+                  type="button"
+                  className="back-link"
+                  onClick={() => {
+                    returnToBrowseLinkRef.current = true;
+                    setView("poll");
+                  }}
+                >
+                  ← Back to poll
+                </button>
+              )}
+              <h1 className="brand" ref={browseHeadingRef} tabIndex={-1}>
+                Poll Agent
+              </h1>
               <p className="home-subtitle">
                 Pick an open poll and share your view in your own words.
               </p>
@@ -860,7 +958,7 @@ export function App() {
                   key={poll.id}
                   type="button"
                   className="poll-card"
-                  onClick={() => void openPollSession(poll.id)}
+                  onClick={() => goToPoll(poll.id)}
                 >
                   <h2 className="poll-card-title">{poll.title}</h2>
                   <p className="poll-card-prompt">{poll.prompt}</p>
@@ -883,93 +981,50 @@ export function App() {
         </main>
       )}
 
-      <main className="chat-pane" hidden={showHome}>
-        <header className="chat-header">
-          <div className="header-left">
-            <button
-              type="button"
-              className="back-link"
-              onClick={() => {
-                setDraftBallot(null);
-                setFeedDrawerOpen(false);
-                setCommentDraftFromAgent(null);
-                setView("home");
-              }}
+      <header className="path-header" hidden={showHome}>
+        <div className="path-header-inner">
+          <span className="brand">Poll Agent</span>
+          {polls.length <= 7 ? (
+            <div
+              className="path-dots"
+              role="img"
+              aria-label={`${answeredCount} of ${polls.length} polls answered`}
             >
-              <span aria-hidden="true">←</span>
-              <span>All polls</span>
+              {polls.map(({ id }) => (
+                <span key={id} data-state={dotState(id)} />
+              ))}
+            </div>
+          ) : (
+            <progress
+              className="path-progress"
+              aria-label="Polls answered"
+              value={answeredCount}
+              max={polls.length}
+            />
+          )}
+          {activePoll && (
+            <button type="button" onClick={() => setFeedDrawerOpen(true)}>
+              Comments
             </button>
-            {activePoll && (
-              <button
-                type="button"
-                className="ghost-btn btn-sm"
-                aria-expanded={feedDrawerOpen}
-                aria-controls="community-feed-drawer"
-                onClick={() => setFeedDrawerOpen((open) => !open)}
-              >
-                Feed
-              </button>
-            )}
-            <h1 className="chat-title">{activePoll?.title ?? "Poll"}</h1>
-          </div>
-          <div className="header-actions">
-            {activePoll && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={focusQuestion}
-                disabled={!session}
-              >
-                Vote
-              </button>
-            )}
-            {embedReady && (
-              <div
-                className="mode-switch"
-                role="group"
-                aria-label="Chat engine mode"
-              >
-                <button
-                  type="button"
-                  className={`mode-pill${chatMode === "embed" ? " active" : ""}`}
-                  aria-pressed={chatMode === "embed"}
-                  onClick={() => setChatMode("embed")}
-                >
-                  LL-Lamb Chat
-                </button>
-                <button
-                  type="button"
-                  className={`mode-pill${chatMode === "builtin" ? " active" : ""}`}
-                  aria-pressed={chatMode === "builtin"}
-                  onClick={() => setChatMode("builtin")}
-                >
-                  Built-in Chat
-                </button>
-              </div>
-            )}
-            {session && chatMode === "builtin" && (
-              <span className="turn-pill">
-                {session.turnCount} / {session.maxTurns} messages
-              </span>
-            )}
-            {activePoll && (
-              <button
-                type="button"
-                className="ghost-btn"
-                onClick={() => void openPollSession(activePoll.id)}
-                disabled={busy}
-              >
-                New chat
-              </button>
-            )}
-          </div>
-        </header>
-
+          )}
+          <a
+            ref={browseLinkRef}
+            href="#browse"
+            onClick={(event) => {
+              event.preventDefault();
+              setView("home");
+            }}
+          >
+            Browse all
+          </a>
+        </div>
+      </header>
+      <main className="poll-path" hidden={showHome}>
         {error && (
           <div className="error-banner" role="alert">
             <span>{error}</span>
             <div className="card-actions">
-              {!session && activePoll && (
+              {!activeSession && activePoll && (
                 <button
                   type="button"
                   className="btn btn-secondary"
@@ -990,25 +1045,53 @@ export function App() {
           </div>
         )}
 
-        {(activePoll || embedReady) && (
-          <div className="poll-workspace">
-            {activePoll && (
-              <PollCard
-                key={activePoll.id}
-                poll={activePoll}
-                session={activeSession}
-                savedBallot={savedBallot}
-                results={results}
-                copy={cards.status === "ready" ? cards.cards.copy : null}
-                draftPairs={draftBallot}
-                suggestedOption={suggestedOption}
-                focusRequest={questionFocus}
-                busy={busy}
-                onLockIn={handleSubmitBallot}
-                onAddOption={handleAddOption}
+        {polls.map((poll) => {
+          const answer = answers.get(poll.id);
+          if (!answer || poll.id === activePollId) return null;
+          return (
+            <FoldedPoll
+              key={poll.id}
+              title={poll.title}
+              answer={foldedAnswer(
+                poll,
+                answer,
+                resultsCacheRef.current.get(poll.id),
+              )}
+              onOpen={() => goToPoll(poll.id)}
+            />
+          );
+        })}
+        {activePoll && (
+          <>
+            <PollCard
+              key={activePoll.id}
+              poll={activePoll}
+              session={activeSession}
+              savedBallot={savedBallot}
+              results={results}
+              copy={cardContent?.copy ?? null}
+              draftPairs={draftBallot}
+              suggestedOption={suggestedOption}
+              focusRequest={questionFocus}
+              busy={busy}
+              onLockIn={handleSubmitBallot}
+              onAddOption={handleAddOption}
+            />
+            {article && <ArticleCard key={article.id} article={article} />}
+            {hasVoted && nextPoll && pathReady && (
+              <NextPollCard
+                title={nextPoll.title}
+                position={polls.indexOf(nextPoll) + 1}
+                total={polls.length}
+                onOpen={() => goToPoll(nextPoll.id)}
               />
             )}
-            <div className="ai-column">
+          </>
+        )}
+        {(activePoll || embedReady) && (
+          <section className="ask-section" aria-label="Ask about this poll">
+            <h2 className="overlay-title">Ask about this poll</h2>
+            <div>
               {embedReady &&
                 embedInfo?.embedToken &&
                 embedInfo.appOrigin &&
@@ -1019,9 +1102,8 @@ export function App() {
                     appOrigin={embedInfo.appOrigin}
                     results={results}
                     comments={comments}
-                    cards={cards.status === "ready" ? cards.cards : null}
+                    cards={cardContent}
                     isFirstVisit={isFirstVisit}
-                    hidden={!showEmbedPane}
                     onAuthError={() => {
                       clearCachedEmbedToken();
                       embedInfoRef.current = null;
@@ -1036,7 +1118,7 @@ export function App() {
                     onAddAndSelectOption={handleBridgeAddAndSelect}
                   />
                 )}
-              {!showEmbedPane && activePoll && (
+              {!embedReady && activePoll && (
                 <div className="builtin-chat-card">
                   <section
                     ref={conversationRef}
@@ -1138,7 +1220,7 @@ export function App() {
                 </div>
               )}
             </div>
-          </div>
+          </section>
         )}
 
         {activePoll && feedDrawerOpen && (
@@ -1179,10 +1261,7 @@ export function App() {
                   endorsedIds={endorsedCommentIds}
                   endorsingIds={endorsingCommentIds}
                   onRetry={() => void loadComments(activePoll.id, "balanced")}
-                  onSelectPoll={(pollId) => {
-                    setFeedDrawerOpen(false);
-                    void openPollSession(pollId);
-                  }}
+                  onSelectPoll={goToPoll}
                   onOpenVote={focusQuestion}
                   onEndorseComment={handleEndorseComment}
                   draftFromAgent={commentDraftFromAgent}

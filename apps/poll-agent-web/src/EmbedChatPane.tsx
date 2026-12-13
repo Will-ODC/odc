@@ -181,7 +181,6 @@ export interface EmbedChatPaneProps {
   comments?: PollComment[];
   cards?: PollCards | null;
   isFirstVisit?: boolean;
-  hidden?: boolean;
   onAuthError?: () => void;
   onSelectOption: (optionId: string) => Promise<BridgeActionResult>;
   onProposeBallot?: (pairs: VotePair[]) => BridgeActionResult;
@@ -205,7 +204,6 @@ export function EmbedChatPane({
   comments = [],
   cards = null,
   isFirstVisit = false,
-  hidden = false,
   onAuthError,
   onSelectOption,
   onProposeBallot,
@@ -642,7 +640,6 @@ export function EmbedChatPane({
   return (
     <div
       className="embed-shell"
-      hidden={hidden}
       role="region"
       aria-label="LL-Lamb embedded poll chat"
     >
