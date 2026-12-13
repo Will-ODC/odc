@@ -15,6 +15,7 @@ import {
 import { InMemoryPollStore, type PollSession } from "./domain.js";
 import {
   createDefaultEmbedService,
+  EmbedRefreshRateLimitError,
   type EmbedService,
 } from "./ll-lamb-embed.js";
 import { createDefaultLlmAdapter, type LlmAdapter } from "./llm.js";
@@ -185,12 +186,19 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!allowedEmbedOrigins.has(candidateOrigin)) {
         return reply.code(403).send({ error: "Origin not allowed for embed" });
       }
-      const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
       const rawRefresh =
         typeof req.query.refresh === "string"
           ? req.query.refresh.trim().toLowerCase()
           : "";
       const forceRefresh = rawRefresh === "1" || rawRefresh === "true";
+      const voterId = forceRefresh
+        ? readCallerVoterId(req, allowHeaderVoterId)
+        : getOrAssignVoterId(req, reply, allowHeaderVoterId);
+      if (!voterId) {
+        return reply
+          .code(403)
+          .send({ error: "Voter session required to refresh embed token" });
+      }
       try {
         const minted = await embed.mintBridgeToken({
           voterId,
@@ -199,6 +207,9 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         });
         return { enabled: true, ...minted };
       } catch (err) {
+        if (err instanceof EmbedRefreshRateLimitError) {
+          return reply.code(429).send({ error: err.message });
+        }
         const statusMatch =
           err instanceof Error ? /\((\d{3})\)/.exec(err.message) : null;
         const suffix = statusMatch ? ` (upstream HTTP ${statusMatch[1]})` : "";

@@ -228,6 +228,7 @@ export function App() {
   const [aiDrawerOpen, setAiDrawerOpen] = useState<boolean>(
     () => isDesktop && readDrawerPreference(AI_DRAWER_OPEN_KEY),
   );
+  const aiDrawerRef = useRef<HTMLElement | null>(null);
   const aiEdgeRef = useRef<HTMLButtonElement>(null);
   const feedEdgeRef = useRef<HTMLButtonElement>(null);
   const [feedDrawerOpen, setFeedDrawerOpen] = useState(
@@ -445,7 +446,14 @@ export function App() {
     [],
   );
 
-  const handleEmbedReady = useCallback(() => {
+  const handleEmbedReady = useCallback((readyToken: string) => {
+    if (
+      embedForceRefreshInFlightRef.current ||
+      readyToken === embedFailedTokenRef.current ||
+      readyToken !== embedInfoRef.current?.embedToken
+    ) {
+      return;
+    }
     embedAuthRetriesRef.current = 0;
     setEmbedAuthError(null);
   }, []);
@@ -475,6 +483,7 @@ export function App() {
   );
 
   const handleRetryEmbed = useCallback(() => {
+    aiDrawerRef.current?.focus({ preventScroll: true });
     embedAuthRetriesRef.current = 0;
     embedFailedTokenRef.current = null;
     setEmbedAuthError(null);
@@ -1242,6 +1251,7 @@ export function App() {
         {activePoll && (
           <Drawer
             id="ai-drawer"
+            ref={aiDrawerRef}
             open={aiOpen}
             onClose={closeAiDrawer}
             returnFocusRef={aiEdgeRef}
@@ -1282,7 +1292,11 @@ export function App() {
                     comments={comments}
                     cards={cardContent}
                     isFirstVisit={isFirstVisit}
-                    onReady={handleEmbedReady}
+                    onReady={() => {
+                      if (embedInfo.embedToken) {
+                        handleEmbedReady(embedInfo.embedToken);
+                      }
+                    }}
                     onAuthError={() => {
                       if (embedInfo.embedToken) {
                         handleEmbedAuthError(embedInfo.embedToken);

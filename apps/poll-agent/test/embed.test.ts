@@ -398,9 +398,20 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
     assert.equal(u4.embedToken, "tok_ref_2");
     assert.equal(tokenMints, 2);
 
-    // HTTP level: ?refresh=1 and ?refresh=true bypass cache while plain POST hits cache.
+    // HTTP level: ?refresh=1 without cookie returns 403; with cookie ?refresh=1|true bypass cache and rate-limit at 5.
     const app = buildServer({ embed });
     try {
+      const noCookieRefresh = await app.inject({
+        method: "POST",
+        url: "/api/embed/token?refresh=1",
+        headers: { origin: "http://127.0.0.1:5174" },
+      });
+      assert.equal(noCookieRefresh.statusCode, 403);
+      assert.equal(noCookieRefresh.headers["set-cookie"], undefined);
+      assert.deepEqual(noCookieRefresh.json(), {
+        error: "Voter session required to refresh embed token",
+      });
+
       const first = await app.inject({
         method: "POST",
         url: "/api/embed/token",
@@ -458,6 +469,26 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
       );
       assert.equal(childCreates, 2);
       assert.equal(tokenMints, 5);
+
+      // 3 more force-refreshes reach the 5-per-window limit; the 6th returns 429 without minting.
+      for (let i = 0; i < 3; i += 1) {
+        const extra = await app.inject({
+          method: "POST",
+          url: "/api/embed/token?refresh=1",
+          headers: { origin: "http://127.0.0.1:5174", cookie },
+        });
+        assert.equal(extra.statusCode, 200);
+      }
+      const rateLimited = await app.inject({
+        method: "POST",
+        url: "/api/embed/token?refresh=1",
+        headers: { origin: "http://127.0.0.1:5174", cookie },
+      });
+      assert.equal(rateLimited.statusCode, 429);
+      assert.deepEqual(rateLimited.json(), {
+        error: "Too many embed token refresh requests",
+      });
+      assert.equal(tokenMints, 8);
     } finally {
       await app.close();
     }
@@ -516,6 +547,11 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
       allowedOrigin: origin,
       forceRefresh: true,
     });
+    const beforeRefreshCoalesced = embed.mintBridgeToken({
+      voterId: "v-race-before",
+      allowedOrigin: origin,
+      forceRefresh: true,
+    });
     const beforeJoiner = embed.mintBridgeToken({
       voterId: "v-race-before",
       allowedOrigin: origin,
@@ -537,12 +573,14 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
     assert.equal(tokenMints, 2);
 
     deferreds[1]!("tok_fresh_before");
-    const [rRefresh1, rJoin1, rJoin2] = await Promise.all([
+    const [rRefresh1, rRefreshCoalesced, rJoin1, rJoin2] = await Promise.all([
       beforeRefresh,
+      beforeRefreshCoalesced,
       beforeJoiner,
       beforeJoiner2,
     ]);
     assert.equal(rRefresh1.embedToken, "tok_fresh_before");
+    assert.equal(rRefreshCoalesced.embedToken, "tok_fresh_before");
     assert.equal(rJoin1.embedToken, "tok_fresh_before");
     assert.equal(rJoin2.embedToken, "tok_fresh_before");
 

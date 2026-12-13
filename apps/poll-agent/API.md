@@ -89,7 +89,8 @@ token). Defaults to pinning `carbon` (`allowed_models: ["carbon"]`,
 `ON_STEP_API_KEY` is unset.
 
 - **200 OK:** `{ "enabled": false }` or `{ "enabled": true, "embedToken", "appOrigin", "expiresAt", "mode": "bridge" }`
-- **403 Forbidden:** Untrusted `Origin` header.
+- **403 Forbidden:** Untrusted `Origin` header, or `?refresh=1|true` without an existing voter session cookie.
+- **429 Too Many Requests:** Force-refresh rate limit exceeded for this voter and origin.
 - **502 Bad Gateway:** Upstream LL-Lamb child/token mint failure.
 
 ### `GET /api/media/:fileId`

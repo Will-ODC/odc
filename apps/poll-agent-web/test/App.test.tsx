@@ -2368,11 +2368,13 @@ describe("Poll Agent Web UI", () => {
     });
     expect(tokenUrls).toEqual(["/api/embed/token"]);
 
-    // Duplicate onAuthError callbacks from the same iframe before teardown consume only 1 retry slot.
+    // Duplicate onAuthError and late ready callbacks from the same iframe before teardown consume only 1 retry slot and do not reset the retry budget.
     await act(async () => {
       const staleError = latestHandlers.error;
+      const staleReady = latestHandlers.ready;
       staleError?.({ message: "401 unauthorized token" });
       staleError?.({ message: "401 unauthorized token" });
+      staleReady?.();
     });
     await within(aiPanel).findByRole("region", {
       name: "LL-Lamb embedded poll chat",
@@ -2419,8 +2421,11 @@ describe("Poll Agent Web UI", () => {
       "Could not reconnect to the AI assistant.",
     );
 
-    // Reset check (a): Manual Retry resets the retry budget even before ready fires.
-    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    // Reset check (a): Keyboard-activating manual Retry keeps focus inside #ai-drawer and resets the retry budget even before ready fires.
+    const retryBtn = within(alert).getByRole("button", { name: "Retry" });
+    act(() => retryBtn.focus());
+    await user.keyboard("{Enter}");
+    expect(aiPanel.contains(document.activeElement)).toBe(true);
     await within(aiPanel).findByRole("region", {
       name: "LL-Lamb embedded poll chat",
     });

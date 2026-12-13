@@ -25,6 +25,15 @@ export interface EmbedService {
 
 const DEFAULT_EMBED_MODEL = "carbon";
 const TOKEN_CACHE_REFRESH_BUFFER_MS = 5 * 60_000;
+const FORCE_REFRESH_WINDOW_MS = 5 * 60_000;
+const MAX_FORCE_REFRESHES_PER_WINDOW = 5;
+
+export class EmbedRefreshRateLimitError extends Error {
+  constructor() {
+    super("Too many embed token refresh requests");
+    this.name = "EmbedRefreshRateLimitError";
+  }
+}
 
 export class LlLambEmbedService implements EmbedService {
   // Maps voterId -> in-flight or settled child_id promise so concurrent requests never create duplicate children.
@@ -34,7 +43,11 @@ export class LlLambEmbedService implements EmbedService {
     string,
     { result: EmbedTokenResult; expiresAtMs: number }
   >();
-  private readonly tokenPromises = new Map<string, Promise<EmbedTokenResult>>();
+  private readonly tokenPromises = new Map<
+    string,
+    { promise: Promise<EmbedTokenResult>; forceRefresh: boolean }
+  >();
+  private readonly refreshTimestamps = new Map<string, number[]>();
 
   constructor(private readonly config: EmbedServiceConfig) {}
 
@@ -86,6 +99,18 @@ export class LlLambEmbedService implements EmbedService {
   }): Promise<EmbedTokenResult> {
     const cacheKey = `${input.voterId}\0${input.allowedOrigin}`;
     if (input.forceRefresh) {
+      const inFlight = this.tokenPromises.get(cacheKey);
+      if (inFlight?.forceRefresh) return inFlight.promise;
+      const now = Date.now();
+      const recent = (this.refreshTimestamps.get(cacheKey) ?? []).filter(
+        (ts) => now - ts < FORCE_REFRESH_WINDOW_MS,
+      );
+      if (recent.length >= MAX_FORCE_REFRESHES_PER_WINDOW) {
+        this.refreshTimestamps.set(cacheKey, recent);
+        throw new EmbedRefreshRateLimitError();
+      }
+      recent.push(now);
+      this.refreshTimestamps.set(cacheKey, recent);
       this.tokenCache.delete(cacheKey);
     } else {
       const cached = this.tokenCache.get(cacheKey);
@@ -97,28 +122,33 @@ export class LlLambEmbedService implements EmbedService {
       }
 
       const inFlight = this.tokenPromises.get(cacheKey);
-      if (inFlight) return inFlight;
+      if (inFlight) return inFlight.promise;
     }
 
+    const entry = {
+      promise: null as unknown as Promise<EmbedTokenResult>,
+      forceRefresh: Boolean(input.forceRefresh),
+    };
     const pending = this.fetchBridgeToken(input)
       .then((result) => {
         const expiresAtMs = Date.parse(result.expiresAt);
         if (
           Number.isFinite(expiresAtMs) &&
           expiresAtMs - Date.now() > TOKEN_CACHE_REFRESH_BUFFER_MS &&
-          this.tokenPromises.get(cacheKey) === pending
+          this.tokenPromises.get(cacheKey) === entry
         ) {
           this.tokenCache.set(cacheKey, { result, expiresAtMs });
         }
         return result;
       })
       .finally(() => {
-        if (this.tokenPromises.get(cacheKey) === pending) {
+        if (this.tokenPromises.get(cacheKey) === entry) {
           this.tokenPromises.delete(cacheKey);
         }
       });
 
-    this.tokenPromises.set(cacheKey, pending);
+    entry.promise = pending;
+    this.tokenPromises.set(cacheKey, entry);
     return pending;
   }
 
