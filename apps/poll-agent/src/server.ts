@@ -97,11 +97,16 @@ function getOrAssignVoterId(
   req: FastifyRequest,
   reply: FastifyReply,
   allowHeaderVoterId: boolean,
+  issuedVoterIds: Set<string>,
 ): string {
   const existing = readCallerVoterId(req, allowHeaderVoterId);
-  if (existing) return existing;
+  if (existing) {
+    issuedVoterIds.add(existing);
+    return existing;
+  }
 
   const fresh = randomUUID();
+  issuedVoterIds.add(fresh);
   reply.header(
     "Set-Cookie",
     `${VOTER_COOKIE}=${encodeURIComponent(fresh)}; Path=/; HttpOnly; SameSite=Lax`,
@@ -165,6 +170,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     deps.allowedEmbedOrigins,
   );
   const allowHeaderVoterId = deps.allowHeaderVoterId ?? false;
+  const issuedVoterIds = new Set<string>();
   const inFlightSessions = new Set<string>();
   const app = Fastify({ logger: false });
 
@@ -175,6 +181,22 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   app.post<{ Querystring: { refresh?: unknown } }>(
     "/api/embed/token",
     async (req, reply) => {
+      const rawRefresh =
+        typeof req.query.refresh === "string"
+          ? req.query.refresh.trim().toLowerCase()
+          : "";
+      const forceRefresh = rawRefresh === "1" || rawRefresh === "true";
+      const refreshVoterId = forceRefresh
+        ? readCallerVoterId(req, allowHeaderVoterId)
+        : undefined;
+      if (
+        forceRefresh &&
+        (!refreshVoterId || !issuedVoterIds.has(refreshVoterId))
+      ) {
+        return reply
+          .code(403)
+          .send({ error: "Voter session required to refresh embed token" });
+      }
       if (!embed) {
         return { enabled: false };
       }
@@ -186,19 +208,9 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!allowedEmbedOrigins.has(candidateOrigin)) {
         return reply.code(403).send({ error: "Origin not allowed for embed" });
       }
-      const rawRefresh =
-        typeof req.query.refresh === "string"
-          ? req.query.refresh.trim().toLowerCase()
-          : "";
-      const forceRefresh = rawRefresh === "1" || rawRefresh === "true";
-      const voterId = forceRefresh
-        ? readCallerVoterId(req, allowHeaderVoterId)
-        : getOrAssignVoterId(req, reply, allowHeaderVoterId);
-      if (!voterId) {
-        return reply
-          .code(403)
-          .send({ error: "Voter session required to refresh embed token" });
-      }
+      const voterId =
+        refreshVoterId ??
+        getOrAssignVoterId(req, reply, allowHeaderVoterId, issuedVoterIds);
       try {
         const minted = await embed.mintBridgeToken({
           voterId,
@@ -281,7 +293,12 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!store.getPoll(req.params.pollId)) {
         return reply.code(404).send({ error: "Poll not found" });
       }
-      const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
+      const voterId = getOrAssignVoterId(
+        req,
+        reply,
+        allowHeaderVoterId,
+        issuedVoterIds,
+      );
       const session = store.createSession(req.params.pollId, voterId);
       if (!session) {
         return reply.code(404).send({ error: "Poll not found" });
@@ -725,7 +742,12 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!store.hasComment(req.params.pollId, req.params.commentId)) {
         return reply.code(404).send({ error: "Comment not found" });
       }
-      const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
+      const voterId = getOrAssignVoterId(
+        req,
+        reply,
+        allowHeaderVoterId,
+        issuedVoterIds,
+      );
       const updated = store.endorseComment(
         req.params.pollId,
         req.params.commentId,

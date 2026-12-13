@@ -2369,9 +2369,9 @@ describe("Poll Agent Web UI", () => {
     expect(tokenUrls).toEqual(["/api/embed/token"]);
 
     // Duplicate onAuthError and late ready callbacks from the same iframe before teardown consume only 1 retry slot and do not reset the retry budget.
+    const staleError = latestHandlers.error;
+    const staleReady = latestHandlers.ready;
     await act(async () => {
-      const staleError = latestHandlers.error;
-      const staleReady = latestHandlers.ready;
       staleError?.({ message: "401 unauthorized token" });
       staleError?.({ message: "401 unauthorized token" });
       staleReady?.();
@@ -2379,10 +2379,16 @@ describe("Poll Agent Web UI", () => {
     await within(aiPanel).findByRole("region", {
       name: "LL-Lamb embedded poll chat",
     });
+    // Late ready/error from the old SDK instance after the replacement renders are attributed to the old token and ignored.
+    await act(async () => {
+      staleReady?.();
+      staleError?.({ message: "401 unauthorized token" });
+    });
     expect(tokenUrls).toEqual([
       "/api/embed/token",
       "/api/embed/token?refresh=1",
     ]);
+    expect(within(aiPanel).queryByRole("alert")).toBeNull();
 
     // Automatic retry #2 -> calls ?refresh=1.
     await act(async () => {

@@ -19,6 +19,11 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
       const res = await app.inject({ method: "POST", url: "/api/embed/token" });
       assert.equal(res.statusCode, 200);
       assert.deepEqual(res.json(), { enabled: false });
+      const noSessRefresh = await app.inject({
+        method: "POST",
+        url: "/api/embed/token?refresh=1",
+      });
+      assert.equal(noSessRefresh.statusCode, 403);
     } finally {
       await app.close();
     }
@@ -411,6 +416,16 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
       assert.deepEqual(noCookieRefresh.json(), {
         error: "Voter session required to refresh embed token",
       });
+      const forgedRefresh = await app.inject({
+        method: "POST",
+        url: "/api/embed/token?refresh=1",
+        headers: {
+          origin: "http://127.0.0.1:5174",
+          cookie: "poll_voter_id=forged-id",
+        },
+      });
+      assert.equal(forgedRefresh.statusCode, 403);
+      assert.equal(tokenMints, 2);
 
       const first = await app.inject({
         method: "POST",
@@ -470,19 +485,23 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
       assert.equal(childCreates, 2);
       assert.equal(tokenMints, 5);
 
-      // 3 more force-refreshes reach the 5-per-window limit; the 6th returns 429 without minting.
-      for (let i = 0; i < 3; i += 1) {
+      // 3 more force-refreshes across both allowed origins share the 5-per-window voter budget; the 6th returns 429 without minting.
+      for (const origin of [
+        "http://127.0.0.1:5174",
+        "http://localhost:5174",
+        "http://localhost:5174",
+      ]) {
         const extra = await app.inject({
           method: "POST",
           url: "/api/embed/token?refresh=1",
-          headers: { origin: "http://127.0.0.1:5174", cookie },
+          headers: { origin, cookie },
         });
         assert.equal(extra.statusCode, 200);
       }
       const rateLimited = await app.inject({
         method: "POST",
         url: "/api/embed/token?refresh=1",
-        headers: { origin: "http://127.0.0.1:5174", cookie },
+        headers: { origin: "http://localhost:5174", cookie },
       });
       assert.equal(rateLimited.statusCode, 429);
       assert.deepEqual(rateLimited.json(), {

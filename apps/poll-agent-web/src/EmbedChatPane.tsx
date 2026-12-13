@@ -216,8 +216,8 @@ export interface EmbedChatPaneProps {
   comments?: PollComment[];
   cards?: PollCards | null;
   isFirstVisit?: boolean;
-  onReady?: () => void;
-  onAuthError?: () => void;
+  onReady?: (embedToken: string) => void;
+  onAuthError?: (embedToken: string) => void;
   onSelectOption: (optionId: string) => Promise<BridgeActionResult>;
   onProposeBallot?: (pairs: VotePair[]) => BridgeActionResult;
   onGetResults?: () => Promise<PollResults | null>;
@@ -643,7 +643,7 @@ export function EmbedChatPane({
               readyRef.current = true;
               setReady(true);
               embedded.setAppearance?.({ mode: "light" });
-              onReadyRef.current?.();
+              onReadyRef.current?.(embedToken);
               scheduleFallbackKickoff(embedded, activeKeyRef.current);
             }
           })
@@ -682,7 +682,7 @@ export function EmbedChatPane({
               setEmbedError(msg);
               if (isAuthErrorMessage(msg)) {
                 clearKickoffTimer();
-                onAuthErrorRef.current?.();
+                onAuthErrorRef.current?.(embedToken);
               }
             }
           })

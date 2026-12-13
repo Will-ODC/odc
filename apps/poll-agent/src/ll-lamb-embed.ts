@@ -102,15 +102,15 @@ export class LlLambEmbedService implements EmbedService {
       const inFlight = this.tokenPromises.get(cacheKey);
       if (inFlight?.forceRefresh) return inFlight.promise;
       const now = Date.now();
-      const recent = (this.refreshTimestamps.get(cacheKey) ?? []).filter(
+      const recent = (this.refreshTimestamps.get(input.voterId) ?? []).filter(
         (ts) => now - ts < FORCE_REFRESH_WINDOW_MS,
       );
       if (recent.length >= MAX_FORCE_REFRESHES_PER_WINDOW) {
-        this.refreshTimestamps.set(cacheKey, recent);
+        this.refreshTimestamps.set(input.voterId, recent);
         throw new EmbedRefreshRateLimitError();
       }
       recent.push(now);
-      this.refreshTimestamps.set(cacheKey, recent);
+      this.refreshTimestamps.set(input.voterId, recent);
       this.tokenCache.delete(cacheKey);
     } else {
       const cached = this.tokenCache.get(cacheKey);

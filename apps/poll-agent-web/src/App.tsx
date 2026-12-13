@@ -1292,16 +1292,8 @@ export function App() {
                     comments={comments}
                     cards={cardContent}
                     isFirstVisit={isFirstVisit}
-                    onReady={() => {
-                      if (embedInfo.embedToken) {
-                        handleEmbedReady(embedInfo.embedToken);
-                      }
-                    }}
-                    onAuthError={() => {
-                      if (embedInfo.embedToken) {
-                        handleEmbedAuthError(embedInfo.embedToken);
-                      }
-                    }}
+                    onReady={handleEmbedReady}
+                    onAuthError={handleEmbedAuthError}
                     onSelectOption={handleSelectTrending}
                     onProposeBallot={handleBridgeProposeBallot}
                     onGetResults={handleGetResults}
