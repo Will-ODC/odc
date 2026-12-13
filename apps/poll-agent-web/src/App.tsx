@@ -1057,7 +1057,7 @@ export function App() {
               type="button"
               aria-expanded={feedOpen}
               aria-controls="community-feed-drawer"
-              onClick={openFeedDrawer}
+              onClick={feedOpen ? closeFeedDrawer : openFeedDrawer}
             >
               Comments
             </button>

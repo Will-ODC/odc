@@ -2253,5 +2253,19 @@ describe("Poll Agent Web UI", () => {
     ).toBeTruthy();
     expect(document.querySelector(".drawer-edge-left")).toBeNull();
     expect(document.activeElement).toBe(document.getElementById(panel.id));
+
+    const headerComments = within(screen.getByRole("banner")).getByRole(
+      "button",
+      { name: "Comments" },
+    );
+    expect(headerComments.getAttribute("aria-expanded")).toBe("true");
+    await user.click(headerComments);
+    expect(headerComments.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      screen.queryByRole("button", { name: "Minimize comments drawer" }),
+    ).toBeNull();
+    expect(
+      window.sessionStorage.getItem("odc_poll_agent_feed_drawer_open_v1"),
+    ).toBe("0");
   });
 });

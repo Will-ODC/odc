@@ -1882,8 +1882,8 @@ svg.line .dot {
     );
   }
 }
-@media (1100px <= width < 1280px) {
-  .layout.ai-docked-open:has(.drawer-edge-left) {
+@media (1100px <= width < 1360px) {
+  .layout.ai-docked-open:not(.comments-docked-open):has(.drawer-edge-left) {
     --edge-toggle-strip: calc(
       var(--edge-toggle-height) + 2 * var(--edge-toggle-gap)
     );
