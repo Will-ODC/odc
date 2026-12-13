@@ -2,8 +2,8 @@
 
 ## Stack and modules
 
-Read `apps/pulse-web/package.json` for stack versions. Read existing screens
-before adding one. Use these modules for decisions and I/O that screens render:
+Read `apps/pulse-web/package.json` for stack versions. Use these modules for
+decisions and I/O that screens render:
 
 | Module                     | What it gives you                                                                   |
 | -------------------------- | ----------------------------------------------------------------------------------- |
@@ -47,9 +47,15 @@ Follow [component direction and reuse](SKILL.md#reusable-components--the-rules).
 
 ## Charts (ADR-0045)
 
-Draw every chart with `BarChart` or a chart component beside it. Restrict
-Recharts imports to those components. Map domain data to plain chart data in
-`flow/` (for example, `flow/results-chart.ts`). Use the `--chart-*` tokens and
-render a hidden data table for screen readers. Read the `dataviz` skill before
-adding a chart or a series colour. `dataviz` depends on the operator's
-installation and may be missing.
+Draw every chart with `BarChart` (or a sibling beside
+it), the only file that imports Recharts. It takes plain data, so map domain
+data to it in `flow/` (e.g. `flow/results-chart.ts`); colours come from the
+`--chart-*` tokens, and it renders a hidden data table for screen readers. Read
+the `dataviz` skill before adding a chart or a series colour.
+
+[`ADR-0045`](../../../docs/decisions/0045-pulse-charts-recharts.md) names
+`BarChart.tsx` as the only current importer. Its consequences section allows
+a future chart with a different shape or more series to import Recharts in
+its own component beside `BarChart`.
+
+`dataviz` depends on the operator's installation and may be missing.

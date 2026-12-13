@@ -23,6 +23,30 @@ PRs from leads, Codex and other sessions.
   lint, typecheck and `pnpm -s format:check` on the merged result before
   pushing. Use [Merging](SKILL.md#merging) for the new head’s review.
 
+## Poll Agent browser review
+
+Before starting the fresh `odc-ui-reviewer`, serve the PR head from its review
+worktree. From that worktree's root, run the API with
+`POLL_AGENT_HOST=127.0.0.1 POLL_AGENT_PORT=8111 pnpm --filter @odc/poll-agent dev`.
+Use the mock LLM default if the review needs no live provider.
+
+In that worktree's `apps/poll-agent-web/`, create an untracked
+`vite.review.config.ts` by copying `vite.config.ts` and changing its
+`server` settings to host `127.0.0.1`, port `5195`, `strictPort: true`,
+and `/api` proxy target `http://127.0.0.1:8111`. From the worktree root, run
+`pnpm --filter @odc/poll-agent-web exec vite --config vite.review.config.ts`.
+Confirm the worktree's web and API processes are listening on those exact
+ports and `http://127.0.0.1:5195/api/health` reaches the API through Vite
+before handing off. Never use 5173, 5174, 8080 or 8081 for Poll Agent review.
+
+Give the reviewer the PR head SHA, absolute worktree path and this explicit
+browser instruction: open `http://127.0.0.1:5195` for Poll Agent screens.
+This URL and the separate stack override the Pulse-specific browser setup
+in the `odc-ui-reviewer` agent definition for those screens. Apply the same
+browser checks and verdict format. The orchestrator stops its review
+processes and removes the temporary config when the review is done. Never
+commit the config.
+
 ## Required review when Codex orchestrates
 
 **The same gate whoever orchestrates** (operator, 2026-11-08). When Codex is

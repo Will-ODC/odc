@@ -1,7 +1,7 @@
 ---
 name: odc-service-boundaries
 description: >-
-  Defines ODC service ownership and interfaces. Use when adding an endpoint or service, calling another service, sharing types, wiring services, or changing import-boundary lint.
+  Defines ODC service ownership and interfaces. Use when adding a service, adding or modifying any API endpoint, touching anything in contracts/, calling another service, sharing types, wiring services, or changing import-boundary lint.
 ---
 
 # ODC Service Boundaries

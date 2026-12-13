@@ -1,14 +1,15 @@
 ---
 name: odc-ui
 description: >-
-  Implements ODC screens, components, forms and user-visible copy in Pulse and the charter-side web client. Use for “build this screen,” “change this label,” or UI state, accessibility, token or component-test changes.
+  Implements ODC pages, screens, components, hooks, forms and user-visible strings in Pulse and the charter-side web client. Use when building or changing any of these, including error messages, empty states and button labels, even for small tweaks. Also use for UI state, accessibility, token or component-test changes.
 ---
 
 # ODC UI — Implementation
 
 Write for an average citizen. Use plain nouns and verbs.
 
-- Read [Design of Record](../odc-design/SKILL.md) and the mockup for the surface.
+- Read the existing screens before adding one. For mockup selection and
+  authoring, see [Design of Record](../odc-design/SKILL.md).
 - In `apps/pulse-web`, use the [Pulse implementation reference](pulse-web.md)
   for modules, dev proxy, test fixtures and file locations.
 - In `services/web`, read [charter-side copy and trust rules](services-web.md).
@@ -50,11 +51,11 @@ For Pulse charts, follow [Charts](pulse-web.md#charts-adr-0045).
 `loading` · `empty` (with a next step, never a blank) · `error` (one plain
 sentence: what happened and what to do) · content.
 
-In Pulse, write them **once**: a hook returns `ViewData<T>` (`src/hooks/view-data.ts`;
-the content branch is `status: "ready"`) and `<ViewState>` renders the three
-non-content branches around `children`. Hand-rolled `isLoading &&` ladders are
-the failure this rule exists to prevent. A component PR without all four
-states is incomplete.
+Write them **once**. In Pulse, a hook returns `ViewData<T>`
+(`src/hooks/view-data.ts`; the content branch is `status: "ready"`) and
+`<ViewState>` renders the three non-content branches around `children`.
+Hand-rolled `isLoading &&` ladders are the failure this rule exists to prevent.
+A component PR without all four states is incomplete.
 
 ## Design tokens
 
@@ -98,10 +99,11 @@ ordinary form controls). Animation respects `prefers-reduced-motion`.
 
 ## Pulse copy: explain, never claim more than is built
 
-Explain how Pulse counts votes in plain language on "Why you can trust your
-vote" (`/trust`, [ADR-0039](../../../docs/decisions/0039-pulse-explains-how-votes-are-counted.md)).
-Explain each technical term, such as "hash", where it first appears. Never
-claim or imply that Pulse votes are on a hash chain or ledger before they are.
+Pulse may explain how votes are counted in plain language on "Why you can trust
+your vote" (`/trust`, [ADR-0039](../../../docs/decisions/0039-pulse-explains-how-votes-are-counted.md)).
+Explain each technical term, such as "hash", in one plain sentence where it
+first appears. Never claim or imply that Pulse votes are on a hash chain or
+ledger before they are.
 Keep charter-side trust affordances and the "check the record yourself" link
 out of Pulse until its votes are on the ledger. See [the Pulse guide](../../../apps/pulse/CLAUDE.md).
 

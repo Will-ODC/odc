@@ -1,7 +1,7 @@
 ---
 name: odc-code-review
 description: >-
-  Reviews an ODC PR, branch or diff in a fresh context and issues a verdict. Use for “review this PR,” “review the diff,” or the required pre-merge code review. UI review is a separate gate.
+  Reviews a PR, branch, diff or any code in the ODC monorepo in a fresh context that did not write it. Use for “review this,” “review this PR,” “review the diff,” or the required pre-merge code review. UI review is a separate gate.
 ---
 
 # ODC Code Review
@@ -38,20 +38,21 @@ Then findings, each tagged:
   Every `[BLOCKING]` cites file:line and says concretely what to change.
   Max ~10 findings; prioritize. A wall of nits is a failed review.
 
-Route findings through [What gets an issue](../create-issue/SKILL.md#what-gets-an-issue-operator-2026-11-14).
+Fix findings about this PR on its branch before merge. When a finding is
+too large for the PR, file one issue and say why in the PR, per
+[What gets an issue](../create-issue/SKILL.md#what-gets-an-issue-operator-2026-11-14).
 
 ## Scope: which checklist applies
 
 Check first whether the diff is charter-governed.
 
 - **`contracts/`, `services/`, `tools/`** — everything below applies.
-- **Pulse and Poll Agent** — both app pairs are charter-exempt per the
-  [workstream index](../../../memory/INDEX.md#workstreams-different-rules).
-  Apply Boundaries, Security and Quality. Skip Charter red flags. Treat any
-  read or write that violates the
-  [app/core boundary](../odc-service-boundaries/SKILL.md#the-apps-boundary)
-  as blocking. In Pulse, mutable votes without keys, signatures or a hash
-  chain are intentional.
+- **`apps/pulse`, `apps/pulse-web`** — **charter-exempt**
+  (`apps/pulse/CLAUDE.md`, `memory/pulse.md`). Apply Boundaries, Security and
+  Quality. Skip Charter red flags for Pulse, whose votes are deliberately a
+  plain, mutable record with no keys, no signatures and no hash chain.
+  The Pulse-specific blocking rule is **any read or write from `apps/**`
+  into `services/**` or `contracts/**`**.
 
 ## Checklist
 

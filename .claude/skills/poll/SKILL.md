@@ -1,12 +1,17 @@
 ---
 name: poll
 description: >-
-  Runs one-at-a-time operator votes on open Poll Agent backlog questions and records or deduplicates the decisions. Use for /poll or “vote on the Poll Agent design questions.”
+  Runs one-at-a-time operator votes on open Poll Agent backlog questions and records or deduplicates the decisions. Use for /poll, “vote on backlog design questions,” or “vote on the Poll Agent design questions.”
 ---
 
 # Poll — Design Backlog Voting
 
 ## Paramount rule: simple, concise, short, understandable options
+
+Follow [How every question is asked](../odc-orchestration/SKILL.md#how-every-question-is-asked)
+for every question. Only the option count and the chat fallback differ.
+Say what is already decided and where. If a reply is unclear or does not
+arrive, say so and ask again. Never guess.
 
 Every question and every option shown in `/poll` MUST obey these limits:
 
@@ -38,7 +43,7 @@ Every question and every option shown in `/poll` MUST obey these limits:
 
 ## Adding & deduplicating questions
 
-When implementation, testing, or review surfaces a Poll Agent UI, behaviour or product choice:
+Whenever implementation, testing, or review surfaces a new UI, behaviour, or product choice:
 
 1. **Search `memory/poll-agent-questions.md` first** — check both `## Open` and
    `## Decided` by topic slug and underlying intent, not just exact wording.

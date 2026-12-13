@@ -1,7 +1,7 @@
 ---
 name: odc-storage
 description: >-
-  Defines schema, migration, role and grant discipline for charter-governed ODC service databases. Use for “add a migration,” “change table grants,” ORM setup, or an insert-only event table under services/.
+  Defines schema, migration, role and grant discipline for ODC service databases. Use whenever creating or modifying any database schema, migration, table grant or ORM configuration in any service, especially for insert-only event tables.
 ---
 
 # ODC Storage Discipline
@@ -11,6 +11,8 @@ to charter-governed services. For the charter-exempt apps, see the
 [workstream index](../../../memory/INDEX.md#workstreams-different-rules).
 
 ## Two-role pattern (every service with a DB)
+
+Never run ORM auto-migrations with full DDL/DML rights.
 
 - **Migration role**: owns DDL, runs migrations, then is not used at runtime.
 - **Runtime role**: what the service connects as. On event tables it has

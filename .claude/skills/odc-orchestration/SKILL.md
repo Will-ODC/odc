@@ -1,7 +1,7 @@
 ---
 name: odc-orchestration
 description: >-
-  Routes delegated ODC work to Opus, Sonnet or Codex and runs multi-agent work through review and merge. Use for “delegate,” “run agents in parallel,” “which model,” or orchestration goals and usage handoffs. Use /lead to enter the feature-lead workflow.
+  Plans multi-step ODC tasks, decides whether to do work yourself or delegate, and runs multi-agent work through review and merge. Use for “delegate,” “run agents in parallel,” “which model,” operator questions, orchestration goals or usage handoffs. Use /lead to enter the feature-lead workflow.
 ---
 
 # ODC Orchestration
@@ -84,18 +84,20 @@ looks like. Then:
 ## How every question is asked
 
 This covers every question that reaches the operator, from any session: the
-orchestrator, a lead, or a subagent's report passed up. The exception is
-[`/poll`](../poll/SKILL.md), which keeps two to four choices and its chat
-fallback when no popup is available (operator, 2026-12-12: "Keep /poll's rule").
+orchestrator, a lead, or a subagent's report passed up. All rules below apply
+to [`/poll`](../poll/SKILL.md) with the two exceptions stated in the bullets
+(operator, 2026-12-12: "Keep /poll's rule").
 
 - **One question per popup** (`AskUserQuestion`), one at a time; wait for the
   answer before asking the next (operator, 2026-10-21). `AskUserQuestion`
-  depends on the operator's installation and may be missing.
+  depends on the operator's installation and may be missing. If the host has
+  no native popup, `/poll` may ask one compact numbered question in chat.
 - **Short and plain.** One or two sentences of context, then the question.
   Plain words, no jargon, no analogies. Define a term before using it. Name a
   file or PR only when the answer depends on it.
 - **Two or three options,** the recommended one first and marked
   "(Recommended)". Each option says in one line what happens if it is picked.
+  `/poll` may use two to four options.
 - **Say what is already decided,** and where, so the question covers only the
   open part.
 - If an answer is unclear or does not arrive, say so and ask again. Never
@@ -294,10 +296,14 @@ Check it with one command, which prints nothing when the orchestrator may merge:
   — also an APPROVE or APPROVE WITH NITS from a fresh `odc-ui-reviewer` (a senior
   UI and design reviewer that checks the screens in the real browser) on the
   same sha. Start it in a review worktree at the PR head, like `odc-reviewer`, and
-  tell it the worktree's absolute path. First put the main checkout at the PR
-  head and serve it on the one 5173/8080 stack (committed `launch.json`
-  entries); run UI reviews one at a time, and return the stack to `master`
-  afterwards;
+  tell it the worktree's absolute path. For the original UI paths, the same
+  procedure applies. First put the main checkout at the PR head and serve it
+  on the one 5173/8080 stack
+  (committed `launch.json` entries); run UI reviews one at a time, and return
+  the stack to `master` afterwards. For Poll Agent Web, use the
+  [separate Poll Agent review stack](review-setup.md#poll-agent-browser-review)
+  from the PR worktree. A PR touching both sets of paths needs browser coverage
+  on both stacks;
 - every CI check green;
 - no blocking or should-fix finding left open, and no open operator question
   on it. Nits may stay if the report lists them.

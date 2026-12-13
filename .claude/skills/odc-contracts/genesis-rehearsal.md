@@ -1,7 +1,7 @@
 # Genesis rehearsal
 
 1. Build a throwaway chain against the draft contracts (one context).
-2. Export it. Verify it with both the Go and TypeScript verifiers, built
+2. Export it. Verify it with both throwaway verifiers, Go and TypeScript, built
    independently by `odc-verifier-builder` from the drafts ALONE (fresh context
    for each verifier).
 3. Run the tamper matrix — each case must yield INVALID at the right line from

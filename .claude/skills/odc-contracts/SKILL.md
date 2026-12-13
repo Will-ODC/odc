@@ -14,7 +14,8 @@ Follow the [repository rules](../../../CLAUDE.md#non-negotiable-rules-from-the-i
 2. Bump the touched spec's version. Keep old events valid and verifiers compatible with every published version.
 3. Add or extend golden fixtures for the new version.
 4. Never rename or remove fields, alter hashing or reinterpret existing types.
-   Stop and escalate to `odc-architect` if the change needs any of these.
+   If the change needs any of these, stop and escalate to an `odc-architect`
+   planning session for an architecture decision.
 
 ## Spec style
 

@@ -1,7 +1,7 @@
 ---
 name: odc-pipeline
 description: >-
-  Handles ODC branches, PR flow, CI, Git hooks and merge mechanics. Use for “open a PR,” “why is CI red,” “rebase the stack,” “merge this PR,” or before the first commit of a new service.
+  Handles ODC branches, PR flow, CI, Git hooks and merge mechanics. Use when setting up or modifying CI, creating branches or PRs, configuring hooks, preparing a merge, or for questions about pipelines, CI, deployment or automation. Also use for “why is CI red,” “rebase the stack,” and before the first commit of a new service.
 ---
 
 # ODC Pipeline & Branch Discipline
@@ -61,7 +61,9 @@ formatting and the changed unit’s tests.
 
 ## Ticket-shaped workflow
 
-1. **The architect (`odc-architect`) cuts issues** from the plan. Use
+1. **The architect (`odc-architect`) cuts issues** from the plan. Each issue
+   covers one behavior with 3–5 acceptance bullets. If it can't be described
+   that tightly, split it. Use
    [create-issue](../create-issue/SKILL.md) for scope and acceptance criteria.
    Plan dependent issues as an ordered stack up front.
 2. **One issue = one branch = one PR = one session**, on the model
@@ -93,7 +95,7 @@ formatting and the changed unit’s tests.
 - One branch = one reviewable idea. Target diff < 400 lines (WARN); hard ceiling
   1000 (FAIL). `.github/scripts/diff-size.sh` is the one home for the live
   thresholds and the exempt paths, including `apps/pulse/` and
-  `apps/pulse-web/`. Split larger diffs as required by the guard.
+  `apps/pulse-web/`. Bigger? Split it.
 - **Prefer one branch off `master` at a time.** Merge, then branch the next.
   Independent work has no reason to stack, and every stacked level costs a
   rebase once the level below it merges.
@@ -135,7 +137,8 @@ formatting and the changed unit’s tests.
    green CI, recorded verdicts for the current head, and who may merge.
 2. Squash-merge with `gh pr merge <N> --squash --match-head-commit <approved-sha>`.
    Reference the issue or planned step in the message.
-3. Update the workstream’s memory entry on master at merge time, per the
+3. Update the workstream’s memory entry (done / next / blockers) on master at
+   merge time, per the
    [context protocol](../../../CLAUDE.md#context-protocol-read-this-order-every-session)
    and [memory index](../../../memory/INDEX.md#where-new-information-goes--decide-this-before-you-write-it-down).
    For a new workstream, add its index row in the same PR.

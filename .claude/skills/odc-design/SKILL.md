@@ -64,5 +64,5 @@ one screen at a time with feedback between screens.
       current behavior; every view owes loading / empty / error / content
       per [odc-ui](../odc-ui/SKILL.md#every-view-owes-four-states--no-exceptions).
 - [ ] Every screen follows [what a mockup may depict](#what-a-mockup-may-depict)
-      and uses fake data.
+      and contains no real data.
 - [ ] `CANDIDATE_CONTEXT.md` updated if a candidate's standing moved.

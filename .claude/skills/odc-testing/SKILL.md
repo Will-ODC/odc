@@ -1,11 +1,12 @@
 ---
 name: odc-testing
 description: >-
-  Selects required tests for ODC code changes across services, tools and apps. Use when implementing a feature, fixing a bug, refactoring code, planning coverage or diagnosing a flaky test.
+  Selects required tests across ODC services, tools and apps. Use when writing, modifying or reviewing any ODC code, even if the user doesn't mention tests. Also use when planning coverage or diagnosing a flaky test.
 ---
 
 # ODC Testing Requirements
 
+No change merges without the tests this skill requires.
 Apply the pyramid and rules repo-wide, including both charter-exempt app
 workstreams and `@odc/pulse-integration`. Apply the ODC-specific required tests
 only to `services/`.

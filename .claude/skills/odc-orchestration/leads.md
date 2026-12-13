@@ -2,8 +2,8 @@
 
 Decided by the operator 2026-10-08. Use this when an initiative has two or more
 whole features that live in **separate folders** and the operator's direction
-is broad rather than step by step. One feature, or features that share files:
-stay flat and use [the ordinary workflow](SKILL.md).
+is broad rather than step by step. For one feature or features that share
+files, tell the operator, stay flat and use [the ordinary workflow](SKILL.md).
 
 **Three levels.** The **orchestrator** is the session the operator talks to. It
 turns the operator's direction into one goal per lead. A **lead** owns one
@@ -69,8 +69,9 @@ Use [the five standard sections](SKILL.md#writing-a-brief-that-actually-works), 
 4. **Bring it up to date with `origin/master`,** then split it into small PRs.
    The operator allowed a lead to deliver one feature as several PRs at once
    (2026-10-08); that is the one exception to the WIP limit in `odc-pipeline`.
-   Follow the [branch and stack rules](../odc-pipeline/SKILL.md#branch-rules).
-   Push and get CI green.
+   Follow the [branch and stack rules](../odc-pipeline/SKILL.md#branch-rules):
+   an independent PR branches off `master`. Only a PR that needs an unmerged
+   PR stacks on it, two or three deep at most. Push and get CI green.
 5. **Report to the orchestrator and stop,** in a few lines: the PRs
    (`#301 → PR #307`), how they fit together, anything stale it saw, and any
    decision, written as options the way step 1 says.

@@ -1,14 +1,14 @@
 ---
 name: create-issue
 description: >-
-  Drafts or creates bounded GitHub implementation tickets with observable acceptance criteria. Use for /create-issue, “open a ticket,” or “split this feature into issues.”
+  Drafts or creates GitHub implementation tickets and bounded epics with observable acceptance criteria. Use for /create-issue, “open a ticket,” “create an implementation issue or a bounded epic,” or “split this feature into issues.”
 user-invocable: true
 ---
 
 # /create-issue
 
 Turn an authorised feature request into a short ticket one developer can
-implement and a reviewer can verify.
+implement and a reviewer can verify. Use simple words and bullets.
 
 ## What gets an issue (operator, 2026-11-14)
 
@@ -62,6 +62,8 @@ privacy rules, voting thresholds or other policy values on the user's behalf.
 - Reuse existing labels. Do not post implementation essays, conversation
   transcripts, handoff notes or unresolved policy debates as feature tickets.
 - Ordinary defects and improvements to existing behavior are valid tickets.
-- Follow the [app/core boundary](../odc-service-boundaries/SKILL.md#the-apps-boundary).
-  If a Pulse ticket requires ledger or contracts integration, require separate
-  authorisation.
+- Keep Pulse tickets free of ledger or hash-chain contracts integration unless
+  a separately authorised integration exists. For an authorised integration,
+  use the ledger's public HTTP API and keep the
+  [app/core boundary](../odc-service-boundaries/SKILL.md#the-apps-boundary)
+  for source imports and storage.
