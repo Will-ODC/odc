@@ -64,7 +64,10 @@ contribution lock order.
    or deletes just its link. The current server already writes both in one
    transaction. Prototype validation supports a deferred foreign key with
    a nullable helper column and a public-only backfill. Draft the ADR and
-   exercise the upgrade, current writers, fixtures and deletion cascades.
+   verify that PostgreSQL rejects a public ballot committed without its
+   account record and a deletion of that record on its own. Keep anonymous
+   ballots unlinked and preserve valid vote and poll deletion cascades.
+   Exercise the upgrade, current writers and fixtures.
    Use a counts-only preflight and stop for operator investigation if the
    database has unpaired records. Measure lock duration on representative
    data before production scheduling.
