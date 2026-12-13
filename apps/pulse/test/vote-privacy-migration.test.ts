@@ -57,16 +57,16 @@ async function pollOf(pool: Pool, id: string, privacy: string): Promise<void> {
   );
 }
 
+const INSERT_VOTE =
+  "insert into vote (id, poll_id, voter_id, cast_at) values ($1, $2, $3, $4)";
+
 async function vote(
   pool: Pool | PoolClient,
   poll: string,
   voter: string,
 ): Promise<string> {
   const id = randomUUID();
-  await pool.query(
-    "insert into vote (id, poll_id, voter_id, cast_at) values ($1, $2, $3, $4)",
-    [id, poll, voter, AT],
-  );
+  await pool.query(INSERT_VOTE, [id, poll, voter, AT]);
   return id;
 }
 
@@ -271,20 +271,32 @@ test(
 );
 
 test(
-  "023_refuses_to_upgrade_an_orphan_and_applies_after_manual_repair",
+  "023_preflight_sees_an_orphan_committed_while_waiting_for_the_lock",
   options,
   async (t) => {
     const pool = await before(t, "023");
     await pollOf(pool, "pub", "public");
-    const orphan = await vote(pool, "pub", "pv:orphan");
-    await assert.rejects(migrate(pool), (error: Error) => {
-      assert.ok(error.cause instanceof Error);
-      assert.equal(
-        error.cause.message,
-        "public ballot pairing: 1 vote(s) without a link, 0 link(s) without a vote; resolve them before re-running 023",
-      );
-      return true;
-    });
+    const orphan = randomUUID();
+    // Keep the orphan uncommitted until migration 023 queues for the lock.
+    // A preflight that reads before taking the lock misses this ballot.
+    await assert.rejects(
+      atBarrier(
+        pool,
+        INSERT_VOTE,
+        [orphan, "pub", "pv:orphan", AT],
+        1,
+        () => migrate(pool),
+        /lock table vote, public_vote in access exclusive mode/,
+      ),
+      (error: Error) => {
+        assert.ok(error.cause instanceof Error);
+        assert.equal(
+          error.cause.message,
+          "public ballot pairing: 1 vote(s) without a link, 0 link(s) without a vote; resolve them before re-running 023",
+        );
+        return true;
+      },
+    );
     assert.equal(
       await count(
         pool,

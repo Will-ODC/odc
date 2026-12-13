@@ -272,8 +272,10 @@ writes to those tables until it commits.
 
 If either count is positive, stop the upgrade and investigate. The migration
 checks again under lock and aborts on a mismatch. Any data repair requires an
-operator decision. The previous API version can still write against this schema. Keep the
-migration applied if you revert application code.
+operator decision. The previous API code can still write against this
+schema. To revert application code on Railway, use the
+[fix-forward deploy procedure](./DEPLOY.md#deploying-a-release) to deploy
+a new commit that restores that code and keeps migration 023 applied.
 
 ## MCP
 

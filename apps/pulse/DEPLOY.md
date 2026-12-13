@@ -123,6 +123,12 @@ window. The access-exclusive locks on `vote` and `public_vote` block voting
 and ballot, results, vote history and public-vote reads through the backfill,
 index build and constraint validation.
 
+If startup fails with 023 pending, check which versions applied in
+`schema_migrations`. Once 018 is recorded, rerun the count query above.
+Startup logs report the database fault without the exception message.
+A positive count identifies a pairing mismatch for the operator to
+investigate before retrying.
+
 After startup, verify anonymous voting and results. If the deployment has
 an open public-vote test poll, verify cast, list, recast and removal there.
 Otherwise, verify those operations on a seeded rehearsal database. The
