@@ -133,6 +133,11 @@ function foldedAnswer(
   ballot: VotePair[],
   results: PollResults | undefined,
 ) {
+  if (poll.method === "approval" && ballot.length > 1) {
+    const byId = new Map(poll.themes.map((t) => [t.optionId, t.label]));
+    const picks = ballot.flatMap((p) => byId.get(p.optionId) ?? []);
+    if (picks.length) return `You picked ${picks.join(", ")}`;
+  }
   const pick = poll.themes.find((t) => t.optionId === ballot[0]?.optionId);
   if (!pick || poll.method === "ranked" || poll.method === "score") {
     return "Your vote is saved.";
@@ -996,6 +1001,11 @@ export function App() {
               value={answeredCount}
               max={polls.length}
             />
+          )}
+          {activePoll && (
+            <button type="button" onClick={() => setFeedDrawerOpen(true)}>
+              Comments
+            </button>
           )}
           <a
             ref={browseLinkRef}

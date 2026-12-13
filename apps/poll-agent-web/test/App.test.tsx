@@ -169,18 +169,22 @@ describe("Poll Agent Web UI", () => {
 
   it("reveals the vote, skips answered polls on Next, and reopens a folded answer", async () => {
     const next = { ...SAMPLE_POLL, id: "next", prompt: "Next question?" };
+    const multi = { ...next, id: "answered", method: "approval" as const };
     const ballots: unknown[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url === "/api/polls") {
-          return jsonResponse({
-            polls: [SAMPLE_POLL, { ...next, id: "answered" }, next],
-          });
+          return jsonResponse({ polls: [SAMPLE_POLL, multi, next] });
         }
         if (url === "/api/polls/answered/my-vote") {
-          return jsonResponse({ ballot: [{ optionId: "lighting", value: 1 }] });
+          const p = (optionId: string) => ({ optionId, value: 1 });
+          return jsonResponse({ ballot: [p("lighting"), p("dog-park")] });
+        }
+        if (url === "/api/polls/answered/results") {
+          const c = [{ optionId: "lighting", label: "L", count: 3 }];
+          return jsonResponse({ results: { totalVotes: 4, counts: c } });
         }
         if (url === "/api/polls/next/sessions") {
           return jsonResponse({
@@ -325,6 +329,8 @@ describe("Poll Agent Web UI", () => {
     const folded = screen.getByRole("button", {
       name: /Riverside Park Upgrade.*You picked Pickleball courts · 100% agree/,
     });
+    const approval = /You picked Night trail lighting, Fenced dog park$/;
+    expect(screen.getByRole("button", { name: approval })).toBeTruthy();
     await user.click(folded);
     expect(
       within(questionCard()).getByRole("region", { name: "Poll results" }),
@@ -374,10 +380,13 @@ describe("Poll Agent Web UI", () => {
     ).toBeTruthy();
     const header = within(screen.getByRole("banner"));
     expect(header.getByRole("link", { name: "Browse all" })).toBeTruthy();
-    expect(header.queryAllByRole("button")).toEqual([]);
+    const comments = header.getByRole("button", { name: "Comments" });
+    expect(header.getAllByRole("button")).toEqual([comments]);
     expect(
       header.getByRole("img", { name: "0 of 1 polls answered" }),
     ).toBeTruthy();
+    await userEvent.setup().click(comments);
+    expect(screen.getByRole("dialog", { name: "Community feed" })).toBeTruthy();
   });
 
   it("reuses one persistent LL-Lamb iframe across poll switches, and caches the token without sending a message", async () => {
@@ -1331,7 +1340,8 @@ describe("Poll Agent Web UI", () => {
       screen.getByRole("button", { name: /Local Transit Priority/i }),
     );
     await proposeComment();
-    await user.click(screen.getByRole("button", { name: "Comments" }));
+    const feed = screen.getByRole("dialog", { name: "Community feed" });
+    await user.click(within(feed).getByRole("button", { name: "Comments" }));
     expect(
       await screen.findByText("Bus signal priority helps commuters."),
     ).toBeTruthy();
