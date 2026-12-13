@@ -422,8 +422,9 @@ describe("Poll Agent Web UI", () => {
     const header = within(await screen.findByRole("banner"));
     expect(header.getByRole("link", { name: "Browse all" })).toBeTruthy();
     const comments = header.getByRole("button", { name: "Comments" });
-    const askAi = header.getByRole("button", { name: "Ask AI" });
-    expect(header.getAllByRole("button")).toEqual([comments, askAi]);
+    expect(header.queryByRole("button", { name: "Ask AI" })).toBeNull();
+    const askAi = screen.getByRole("button", { name: "Ask AI" });
+    expect(askAi.matches(".drawer-edge-toggle.drawer-edge-right")).toBe(true);
     expect(askAi.getAttribute("aria-expanded")).toBe("false");
     expect(askAi.getAttribute("aria-controls")).toBe("ai-drawer");
     expect(
@@ -431,7 +432,6 @@ describe("Poll Agent Web UI", () => {
     ).toBeTruthy();
 
     await user.click(askAi);
-    expect(askAi.getAttribute("aria-expanded")).toBe("true");
     expect(
       window.sessionStorage.getItem("odc_poll_agent_ai_drawer_open_v1"),
     ).toBe("1");
@@ -441,7 +441,9 @@ describe("Poll Agent Web UI", () => {
 
     // Close Ask AI to return to the header and open Comments.
     await user.click(screen.getByRole("button", { name: "Close" }));
-    expect(askAi.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Ask AI" }),
+    );
     await user.click(comments);
     expect(screen.getByRole("dialog", { name: "Community feed" })).toBeTruthy();
   });
@@ -541,7 +543,7 @@ describe("Poll Agent Web UI", () => {
     const askAi = screen.getByRole("button", { name: "Ask AI" });
     await user.click(askAi);
     await user.keyboard("{Escape}");
-    await user.click(askAi);
+    await user.click(screen.getByRole("button", { name: "Ask AI" }));
     expect(embedMock).toHaveBeenCalledTimes(1);
     await user.keyboard("{Escape}");
     await user.click(await screen.findByRole("link", { name: "Browse all" }));
@@ -1058,7 +1060,11 @@ describe("Poll Agent Web UI", () => {
       await waitFor(() => expect(document.activeElement).toBe(questionCard()));
       const card = questionCard();
       expect(scrolled).toEqual([card]);
-      expect(askAi.getAttribute("aria-expanded")).toBe("false");
+      expect(
+        screen
+          .getByRole("button", { name: "Ask AI" })
+          .getAttribute("aria-expanded"),
+      ).toBe("false");
       expect(ai.queryByText("What are neighbors saying?")).toBeNull();
       const tile = within(card).getByRole("button", {
         name: /^Night trail lighting/,
@@ -1073,7 +1079,7 @@ describe("Poll Agent Web UI", () => {
         await within(card).findByRole("region", { name: "Poll results" }),
       ).toBeTruthy();
       expect(saves).toBe(1);
-      await user.click(askAi);
+      await user.click(screen.getByRole("button", { name: "Ask AI" }));
       const chip = ai.getByRole("button", {
         name: "What are neighbors saying?",
       });
@@ -2111,8 +2117,8 @@ describe("Poll Agent Web UI", () => {
     );
     const user = userEvent.setup();
     const { unmount } = render(<App />);
-    const askAi = await screen.findByRole("button", { name: "Ask AI" });
-    expect(askAi.getAttribute("aria-expanded")).toBe("true");
+    await screen.findByRole("button", { name: "Minimize AI drawer" });
+    expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
     expect(questionCard()).toBeTruthy();
     const aiPanel = document.getElementById("ai-drawer")!;
     expect(within(aiPanel).getByRole("status").textContent).toBe(
@@ -2130,7 +2136,10 @@ describe("Poll Agent Web UI", () => {
     expect(embedMock).toHaveBeenCalledTimes(1);
 
     // Flip docked -> modal with focus outside: focus lands in drawer, embed does not remount.
-    askAi.focus();
+    const commentsBtn = within(screen.getByRole("banner")).getByRole("button", {
+      name: "Comments",
+    });
+    commentsBtn.focus();
     act(() => onMediaChange?.({ matches: false } as MediaQueryListEvent));
     expect(aiPanel.getAttribute("role")).toBe("dialog");
     expect(aiPanel.getAttribute("aria-modal")).toBe("true");
@@ -2146,21 +2155,24 @@ describe("Poll Agent Web UI", () => {
     expect(document.activeElement).toBe(aiClose);
     expect(embedMock).toHaveBeenCalledTimes(1);
 
-    const commentsBtn = screen.getByRole("button", { name: "Comments" });
+    const feedPanel = document.getElementById("community-feed-drawer")!;
+    expect(feedPanel.closest(".drawer-left.is-modal")).toBeTruthy();
+    expect(feedPanel.closest(".is-open")).toBeNull();
     await user.click(commentsBtn);
     expect(screen.getByRole("dialog", { name: "Community feed" })).toBeTruthy();
-    expect(askAi.getAttribute("aria-expanded")).toBe("true");
+    expect(aiPanel.closest(".is-docked.is-open")).toBeTruthy();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
     expect(document.activeElement).toBe(commentsBtn);
     expect(aiPanel.closest("[inert]")).toBeNull();
-    expect(askAi.getAttribute("aria-expanded")).toBe("true");
+    expect(aiPanel.closest(".is-docked.is-open")).toBeTruthy();
 
     await user.click(
       within(aiPanel).getByRole("button", { name: "Minimize AI drawer" }),
     );
-    expect(askAi.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(askAi);
+    const edge = screen.getByRole("button", { name: "Ask AI" });
+    expect(edge.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(edge);
     expect(
       window.sessionStorage.getItem("odc_poll_agent_ai_drawer_open_v1"),
     ).toBe("0");
@@ -2170,5 +2182,76 @@ describe("Poll Agent Web UI", () => {
     expect(remounted.getAttribute("aria-expanded")).toBe("false");
     await user.click(remounted);
     expect(document.activeElement).toBe(document.getElementById("ai-drawer"));
+  });
+
+  it("loads Comments in the default wide desktop drawer and remembers minimizing it", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches:
+        query === "(min-width: 1100px)" || query === "(min-width: 1280px)",
+    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/polls") return jsonResponse({ polls: [SAMPLE_POLL] });
+        if (url.endsWith("/sessions"))
+          return jsonResponse({ session: makeSession() }, 201);
+        if (url === "/api/embed/token") return jsonResponse({ enabled: false });
+        if (url.includes("/comments")) {
+          return jsonResponse({
+            comments: [
+              {
+                id: "c-1",
+                pollId: SAMPLE_POLL.id,
+                authorLabel: "Maya R.",
+                anonymous: false,
+                content: "Add lights along the river path.",
+                endorsements: 0,
+                createdAt: "2026-12-10T01:00:00Z",
+              },
+            ],
+          });
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+    const user = userEvent.setup();
+    const { unmount } = render(<App />);
+    const minimize = await screen.findByRole("button", {
+      name: "Minimize comments drawer",
+    });
+    const panel = document.getElementById("community-feed-drawer")!;
+    expect(panel.closest(".drawer-left.is-docked.is-open")).toBeTruthy();
+    expect(
+      document.querySelector(".layout.ai-docked-open.comments-docked-open"),
+    ).toBeTruthy();
+    expect(
+      await within(panel).findByText("Add lights along the river path."),
+    ).toBeTruthy();
+
+    await user.click(minimize);
+    const edge = screen.getByRole("button", { name: "Comments (1)" });
+    expect(edge.matches(".drawer-edge-toggle.drawer-edge-left")).toBe(true);
+    expect(edge.getAttribute("aria-controls")).toBe(panel.id);
+    expect(edge.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(edge);
+    expect(
+      window.sessionStorage.getItem("odc_poll_agent_feed_drawer_open_v1"),
+    ).toBe("0");
+
+    unmount();
+    render(<App />);
+    const remounted = await screen.findByRole("button", {
+      name: "Comments (1)",
+    });
+    expect(
+      screen.queryByRole("button", { name: "Minimize comments drawer" }),
+    ).toBeNull();
+    await user.click(remounted);
+    expect(
+      screen.getByRole("button", { name: "Minimize comments drawer" }),
+    ).toBeTruthy();
+    expect(document.querySelector(".drawer-edge-left")).toBeNull();
+    expect(document.activeElement).toBe(document.getElementById(panel.id));
   });
 });

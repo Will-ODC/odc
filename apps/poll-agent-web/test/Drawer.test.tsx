@@ -13,6 +13,7 @@ function Harness(p: {
   docked?: boolean;
   initiallyOpen?: boolean;
   closeLabel?: string;
+  side?: "left" | "right";
   refObj?: Ref<HTMLElement>;
 }) {
   const [open, setOpen] = useState(p.initiallyOpen ?? false);
@@ -28,6 +29,7 @@ function Harness(p: {
         onClose={() => setOpen(false)}
         title="Side panel"
         docked={Boolean(p.docked)}
+        {...(p.side ? { side: p.side } : {})}
         {...(p.closeLabel ? { closeLabel: p.closeLabel } : {})}
         {...(p.refObj ? { ref: p.refObj, "aria-label": "Custom panel" } : {})}
       >
@@ -51,9 +53,34 @@ describe("Drawer", () => {
         name: "Minimize AI drawer",
       });
       expect(minimize.getAttribute("title")).toBe("Minimize AI drawer");
+      expect(minimize.querySelector('[aria-hidden="true"]')?.textContent).toBe(
+        "›",
+      );
     } finally {
       input.remove();
     }
+  });
+
+  it("opens on the left and uses a minimize chevron only when docked", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Harness side="left" />);
+    const trigger = screen.getByRole("button", { name: "Toggle" });
+    await user.click(trigger);
+    const panel = screen.getByRole("dialog", { name: "Side panel" });
+    expect(panel.closest(".drawer-left.is-modal.is-open")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Close" }).textContent).toBe("×");
+
+    rerender(
+      <Harness side="left" docked closeLabel="Minimize comments drawer" />,
+    );
+    expect(panel.closest(".drawer-left.is-docked.is-open")).toBeTruthy();
+    const minimize = screen.getByRole("button", {
+      name: "Minimize comments drawer",
+    });
+    expect(minimize.textContent).toBe("‹");
+    await user.click(minimize);
+    expect(panel.closest(".is-open")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("keeps closed children mounted, traps modal focus, forwards ref, and restores focus", async () => {

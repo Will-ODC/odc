@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, type ReactNode, type Ref } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 
 const FOCUSABLE =
@@ -8,10 +15,13 @@ function setInert(el: HTMLElement, on: boolean): void {
   el.toggleAttribute("inert", on);
 }
 
-function restoreFocus(el: HTMLElement | null): void {
-  if (el && el !== document.body && el.isConnected && !el.closest("[inert]")) {
-    el.focus({ preventScroll: true });
-  }
+function canRestoreFocus(el: HTMLElement | null): el is HTMLElement {
+  return Boolean(
+    el &&
+    el !== document.body &&
+    el.isConnected &&
+    !el.closest("[hidden],[inert]"),
+  );
 }
 
 function trapTab(e: KeyboardEvent, box: HTMLElement | null): void {
@@ -40,7 +50,7 @@ export interface DrawerProps {
   open: boolean;
   onClose: () => void;
   closeLabel?: string;
-  side?: "right";
+  side?: "left" | "right";
   title: string;
   id?: string;
   labelledBy?: string;
@@ -48,6 +58,7 @@ export interface DrawerProps {
   docked?: boolean;
   className?: string;
   ref?: Ref<HTMLElement>;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
 }
 
@@ -60,6 +71,7 @@ export function Drawer(props: DrawerProps) {
     title,
     id,
     docked = false,
+    returnFocusRef,
   } = props;
   const autoTitleId = useId();
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -68,13 +80,10 @@ export function Drawer(props: DrawerProps) {
   const wasOpenRef = useRef(open && docked);
   const openRef = useRef(open);
   openRef.current = open;
+  const closeRequestedRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = () => {
-    // The opener is already interactive when the docked panel closes.
-    if (docked && panelRef.current?.contains(document.activeElement)) {
-      restoreFocus(prevFocusRef.current);
-      prevFocusRef.current = null;
-    }
+    closeRequestedRef.current = true;
     onClose();
   };
 
@@ -123,12 +132,22 @@ export function Drawer(props: DrawerProps) {
         document.body.style.overflow = prevOverflow;
         for (const el of inerted) setInert(el, false);
       }
-      if (!openRef.current && (!docked || inPanel())) {
-        restoreFocus(prevFocusRef.current);
+      if (!openRef.current) {
+        const opener = prevFocusRef.current;
+        const target = canRestoreFocus(opener)
+          ? opener
+          : (returnFocusRef?.current ?? null);
+        if (
+          (closeRequestedRef.current || !docked || inPanel()) &&
+          canRestoreFocus(target)
+        ) {
+          target.focus({ preventScroll: true });
+        }
+        closeRequestedRef.current = false;
         prevFocusRef.current = null;
       }
     };
-  }, [open, docked]);
+  }, [open, docked, returnFocusRef]);
 
   const ariaLabel = props["aria-label"];
   const drawer = (
@@ -137,7 +156,8 @@ export function Drawer(props: DrawerProps) {
       className={`drawer-root drawer-${side} ${docked ? "is-docked" : "is-modal"}${open ? " is-open" : ""}`}
       role="presentation"
       onClick={(e) => {
-        if (!docked && open && e.target === e.currentTarget) onClose();
+        if (!docked && open && e.target === e.currentTarget)
+          onCloseRef.current();
       }}
     >
       <aside
@@ -170,7 +190,9 @@ export function Drawer(props: DrawerProps) {
             title={closeLabel}
             onClick={() => onCloseRef.current()}
           >
-            <span aria-hidden="true">×</span>
+            <span aria-hidden="true">
+              {docked ? (side === "left" ? "‹" : "›") : "×"}
+            </span>
           </button>
         </div>
         <div className="drawer-body">{props.children}</div>
