@@ -50,6 +50,7 @@ const FEED_DRAWER_OPEN_KEY = "odc_poll_agent_feed_drawer_open_v1";
 const DESKTOP_DRAWER_MEDIA = "(min-width: 1100px)";
 const LEFT_DRAWER_MEDIA = "(min-width: 1280px)";
 const EMBED_TOKEN_REFRESH_BUFFER_MS = 5 * 60_000;
+const MAX_EMBED_AUTH_RETRIES = 2;
 
 function isEmbedTokenFresh(
   token: EmbedTokenResponse | null | undefined,
@@ -254,10 +255,12 @@ export function App() {
   const [embedInfo, setEmbedInfo] = useState<EmbedTokenResponse | null>(() =>
     readCachedEmbedToken(),
   );
+  const [embedAuthError, setEmbedAuthError] = useState<string | null>(null);
   const [isFirstVisit, setIsFirstVisit] = useState(false);
   const embedInfoRef = useRef<EmbedTokenResponse | null>(embedInfo);
   embedInfoRef.current = embedInfo;
   const embedFetchRef = useRef<Promise<EmbedTokenResponse> | null>(null);
+  const embedAuthRetriesRef = useRef(0);
   const resultsCacheRef = useRef<Map<string, PollResults>>(new Map());
   const commentsCacheRef = useRef<
     Map<
@@ -369,43 +372,93 @@ export function App() {
     [],
   );
 
-  const ensureEmbedToken =
-    useCallback(async (): Promise<EmbedTokenResponse> => {
-      const existing = embedInfoRef.current;
-      if (isEmbedTokenFresh(existing)) {
-        preloadOnStepSdk(existing.appOrigin);
-        return existing;
+  const ensureEmbedToken = useCallback(
+    async (options?: {
+      forceRefresh?: boolean;
+    }): Promise<EmbedTokenResponse> => {
+      const forceRefresh = Boolean(options?.forceRefresh);
+      if (forceRefresh) {
+        clearCachedEmbedToken();
+        embedInfoRef.current = null;
+        setEmbedInfo(null);
+      } else {
+        const existing = embedInfoRef.current;
+        if (isEmbedTokenFresh(existing)) {
+          preloadOnStepSdk(existing.appOrigin);
+          return existing;
+        }
+        const cached = readCachedEmbedToken();
+        if (isEmbedTokenFresh(cached)) {
+          preloadOnStepSdk(cached.appOrigin);
+          embedInfoRef.current = cached;
+          setEmbedInfo(cached);
+          return cached;
+        }
       }
-      const cached = readCachedEmbedToken();
-      if (isEmbedTokenFresh(cached)) {
-        preloadOnStepSdk(cached.appOrigin);
-        embedInfoRef.current = cached;
-        setEmbedInfo(cached);
-        return cached;
-      }
-      if (!embedFetchRef.current) {
-        embedFetchRef.current = fetchEmbedToken()
+      if (forceRefresh || !embedFetchRef.current) {
+        const pending = fetchEmbedToken(
+          forceRefresh ? { refresh: true } : undefined,
+        )
           .then((res) => {
-            embedInfoRef.current = res;
-            setEmbedInfo(res);
-            if (isEmbedTokenFresh(res)) {
-              writeCachedEmbedToken(res);
-              preloadOnStepSdk(res.appOrigin);
+            if (embedFetchRef.current === pending) {
+              embedInfoRef.current = res;
+              setEmbedInfo(res);
+              if (isEmbedTokenFresh(res)) {
+                writeCachedEmbedToken(res);
+                preloadOnStepSdk(res.appOrigin);
+              }
             }
             return res;
           })
           .catch((): EmbedTokenResponse => {
             const fallback: EmbedTokenResponse = { enabled: false };
-            embedInfoRef.current = fallback;
-            setEmbedInfo(fallback);
+            if (embedFetchRef.current === pending) {
+              if (forceRefresh) {
+                embedInfoRef.current = null;
+                setEmbedInfo(null);
+                setEmbedAuthError("Could not reconnect to the AI assistant.");
+              } else {
+                embedInfoRef.current = fallback;
+                setEmbedInfo(fallback);
+              }
+            }
             return fallback;
           })
           .finally(() => {
-            embedFetchRef.current = null;
+            if (embedFetchRef.current === pending) {
+              embedFetchRef.current = null;
+            }
           });
+        embedFetchRef.current = pending;
       }
       return embedFetchRef.current;
-    }, []);
+    },
+    [],
+  );
+
+  const handleEmbedReady = useCallback(() => {
+    embedAuthRetriesRef.current = 0;
+    setEmbedAuthError(null);
+  }, []);
+
+  const handleEmbedAuthError = useCallback(() => {
+    clearCachedEmbedToken();
+    embedInfoRef.current = null;
+    setEmbedInfo(null);
+    if (embedAuthRetriesRef.current < MAX_EMBED_AUTH_RETRIES) {
+      embedAuthRetriesRef.current += 1;
+      setEmbedAuthError(null);
+      void ensureEmbedToken({ forceRefresh: true });
+      return;
+    }
+    setEmbedAuthError("Could not reconnect to the AI assistant.");
+  }, [ensureEmbedToken]);
+
+  const handleRetryEmbed = useCallback(() => {
+    embedAuthRetriesRef.current = 0;
+    setEmbedAuthError(null);
+    void ensureEmbedToken({ forceRefresh: true });
+  }, [ensureEmbedToken]);
 
   const openPollSession = useCallback(
     async (pollId: string, opts?: { firstVisit?: boolean }) => {
@@ -451,7 +504,9 @@ export function App() {
         if (sessionReqRef.current === sessionReqId) {
           setBusy(false);
           // The poll session establishes the voter cookie before the embed token is minted.
-          void ensureEmbedToken();
+          if (embedAuthRetriesRef.current < MAX_EMBED_AUTH_RETRIES) {
+            void ensureEmbedToken();
+          }
         }
       }
     },
@@ -901,6 +956,7 @@ export function App() {
   }
 
   const embedReady = isEmbedTokenFresh(embedInfo);
+  const showBuiltinChat = !embedAuthError && embedInfo !== null && !embedReady;
   const showHome = view === "home";
   const cardContent =
     cards.status === "ready" && cards.cards.pollId === activePollId
@@ -1052,16 +1108,6 @@ export function App() {
               max={polls.length}
             />
           )}
-          {activePoll && (
-            <button
-              type="button"
-              aria-expanded={feedOpen}
-              aria-controls="community-feed-drawer"
-              onClick={feedOpen ? closeFeedDrawer : openFeedDrawer}
-            >
-              Comments
-            </button>
-          )}
           <a
             ref={browseLinkRef}
             href="#browse"
@@ -1185,12 +1231,25 @@ export function App() {
             className="ai-drawer"
           >
             <div className="ai-drawer-body">
-              {embedInfo === null && (
+              {embedAuthError && (
+                <div className="error-banner" role="alert">
+                  <span>{embedAuthError}</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleRetryEmbed}
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+              {!embedAuthError && embedInfo === null && (
                 <div className="embed-loading" role="status">
                   Connecting AI assistant…
                 </div>
               )}
-              {embedReady &&
+              {!embedAuthError &&
+                embedReady &&
                 embedInfo?.embedToken &&
                 embedInfo.appOrigin &&
                 activePoll && (
@@ -1202,12 +1261,8 @@ export function App() {
                     comments={comments}
                     cards={cardContent}
                     isFirstVisit={isFirstVisit}
-                    onAuthError={() => {
-                      clearCachedEmbedToken();
-                      embedInfoRef.current = null;
-                      setEmbedInfo(null);
-                      void ensureEmbedToken();
-                    }}
+                    onReady={handleEmbedReady}
+                    onAuthError={handleEmbedAuthError}
                     onSelectOption={handleSelectTrending}
                     onProposeBallot={handleBridgeProposeBallot}
                     onGetResults={handleGetResults}
@@ -1216,7 +1271,7 @@ export function App() {
                     onAddAndSelectOption={handleBridgeAddAndSelect}
                   />
                 )}
-              {embedInfo !== null && !embedReady && activePoll && (
+              {showBuiltinChat && activePoll && (
                 <div className="builtin-chat-card">
                   <section
                     ref={conversationRef}

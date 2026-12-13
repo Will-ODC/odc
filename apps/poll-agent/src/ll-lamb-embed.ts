@@ -19,6 +19,7 @@ export interface EmbedService {
   mintBridgeToken(input: {
     voterId: string;
     allowedOrigin: string;
+    forceRefresh?: boolean;
   }): Promise<EmbedTokenResult>;
 }
 
@@ -81,32 +82,40 @@ export class LlLambEmbedService implements EmbedService {
   async mintBridgeToken(input: {
     voterId: string;
     allowedOrigin: string;
+    forceRefresh?: boolean;
   }): Promise<EmbedTokenResult> {
     const cacheKey = `${input.voterId}\0${input.allowedOrigin}`;
-    const cached = this.tokenCache.get(cacheKey);
-    if (cached) {
-      if (cached.expiresAtMs - Date.now() > TOKEN_CACHE_REFRESH_BUFFER_MS) {
-        return cached.result;
-      }
+    if (input.forceRefresh) {
       this.tokenCache.delete(cacheKey);
-    }
+    } else {
+      const cached = this.tokenCache.get(cacheKey);
+      if (cached) {
+        if (cached.expiresAtMs - Date.now() > TOKEN_CACHE_REFRESH_BUFFER_MS) {
+          return cached.result;
+        }
+        this.tokenCache.delete(cacheKey);
+      }
 
-    const inFlight = this.tokenPromises.get(cacheKey);
-    if (inFlight) return inFlight;
+      const inFlight = this.tokenPromises.get(cacheKey);
+      if (inFlight) return inFlight;
+    }
 
     const pending = this.fetchBridgeToken(input)
       .then((result) => {
         const expiresAtMs = Date.parse(result.expiresAt);
         if (
           Number.isFinite(expiresAtMs) &&
-          expiresAtMs - Date.now() > TOKEN_CACHE_REFRESH_BUFFER_MS
+          expiresAtMs - Date.now() > TOKEN_CACHE_REFRESH_BUFFER_MS &&
+          this.tokenPromises.get(cacheKey) === pending
         ) {
           this.tokenCache.set(cacheKey, { result, expiresAtMs });
         }
         return result;
       })
       .finally(() => {
-        this.tokenPromises.delete(cacheKey);
+        if (this.tokenPromises.get(cacheKey) === pending) {
+          this.tokenPromises.delete(cacheKey);
+        }
       });
 
     this.tokenPromises.set(cacheKey, pending);

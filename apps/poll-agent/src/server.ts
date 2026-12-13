@@ -171,33 +171,42 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     return { status: "ok", service: "poll-agent" };
   });
 
-  app.post("/api/embed/token", async (req, reply) => {
-    if (!embed) {
-      return { enabled: false };
-    }
-    const rawOrigin =
-      typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
-    const candidateOrigin =
-      rawOrigin ||
-      (allowedEmbedOrigins.values().next().value ?? "http://127.0.0.1:5174");
-    if (!allowedEmbedOrigins.has(candidateOrigin)) {
-      return reply.code(403).send({ error: "Origin not allowed for embed" });
-    }
-    const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
-    try {
-      const minted = await embed.mintBridgeToken({
-        voterId,
-        allowedOrigin: candidateOrigin,
-      });
-      return { enabled: true, ...minted };
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : "unknown error";
-      console.error(`[poll-agent] embed token mint failed: ${detail}`);
-      return reply
-        .code(502)
-        .send({ error: "Could not initialize embedded LL-Lamb chat" });
-    }
-  });
+  app.post<{ Querystring: { refresh?: unknown } }>(
+    "/api/embed/token",
+    async (req, reply) => {
+      if (!embed) {
+        return { enabled: false };
+      }
+      const rawOrigin =
+        typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+      const candidateOrigin =
+        rawOrigin ||
+        (allowedEmbedOrigins.values().next().value ?? "http://127.0.0.1:5174");
+      if (!allowedEmbedOrigins.has(candidateOrigin)) {
+        return reply.code(403).send({ error: "Origin not allowed for embed" });
+      }
+      const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
+      const rawRefresh =
+        typeof req.query.refresh === "string"
+          ? req.query.refresh.trim().toLowerCase()
+          : "";
+      const forceRefresh = rawRefresh === "1" || rawRefresh === "true";
+      try {
+        const minted = await embed.mintBridgeToken({
+          voterId,
+          allowedOrigin: candidateOrigin,
+          ...(forceRefresh ? { forceRefresh: true } : {}),
+        });
+        return { enabled: true, ...minted };
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : "unknown error";
+        console.error(`[poll-agent] embed token mint failed: ${detail}`);
+        return reply
+          .code(502)
+          .send({ error: "Could not initialize embedded LL-Lamb chat" });
+      }
+    },
+  );
 
   app.get("/api/polls", async () => {
     return {

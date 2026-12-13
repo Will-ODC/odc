@@ -146,8 +146,13 @@ export interface EmbedTokenResponse {
   mode?: "bridge";
 }
 
-export function fetchEmbedToken(): Promise<EmbedTokenResponse> {
-  return requestJson("/api/embed/token", { method: "POST" });
+export function fetchEmbedToken(options?: {
+  refresh?: boolean;
+}): Promise<EmbedTokenResponse> {
+  const url = options?.refresh
+    ? "/api/embed/token?refresh=1"
+    : "/api/embed/token";
+  return requestJson(url, { method: "POST" });
 }
 
 export function addPollOption(

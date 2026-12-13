@@ -338,6 +338,131 @@ describe("LL-Lamb Embed Bridge (/api/embed/token)", () => {
     assert.equal(recovered.embedToken, "tok_edge_6");
   });
 
+  it("invalidates cached tokens when forceRefresh is true and via POST /api/embed/token?refresh=1|true", async () => {
+    let childCreates = 0;
+    let tokenMints = 0;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/children")) {
+        childCreates += 1;
+        return new Response(JSON.stringify({ id: `child_${childCreates}` }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/auth/embed-token")) {
+        tokenMints += 1;
+        return new Response(
+          JSON.stringify({
+            embed_token: `tok_ref_${tokenMints}`,
+            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const embed = new LlLambEmbedService({
+      apiKey: "server-secret",
+      baseUrl: "https://ll.lambapi.com",
+      appOrigin: "https://ll-lamb.com",
+      childAllowance: 1.0,
+    });
+
+    // Unit level: forceRefresh bypasses and replaces the cached token while normal calls still hit cache.
+    const u1 = await embed.mintBridgeToken({
+      voterId: "v-unit",
+      allowedOrigin: "http://127.0.0.1:5174",
+    });
+    const u2 = await embed.mintBridgeToken({
+      voterId: "v-unit",
+      allowedOrigin: "http://127.0.0.1:5174",
+    });
+    assert.equal(u1.embedToken, "tok_ref_1");
+    assert.equal(u2.embedToken, "tok_ref_1");
+    assert.equal(tokenMints, 1);
+
+    const u3 = await embed.mintBridgeToken({
+      voterId: "v-unit",
+      allowedOrigin: "http://127.0.0.1:5174",
+      forceRefresh: true,
+    });
+    assert.equal(u3.embedToken, "tok_ref_2");
+    assert.equal(tokenMints, 2);
+
+    const u4 = await embed.mintBridgeToken({
+      voterId: "v-unit",
+      allowedOrigin: "http://127.0.0.1:5174",
+    });
+    assert.equal(u4.embedToken, "tok_ref_2");
+    assert.equal(tokenMints, 2);
+
+    // HTTP level: ?refresh=1 and ?refresh=true bypass cache while plain POST hits cache.
+    const app = buildServer({ embed });
+    try {
+      const first = await app.inject({
+        method: "POST",
+        url: "/api/embed/token",
+        headers: { origin: "http://127.0.0.1:5174" },
+      });
+      assert.equal(first.statusCode, 200);
+      const cookie = String(first.headers["set-cookie"]).split(";")[0] ?? "";
+      assert.equal(
+        (first.json() as { embedToken: string }).embedToken,
+        "tok_ref_3",
+      );
+
+      const cached = await app.inject({
+        method: "POST",
+        url: "/api/embed/token",
+        headers: { origin: "http://127.0.0.1:5174", cookie },
+      });
+      assert.equal(cached.statusCode, 200);
+      assert.equal(
+        (cached.json() as { embedToken: string }).embedToken,
+        "tok_ref_3",
+      );
+
+      const refreshed1 = await app.inject({
+        method: "POST",
+        url: "/api/embed/token?refresh=1",
+        headers: { origin: "http://127.0.0.1:5174", cookie },
+      });
+      assert.equal(refreshed1.statusCode, 200);
+      assert.equal(
+        (refreshed1.json() as { embedToken: string }).embedToken,
+        "tok_ref_4",
+      );
+
+      const refreshedTrue = await app.inject({
+        method: "POST",
+        url: "/api/embed/token?refresh=true",
+        headers: { origin: "http://127.0.0.1:5174", cookie },
+      });
+      assert.equal(refreshedTrue.statusCode, 200);
+      assert.equal(
+        (refreshedTrue.json() as { embedToken: string }).embedToken,
+        "tok_ref_5",
+      );
+
+      const cachedAfterRefresh = await app.inject({
+        method: "POST",
+        url: "/api/embed/token",
+        headers: { origin: "http://127.0.0.1:5174", cookie },
+      });
+      assert.equal(cachedAfterRefresh.statusCode, 200);
+      assert.equal(
+        (cachedAfterRefresh.json() as { embedToken: string }).embedToken,
+        "tok_ref_5",
+      );
+      assert.equal(childCreates, 2);
+      assert.equal(tokenMints, 5);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("returns 502 on upstream embed error and proxies /api/media/:fileId with nosniff + sandbox CSP", async () => {
     globalThis.fetch = (async () =>
       new Response("down", { status: 503 })) as typeof fetch;

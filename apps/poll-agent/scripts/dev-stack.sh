@@ -6,6 +6,13 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$ROOT_DIR"
 
+if [[ -f "${HOME}/.poll-agent.env" && -r "${HOME}/.poll-agent.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "${HOME}/.poll-agent.env"
+  set +a
+fi
+
 API_PORT="${POLL_AGENT_PORT:-8081}"
 WEB_PORT="${POLL_AGENT_WEB_PORT:-5174}"
 
