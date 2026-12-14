@@ -35,7 +35,7 @@ describe("ConversationFeed and comments API client", () => {
         onPostComment={async () => ({ ok: true })}
       />,
     );
-    expect(screen.getByText("Loading conversation…")).toBeTruthy();
+    expect(screen.getByText("Loading comments…")).toBeTruthy();
 
     rerender(
       <ConversationFeed
@@ -61,7 +61,9 @@ describe("ConversationFeed and comments API client", () => {
         onPostComment={async () => ({ ok: true })}
       />,
     );
-    expect(screen.getByText(/No perspectives shared yet/i)).toBeTruthy();
+    expect(
+      screen.getByText("No comments yet — start the conversation."),
+    ).toBeTruthy();
   });
 
   it("renders comments without manual sort controls, supports upvotes, pre-fills agent draft, posts anonymously, and retains draft on error", async () => {
@@ -159,83 +161,47 @@ describe("ConversationFeed and comments API client", () => {
     );
   });
 
-  it("interleaves comments, articles, and other polls below the active poll", async () => {
-    const otherPoll: PollSummary = {
-      id: "transit-priority",
-      title: "Local Transit Priority",
-      prompt: "Which transit upgrade should come first?",
-      category: "governance",
-      optionCount: 2,
-      totalVotes: 9,
-      themes: [],
+  it("counts and lists only comments for this poll in the supplied order", () => {
+    const comment = {
+      id: "c1",
+      pollId: POLL.id,
+      optionId: "lighting",
+      authorLabel: "Maya R.",
+      anonymous: false,
+      content: "Trail lamps help everyone.",
+      endorsements: 5,
+      createdAt: "2026-12-10T01:00:00Z",
     };
-    const onSelectPoll = vi.fn();
-    const onOpenVote = vi.fn();
-    const user = userEvent.setup();
-
     render(
       <ConversationFeed
-        poll={{ ...POLL, totalVotes: 4 }}
-        polls={[{ ...POLL, totalVotes: 4 }, otherPoll]}
-        framing="Goal: collective action"
+        poll={POLL}
         comments={[
+          comment,
           {
-            id: "c1",
-            pollId: "park-upgrade",
-            optionId: "lighting",
-            authorLabel: "Maya R.",
-            anonymous: false,
-            content: "Trail lamps help everyone.",
-            endorsements: 5,
-            createdAt: "2026-12-10T01:00:00Z",
+            ...comment,
+            id: "other",
+            pollId: "transit",
+            content: "Add bus lanes.",
           },
           {
+            ...comment,
             id: "c2",
-            pollId: "park-upgrade",
-            optionId: "dog-park",
-            authorLabel: "Sam K.",
-            anonymous: false,
-            content: "A fenced dog area keeps trails calm.",
-            endorsements: 3,
-            createdAt: "2026-12-10T01:05:00Z",
+            optionId: null,
+            content: "Protect the riverside path.",
           },
         ]}
         loading={false}
-        onSelectPoll={onSelectPoll}
-        onOpenVote={onOpenVote}
         onPostComment={async () => ({ ok: true })}
       />,
     );
 
-    expect(screen.getByText("What should we fund first?")).toBeTruthy();
-    const cards = screen
-      .getAllByRole("listitem")
-      .map((card) => card.textContent);
-    expect(cards.slice(0, 4)).toEqual([
-      expect.stringContaining("Trail lamps help everyone."),
-      expect.stringContaining(
-        "Riverside Park capital budget: what $180k covers",
-      ),
-      expect.stringContaining("A fenced dog area keeps trails calm."),
-      expect.stringContaining("Local Transit Priority"),
-    ]);
-    expect(screen.getByText("Governance")).toBeTruthy();
-    expect(screen.queryByRole("group", { name: "Filter feed" })).toBeNull();
-    expect(screen.queryByText(/^Goal:/)).toBeNull();
-    expect(screen.getByPlaceholderText("Add your perspective…")).toBeTruthy();
-
-    await user.click(screen.getByRole("button", { name: "Vote on this poll" }));
-    expect(onOpenVote).toHaveBeenCalledTimes(1);
-
-    await user.click(
-      screen.getByRole("button", { name: /Local Transit Priority/i }),
-    );
-    expect(onSelectPoll).toHaveBeenCalledWith("transit-priority");
-
-    const readBtns = screen.getAllByRole("button", { name: "Read brief" });
-    await user.click(readBtns[0]!);
+    expect(screen.getByRole("heading", { name: "Comments (2)" })).toBeTruthy();
     expect(
-      screen.getByText(/Solar LED trail lighting along the 1.2 km main loop/i),
-    ).toBeTruthy();
+      screen.getAllByRole("listitem").map((row) => row.textContent),
+    ).toEqual([
+      expect.stringContaining("Trail lamps help everyone."),
+      expect.stringContaining("Protect the riverside path."),
+    ]);
+    expect(screen.getByPlaceholderText("Add your perspective…")).toBeTruthy();
   });
 });

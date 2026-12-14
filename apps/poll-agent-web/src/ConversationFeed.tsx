@@ -1,25 +1,15 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { PollComment, PollSummary } from "./api.js";
-import { getArticlesForPoll, type FeedArticle } from "./feedArticles.js";
-
-type InterleavedItem =
-  | { kind: "comment"; comment: PollComment }
-  | { kind: "article"; article: FeedArticle }
-  | { kind: "poll"; poll: PollSummary };
+import { scrollBehavior } from "./scrollBehavior.js";
 
 export interface ConversationFeedProps {
   poll: PollSummary;
-  polls?: PollSummary[] | undefined;
   comments: PollComment[];
-  /** Legacy metadata passed by App. */
-  framing?: string | undefined;
   loading: boolean;
   error?: string | null | undefined;
   endorsedIds?: ReadonlySet<string> | undefined;
   endorsingIds?: ReadonlySet<string> | undefined;
   onRetry?: (() => void) | undefined;
-  onSelectPoll?: ((pollId: string) => void) | undefined;
-  onOpenVote?: (() => void) | undefined;
   onEndorseComment?: ((commentId: string) => Promise<void> | void) | undefined;
   draftFromAgent?: { content: string; anonymous?: boolean } | null;
   onPostComment: (input: {
@@ -30,35 +20,19 @@ export interface ConversationFeedProps {
   }) => Promise<{ ok: boolean; error?: string }>;
 }
 
-function pollBadgeLabel(category: PollSummary["category"], active: boolean) {
-  if (active) {
-    if (category === "site") return "Active · Site poll";
-    if (category === "governance") return "Active · Governance";
-    return "Active poll";
-  }
-  if (category === "site") return "Site poll";
-  if (category === "governance") return "Governance";
-  return "Poll";
-}
-
 export function ConversationFeed({
   poll,
-  polls = [],
   comments,
   loading,
   error,
   endorsedIds,
   endorsingIds,
   onRetry,
-  onSelectPoll,
-  onOpenVote,
   onEndorseComment,
   draftFromAgent,
   onPostComment,
 }: ConversationFeedProps) {
-  const [expandedArticleId, setExpandedArticleId] = useState<string | null>(
-    null,
-  );
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState("");
   const [anonymous, setAnonymous] = useState(false);
   const [authorLabel, setAuthorLabel] = useState("");
@@ -66,65 +40,23 @@ export function ConversationFeed({
   const [feedback, setFeedback] = useState<string | null>(null);
 
   useEffect(() => {
-    setText("");
-    setFeedback(null);
-    setExpandedArticleId(null);
-  }, [poll.id]);
-
-  useEffect(() => {
-    if (draftFromAgent?.content) {
-      setText(draftFromAgent.content);
-      if (draftFromAgent.anonymous !== undefined) {
-        setAnonymous(draftFromAgent.anonymous);
-      }
-      setFeedback(null);
+    if (!draftFromAgent?.content) return;
+    setText(draftFromAgent.content);
+    if (draftFromAgent.anonymous !== undefined) {
+      setAnonymous(draftFromAgent.anonymous);
     }
+    setFeedback(null);
+    inputRef.current?.focus({ preventScroll: true });
+    inputRef.current?.scrollIntoView?.({
+      behavior: scrollBehavior(),
+      block: "center",
+    });
   }, [draftFromAgent]);
 
-  const optionLabelById = useMemo(
-    () => new Map(poll.themes.map((t) => [t.optionId, t.label])),
-    [poll.themes],
+  const optionLabelById = new Map(
+    poll.themes.map((theme) => [theme.optionId, theme.label]),
   );
-
-  const articles = useMemo(() => getArticlesForPoll(poll.id), [poll.id]);
-
-  const otherPolls = useMemo(
-    () => polls.filter((p) => p.id !== poll.id),
-    [polls, poll.id],
-  );
-
-  const interleaved = useMemo<InterleavedItem[]>(() => {
-    const out: InterleavedItem[] = [];
-    const pollComments = comments.filter(
-      (comment) => comment.pollId === poll.id,
-    );
-    let ci = 0;
-    let ai = 0;
-    let pi = 0;
-    while (
-      ci < pollComments.length ||
-      ai < articles.length ||
-      pi < otherPolls.length
-    ) {
-      if (ci < pollComments.length) {
-        out.push({ kind: "comment", comment: pollComments[ci]! });
-        ci += 1;
-      }
-      if (ai < articles.length) {
-        out.push({ kind: "article", article: articles[ai]! });
-        ai += 1;
-      }
-      if (ci < pollComments.length) {
-        out.push({ kind: "comment", comment: pollComments[ci]! });
-        ci += 1;
-      }
-      if (pi < otherPolls.length) {
-        out.push({ kind: "poll", poll: otherPolls[pi]! });
-        pi += 1;
-      }
-    }
-    return out;
-  }, [comments, articles, otherPolls, poll.id]);
+  const pollComments = comments.filter((comment) => comment.pollId === poll.id);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -154,59 +86,7 @@ export function ConversationFeed({
     }
   }
 
-  function renderActivePollCard() {
-    const votes = poll.totalVotes ?? 0;
-    return (
-      <article className="feed-card feed-poll-card active">
-        <div className="feed-card-meta">
-          <span className="feed-type-badge badge-poll">
-            {pollBadgeLabel(poll.category, true)}
-          </span>
-          <span className="feed-meta-muted">
-            {votes} {votes === 1 ? "vote" : "votes"}
-          </span>
-        </div>
-        <p className="feed-poll-prompt">{poll.prompt}</p>
-        {onOpenVote && (
-          <div className="feed-card-actions">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={onOpenVote}
-            >
-              Vote on this poll
-            </button>
-          </div>
-        )}
-      </article>
-    );
-  }
-
-  function renderOtherPollCard(item: PollSummary) {
-    const votes = item.totalVotes ?? 0;
-    return (
-      <li key={`poll-${item.id}`} className="feed-list-item">
-        <button
-          type="button"
-          className="feed-card feed-poll-card switchable"
-          onClick={() => onSelectPoll?.(item.id)}
-        >
-          <span className="feed-card-meta">
-            <span className="feed-type-badge badge-poll">
-              {pollBadgeLabel(item.category, false)}
-            </span>
-            <span className="feed-meta-muted">
-              {votes} {votes === 1 ? "vote" : "votes"}
-            </span>
-          </span>
-          <span className="feed-card-title">{item.title}</span>
-          <span className="feed-card-snippet">{item.prompt}</span>
-        </button>
-      </li>
-    );
-  }
-
-  function renderCommentCard(c: PollComment) {
+  function renderComment(c: PollComment) {
     const perspective = c.optionId
       ? optionLabelById.get(c.optionId)
       : undefined;
@@ -215,9 +95,10 @@ export function ConversationFeed({
     return (
       <li key={`comment-${c.id}`} className="comment-item">
         <div className="comment-meta">
-          <span className="feed-type-badge badge-comment">Comment</span>
-          <span className="comment-author">{c.authorLabel}</span>
-          {perspective && <span className="comment-tag">{perspective}</span>}
+          <div className="comment-byline">
+            <span className="comment-author">{c.authorLabel}</span>
+            {perspective && <span className="comment-tag">{perspective}</span>}
+          </div>
           {onEndorseComment ? (
             <button
               type="button"
@@ -244,43 +125,16 @@ export function ConversationFeed({
     );
   }
 
-  function renderArticleCard(a: FeedArticle) {
-    const expanded = expandedArticleId === a.id;
-    return (
-      <li key={`article-${a.id}`} className="feed-list-item">
-        <article className="feed-card feed-article-card">
-          <div className="feed-card-meta">
-            <span className="feed-type-badge badge-article">Article</span>
-            <span className="feed-meta-muted">
-              {a.source} · {a.readTime}
-            </span>
-          </div>
-          <h3 className="feed-card-title">{a.title}</h3>
-          <p className="feed-card-snippet">{expanded ? a.body : a.summary}</p>
-          <div className="feed-card-actions">
-            <button
-              type="button"
-              className="ghost-btn btn-sm"
-              aria-expanded={expanded}
-              onClick={() => setExpandedArticleId(expanded ? null : a.id)}
-            >
-              {expanded ? "Show less" : "Read brief"}
-            </button>
-          </div>
-        </article>
-      </li>
-    );
-  }
-
   return (
-    <section
-      className="conversation-section"
-      aria-label="Community conversation"
-    >
-      <div className="conversation-stream">
-        {renderActivePollCard()}
+    <section className="conversation-section" aria-label="Comments">
+      <h2 className="conversation-title">
+        Comments{!loading && !error && ` (${pollComments.length})`}
+      </h2>
+      <div>
         {loading ? (
-          <p className="card-summary">Loading conversation…</p>
+          <p className="conversation-status" role="status">
+            Loading comments…
+          </p>
         ) : error ? (
           <div className="error-banner" role="alert">
             <span>{error}</span>
@@ -294,71 +148,66 @@ export function ConversationFeed({
               </button>
             )}
           </div>
-        ) : !interleaved.some((item) => item.kind === "comment") ? (
-          <p className="card-summary">
-            No perspectives shared yet — start the conversation below.
+        ) : pollComments.length === 0 ? (
+          <p className="conversation-status">
+            No comments yet — start the conversation.
           </p>
         ) : null}
-        {interleaved.length > 0 && (
-          <ul className="comment-list">
-            {interleaved.map((item) =>
-              item.kind === "comment"
-                ? renderCommentCard(item.comment)
-                : item.kind === "article"
-                  ? renderArticleCard(item.article)
-                  : renderOtherPollCard(item.poll),
-            )}
+        {pollComments.length > 0 && (
+          <ul className="comment-list" role="list">
+            {pollComments.map(renderComment)}
           </ul>
         )}
-      </div>
 
-      <form className="comment-form" onSubmit={(e) => void handleSubmit(e)}>
-        <textarea
-          className="comment-input"
-          aria-label="Add your perspective"
-          placeholder="Add your perspective…"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          maxLength={600}
-          rows={2}
-          disabled={submitting}
-        />
-        {feedback && (
-          <p className="comment-error" role="alert">
-            {feedback}
-          </p>
-        )}
-        <div className="comment-controls">
-          <label className="anon-toggle">
-            <input
-              type="checkbox"
-              checked={anonymous}
-              onChange={(e) => setAnonymous(e.target.checked)}
-              disabled={submitting}
-            />
-            <span>Post anonymously</span>
-          </label>
-          {!anonymous && (
-            <input
-              type="text"
-              className="author-input"
-              aria-label="Display name (optional)"
-              placeholder="Name (optional)"
-              value={authorLabel}
-              onChange={(e) => setAuthorLabel(e.target.value)}
-              maxLength={40}
-              disabled={submitting}
-            />
+        <form className="comment-form" onSubmit={(e) => void handleSubmit(e)}>
+          <textarea
+            ref={inputRef}
+            className="comment-input"
+            aria-label="Add your perspective"
+            placeholder="Add your perspective…"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            maxLength={600}
+            rows={2}
+            disabled={submitting}
+          />
+          {feedback && (
+            <p className="comment-error" role="alert">
+              {feedback}
+            </p>
           )}
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={submitting || text.trim().length < 3}
-          >
-            {submitting ? "Posting…" : "Post"}
-          </button>
-        </div>
-      </form>
+          <div className="comment-controls">
+            <label className="anon-toggle">
+              <input
+                type="checkbox"
+                checked={anonymous}
+                onChange={(e) => setAnonymous(e.target.checked)}
+                disabled={submitting}
+              />
+              <span>Post anonymously</span>
+            </label>
+            {!anonymous && (
+              <input
+                type="text"
+                className="author-input"
+                aria-label="Display name (optional)"
+                placeholder="Name (optional)"
+                value={authorLabel}
+                onChange={(e) => setAuthorLabel(e.target.value)}
+                maxLength={40}
+                disabled={submitting}
+              />
+            )}
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={submitting || text.trim().length < 3}
+            >
+              {submitting ? "Posting…" : "Post"}
+            </button>
+          </div>
+        </form>
+      </div>
     </section>
   );
 }

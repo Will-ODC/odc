@@ -46,9 +46,7 @@ import { useMyVote } from "./useMyVote.js";
 const EMBED_TOKEN_CACHE_KEY = "odc_poll_agent_embed_token_v1";
 const SEEN_INTRO_KEY = "odc_poll_agent_seen_intro_v1";
 const AI_DRAWER_OPEN_KEY = "odc_poll_agent_ai_drawer_open_v1";
-const FEED_DRAWER_OPEN_KEY = "odc_poll_agent_feed_drawer_open_v1";
 const DESKTOP_DRAWER_MEDIA = "(min-width: 1100px)";
-const LEFT_DRAWER_MEDIA = "(min-width: 1280px)";
 const EMBED_TOKEN_REFRESH_BUFFER_MS = 5 * 60_000;
 const MAX_EMBED_AUTH_RETRIES = 2;
 
@@ -221,20 +219,13 @@ export function App() {
   const checkedPathRef = useRef(false);
   const cards = useCards(activePollId);
   const isDesktop = useDrawerMedia(DESKTOP_DRAWER_MEDIA);
-  const isWideDesktop = useDrawerMedia(LEFT_DRAWER_MEDIA);
   const isDesktopRef = useRef(isDesktop);
   isDesktopRef.current = isDesktop;
-  const isWideDesktopRef = useRef(isWideDesktop);
-  isWideDesktopRef.current = isWideDesktop;
   const [aiDrawerOpen, setAiDrawerOpen] = useState<boolean>(
     () => isDesktop && readDrawerPreference(AI_DRAWER_OPEN_KEY),
   );
   const aiDrawerRef = useRef<HTMLElement | null>(null);
   const aiEdgeRef = useRef<HTMLButtonElement>(null);
-  const feedEdgeRef = useRef<HTMLButtonElement>(null);
-  const [feedDrawerOpen, setFeedDrawerOpen] = useState(
-    () => isWideDesktop && readDrawerPreference(FEED_DRAWER_OPEN_KEY),
-  );
   const [comments, setComments] = useState<PollComment[]>([]);
   const [endorsedCommentIds, setEndorsedCommentIds] = useState<Set<string>>(
     () => new Set(),
@@ -243,7 +234,6 @@ export function App() {
     () => new Set(),
   );
   const endorsingRef = useRef<Set<string>>(new Set());
-  const [commentFraming, setCommentFraming] = useState<string | undefined>();
   const [commentsLoading, setCommentsLoading] = useState(false);
   const [commentsError, setCommentsError] = useState<string | null>(null);
   const [commentDraftFromAgent, setCommentDraftFromAgent] = useState<{
@@ -271,10 +261,7 @@ export function App() {
   const embedAuthRetriesRef = useRef(0);
   const resultsCacheRef = useRef<Map<string, PollResults>>(new Map());
   const commentsCacheRef = useRef<
-    Map<
-      string,
-      { comments: PollComment[]; framing?: string; endorsedIds: string[] }
-    >
+    Map<string, { comments: PollComment[]; endorsedIds: string[] }>
   >(new Map());
   const initialFirstVisitRef = useRef<boolean | null>(null);
   if (initialFirstVisitRef.current === null) {
@@ -291,24 +278,12 @@ export function App() {
   const [revealReply, setRevealReply] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
 
-  // Close modal drawers so the voter can tap an answer on a Pick one poll
+  // Close the modal drawer so the voter can tap an answer on a Pick one poll
   // or use Confirm on other polls.
   const focusQuestion = useCallback(() => {
-    if (!isWideDesktopRef.current) setFeedDrawerOpen(false);
     if (!isDesktopRef.current) setAiDrawerOpen(false);
     setQuestionFocus((n) => n + 1);
   }, []);
-
-  function openFeedDrawer() {
-    if (!isDesktopRef.current) setAiDrawerOpen(false);
-    setFeedDrawerOpen(true);
-    writeDrawerPreference(FEED_DRAWER_OPEN_KEY, true);
-  }
-
-  function closeFeedDrawer() {
-    setFeedDrawerOpen(false);
-    writeDrawerPreference(FEED_DRAWER_OPEN_KEY, false);
-  }
 
   function openAiDrawer() {
     setAiDrawerOpen(true);
@@ -327,10 +302,11 @@ export function App() {
         sort === "balanced" ? commentsCacheRef.current.get(pollId) : undefined;
       if (cached) {
         setComments(cached.comments);
-        setCommentFraming(cached.framing);
         setEndorsedCommentIds(new Set(cached.endorsedIds));
         setCommentsLoading(false);
       } else {
+        setComments([]);
+        setEndorsedCommentIds(new Set());
         setCommentsLoading(true);
       }
       setCommentsError(null);
@@ -338,12 +314,10 @@ export function App() {
         const res = await fetchComments(pollId, sort);
         if (commentsReqRef.current !== reqId) return;
         setComments(res.comments);
-        setCommentFraming(res.framing);
         setEndorsedCommentIds(new Set(res.endorsedCommentIds ?? []));
         if (sort === "balanced") {
           commentsCacheRef.current.set(pollId, {
             comments: res.comments,
-            framing: res.framing,
             endorsedIds: res.endorsedCommentIds ?? [],
           });
         }
@@ -351,7 +325,7 @@ export function App() {
         if (commentsReqRef.current !== reqId) return;
         if (!cached) setComments([]);
         setCommentsError(
-          err instanceof Error ? err.message : "Could not load conversation.",
+          err instanceof Error ? err.message : "Could not load comments.",
         );
       } finally {
         if (commentsReqRef.current === reqId) {
@@ -512,7 +486,6 @@ export function App() {
       setResults(resultsCacheRef.current.get(pollId) ?? null);
       setDraftBallot(null);
       setSuggestedOption(null);
-      if (!isWideDesktopRef.current) setFeedDrawerOpen(false);
       setCommentDraftFromAgent(null);
       setDraft("");
       setThinking(false);
@@ -630,12 +603,6 @@ export function App() {
   }, [polls, session]);
 
   useEffect(() => {
-    if (!isDesktop && feedDrawerOpen && aiDrawerOpen) {
-      setAiDrawerOpen(false);
-    }
-  }, [isDesktop, feedDrawerOpen, aiDrawerOpen]);
-
-  useEffect(() => {
     // Keep chat scrolling inside the drawer.
     const box = messagesEndRef.current?.parentElement;
     if (!box || typeof box.scrollTo !== "function") return;
@@ -655,8 +622,8 @@ export function App() {
     setRevealReply(false);
   }, [revealReply, thinking]);
 
-  // Browse all opens at the top with focus on its heading; going back
-  // returns focus to the Browse all link.
+  // All polls opens at the top with focus on its heading; going back
+  // returns focus to the All polls link.
   const shownViewRef = useRef(view);
   useEffect(() => {
     if (shownViewRef.current === view) return;
@@ -891,6 +858,7 @@ export function App() {
 
   const handleEndorseComment = async (commentId: string) => {
     if (!activePollId || endorsingRef.current.has(commentId)) return;
+    const sessionReqId = sessionReqRef.current;
     endorsingRef.current.add(commentId);
     setEndorsingCommentIds(new Set(endorsingRef.current));
     try {
@@ -899,6 +867,7 @@ export function App() {
         commentId,
       );
       commentsCacheRef.current.delete(activePollId);
+      if (sessionReqId !== sessionReqRef.current) return;
       setComments((prev) =>
         prev.map((c) => (c.id === comment.id ? comment : c)),
       );
@@ -909,7 +878,11 @@ export function App() {
         return next;
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update upvote.");
+      if (sessionReqId === sessionReqRef.current) {
+        setError(
+          err instanceof Error ? err.message : "Could not update upvote.",
+        );
+      }
     } finally {
       endorsingRef.current.delete(commentId);
       setEndorsingCommentIds(new Set(endorsingRef.current));
@@ -923,11 +896,19 @@ export function App() {
     authorLabel?: string;
   }): Promise<{ ok: boolean; error?: string }> => {
     if (!activePollId) return { ok: false, error: "No active poll" };
+    const sessionReqId = sessionReqRef.current;
     try {
       const { comment } = await postComment(activePollId, input);
       commentsCacheRef.current.delete(activePollId);
-      setComments((prev) => [comment, ...prev]);
-      setCommentDraftFromAgent(null);
+      if (sessionReqId === sessionReqRef.current) {
+        setComments((prev) => [
+          comment,
+          ...prev.filter((c) => c.id !== comment.id),
+        ]);
+        setCommentDraftFromAgent((draft) =>
+          draft === commentDraftFromAgent ? null : draft,
+        );
+      }
       return { ok: true };
     } catch (err) {
       return {
@@ -941,10 +922,12 @@ export function App() {
     sort: CommentSort = "balanced",
   ): Promise<PollComment[] | null> => {
     if (!activePollId) return null;
+    const reqId = commentsReqRef.current;
     try {
       const res = await fetchComments(activePollId, sort);
+      if (commentsReqRef.current !== reqId) return null;
       setComments(res.comments);
-      setCommentFraming(res.framing);
+      setEndorsedCommentIds(new Set(res.endorsedCommentIds ?? []));
       return res.comments;
     } catch {
       return null;
@@ -956,7 +939,7 @@ export function App() {
     anonymous?: boolean;
   }) => {
     setCommentDraftFromAgent(input);
-    openFeedDrawer();
+    if (!isDesktopRef.current) setAiDrawerOpen(false);
     return { ok: true };
   };
 
@@ -1077,17 +1060,10 @@ export function App() {
       (message) => message.content !== activePoll?.prompt,
     ) ?? [];
   const aiAvailable = Boolean(activePoll) && !showHome;
-  const feedOpen = Boolean(activePoll && feedDrawerOpen && !showHome);
-  const aiOpen = aiAvailable && aiDrawerOpen && (isDesktop || !feedOpen);
-  const commentsLabel =
-    !commentsLoading && !commentsError
-      ? `Comments (${comments.length})`
-      : "Comments";
+  const aiOpen = aiAvailable && aiDrawerOpen;
 
   return (
-    <div
-      className={`layout${feedOpen && isWideDesktop ? " comments-docked-open" : ""}${aiOpen && isDesktop ? " ai-docked-open" : ""}`}
-    >
+    <div className={`layout${aiOpen && isDesktop ? " ai-docked-open" : ""}`}>
       {showHome && (
         <main className="home-shell" id="browse">
           <header className="home-header">
@@ -1194,22 +1170,10 @@ export function App() {
               setView("home");
             }}
           >
-            Browse all
+            ← All polls
           </a>
         </div>
       </header>
-      {activePoll && !showHome && !feedOpen && (
-        <button
-          ref={feedEdgeRef}
-          type="button"
-          className="drawer-edge-toggle drawer-edge-left"
-          aria-expanded={false}
-          aria-controls="community-feed-drawer"
-          onClick={openFeedDrawer}
-        >
-          {commentsLabel}
-        </button>
-      )}
       {aiAvailable && !aiOpen && (
         <button
           ref={aiEdgeRef}
@@ -1259,24 +1223,6 @@ export function App() {
           </div>
         )}
 
-        <fieldset disabled={savingVote} className="fieldset-contents">
-          {polls.map((poll) => {
-            const answer = answers.get(poll.id);
-            if (!answer || poll.id === activePollId) return null;
-            return (
-              <FoldedPoll
-                key={poll.id}
-                title={poll.title}
-                answer={foldedAnswer(
-                  poll,
-                  answer,
-                  resultsCacheRef.current.get(poll.id),
-                )}
-                onOpen={() => goToPoll(poll.id, true)}
-              />
-            );
-          })}
-        </fieldset>
         {activePoll && (
           <>
             <PollCard
@@ -1309,8 +1255,39 @@ export function App() {
                 />
               </fieldset>
             )}
+            <ConversationFeed
+              key={`comments-${activePoll.id}`}
+              poll={activePoll}
+              comments={comments}
+              loading={commentsLoading}
+              error={commentsError}
+              endorsedIds={endorsedCommentIds}
+              endorsingIds={endorsingCommentIds}
+              onRetry={() => void loadComments(activePoll.id, "balanced")}
+              onEndorseComment={handleEndorseComment}
+              draftFromAgent={commentDraftFromAgent}
+              onPostComment={handlePostComment}
+            />
           </>
         )}
+        <fieldset disabled={savingVote} className="fieldset-contents">
+          {polls.map((poll) => {
+            const answer = answers.get(poll.id);
+            if (!answer || poll.id === activePollId) return null;
+            return (
+              <FoldedPoll
+                key={poll.id}
+                title={poll.title}
+                answer={foldedAnswer(
+                  poll,
+                  answer,
+                  resultsCacheRef.current.get(poll.id),
+                )}
+                onOpen={() => goToPoll(poll.id, true)}
+              />
+            );
+          })}
+        </fieldset>
         {activePoll && (
           <Drawer
             id="ai-drawer"
@@ -1478,39 +1455,6 @@ export function App() {
                   </form>
                 </div>
               )}
-            </div>
-          </Drawer>
-        )}
-
-        {activePoll && (
-          <Drawer
-            id="community-feed-drawer"
-            open={feedOpen}
-            onClose={closeFeedDrawer}
-            returnFocusRef={feedEdgeRef}
-            side="left"
-            docked={isWideDesktop}
-            closeLabel={isWideDesktop ? "Minimize comments drawer" : "Close"}
-            title="Community feed"
-            className="feed-drawer"
-          >
-            <div className="feed-drawer-body">
-              <ConversationFeed
-                poll={activePoll}
-                polls={polls}
-                comments={comments}
-                framing={commentFraming}
-                loading={commentsLoading}
-                error={commentsError}
-                endorsedIds={endorsedCommentIds}
-                endorsingIds={endorsingCommentIds}
-                onRetry={() => void loadComments(activePoll.id, "balanced")}
-                onSelectPoll={goToPoll}
-                onOpenVote={focusQuestion}
-                onEndorseComment={handleEndorseComment}
-                draftFromAgent={commentDraftFromAgent}
-                onPostComment={handlePostComment}
-              />
             </div>
           </Drawer>
         )}
