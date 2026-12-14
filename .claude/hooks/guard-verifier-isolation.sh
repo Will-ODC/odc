@@ -72,9 +72,11 @@ case "$tool" in
     path=$(printf '%s' "$input" | jq -r '.tool_input.path // empty')
     [ -n "$path" ] || block "$tool with no path searches the whole repository; name an allowed directory."
     check_path "$tool" "$path"
-    case "$(printf '%s' "$input" | jq -r '.tool_input.pattern // empty')" in
-      *..*) [ "$tool" = Glob ] && block "Glob pattern contains '..'." ;;
-    esac
+    if [ "$tool" = Glob ]; then
+      case "$(printf '%s' "$input" | jq -r '.tool_input.pattern // empty')" in
+        *..* | /* | ~*) block "Glob pattern may not contain '..' or start with / or ~." ;;
+      esac
+    fi
     ;;
   Bash)
     cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty')
@@ -87,18 +89,42 @@ case "$tool" in
     # Plan files other than phase-0.md are other tickets' discussion.
     plans=$(printf '%s' "$cmd" | grep -Eo "${start}docs/plans/[^[:space:]'\"]*" | sed -E 's/^[^d]*//' | grep -v '^docs/plans/phase-0\.md$')
     [ -z "$plans" ] || block "plan files other than docs/plans/phase-0.md are other tickets' discussion."
-    search='(^|[;&|[:space:]])(rg|ag|grep[[:space:]]+-[[:alnum:]]*[rR][[:alnum:]]*|find|git[[:space:]]+(grep|log|show|diff|blame))([[:space:]]|$)'
+    # Absolute paths and ~ that survive the strip above point outside the
+    # repository, or at its root.
+    printf '%s' "$cmd" | grep -Eq "(^|[[:space:]=:'\"])(~|/)" &&
+      block "absolute paths and ~ are refused; use repository-relative paths inside the allowed inputs."
+    [ -n "$root" ] && case "$cmd" in *"$root"*) block "the repository root itself is outside the allowed inputs." ;; esac
+    # A `..` path segment (not Go's `./...`).
+    printf '%s' "$cmd" | grep -Eq "(^|[/[:space:]'\"=:])\.\.(/|[[:space:]'\"]|\$)" &&
+      block "'..' is refused in verifier-builder commands."
+    printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])(pushd|popd)([[:space:]]|$)|git[[:space:]]+-C' &&
+      block "pushd, popd and git -C are refused; cd into an allowed directory instead."
+
+    # Git history is repository-wide whatever the cwd: it must carry a `--`
+    # pathspec made only of allowed paths.
+    if printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])git[[:space:]]+(log|show|diff|blame|grep|whatchanged|reflog|cat-file|ls-tree|archive)([[:space:]]|$)'; then
+      spec=$(printf '%s' "$cmd" | sed -nE 's/.*[[:space:]]--[[:space:]]+(.*)$/\1/p' | sed -E 's/(&&|\|\||;|\|).*$//')
+      [ -n "$spec" ] || block "a git history command needs a pathspec: git log -- services/verifier"
+      relcwd=$(relpath "${cwd:-$root}")
+      for p in $spec; do
+        full="$p"
+        [ "$relcwd" = "." ] || full="$relcwd/$p"
+        printf '%s' "${full%/}" | grep -Eq "$allowed_re" ||
+          block "git pathspec '$p' is outside the allowed inputs."
+      done
+    fi
+
+    # Recursive searches: allowed from inside an allowed directory, or when
+    # every path they name is inside one.
+    search='(^|[;&|[:space:]])(rg|ag|ack|find|tree|grep([[:space:]]+[^;&|]*)?[[:space:]]+(-[[:alnum:]]*[rR][[:alnum:]]*|--recursive|--dereference-recursive|-d[[:space:]]*recurse|--directories=recurse))([[:space:]]|$)'
     if printf '%s' "$cmd" | grep -Eq "$search"; then
-      case "$cmd" in
-        *..*) block "a repository search or git history command may not use '..'." ;;
-      esac
-      # Allowed when it names an allowed path, or runs from inside one and
-      # does not cd elsewhere.
-      if ! printf '%s' "$cmd" | grep -Eq "${start}(contracts|services/verifier|tools/verifier-ts)(/|[[:space:]]|$)|docs/charter\.md|docs/plans/phase-0\.md"; then
-        relcwd=$(relpath "${cwd:-$root}")
-        if ! printf '%s' "$relcwd" | grep -Eq "$allowed_re" || printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])cd([[:space:]]|$)'; then
-          block "a repository search or git history command must name an allowed path."
-        fi
+      relcwd=$(relpath "${cwd:-$root}")
+      if ! printf '%s' "$relcwd" | grep -Eq "$allowed_re" || printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])cd([[:space:]]|$)'; then
+        printf '%s' "$cmd" | grep -Eq "${start}(contracts|services/verifier|tools/verifier-ts)(/|[[:space:]]|$)" ||
+          block "a recursive search must name an allowed path or run from inside one."
+        # Any other bare path-like token (., *, a directory) widens the search.
+        printf '%s' "$cmd" | grep -Eq '(^|[[:space:]])(\.|\./?|\*)([[:space:]]|$)' &&
+          block "a recursive search from outside the allowed inputs may not search '.' or '*'."
       fi
     fi
     ;;

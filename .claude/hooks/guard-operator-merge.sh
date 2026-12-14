@@ -2,23 +2,29 @@
 #
 # PreToolUse(Bash) hook: refuse `gh pr merge` on a PR the operator must merge.
 #
-# The operator-merges list lives in one place: the grep in
-# `.claude/skills/odc-orchestration/SKILL.md`, "Merging". This hook reads that
-# regex from master's copy of the skill (falling back to the working tree), so
-# a checkout parked at an old PR head cannot weaken it. It adds the files that
-# wire the hooks, so an agent cannot switch a guard off and merge in one PR.
+# Design: rather than parse every shell form, accept exactly one form, the one
+# odc-orchestration "Merging" prescribes:
+#
+#     gh pr merge <N> --squash --match-head-commit <sha> [--delete-branch]
+#
+# optionally after `cd <dir> &&`, alone in the Bash call. Quoted strings and
+# heredoc bodies are removed first, so the phrase inside a commit message, an
+# echo or a PR body does not count. Any other remaining mention of the merge
+# command is refused with the form to use. For the accepted form, the hook
+# lists the PR's files and refuses when any matches the operator-merges grep.
+#
+# The grep has one home: `.claude/skills/odc-orchestration/SKILL.md`,
+# "Merging". The hook reads master's copy (falling back to the working tree),
+# so a checkout parked at an old PR head cannot weaken it, and adds the files
+# that wire the hooks, so a PR cannot switch a guard off and merge itself.
 #
 # CLAUDE.md and skills are context, not enforcement; a PreToolUse hook is the
 # documented way to block an action whatever the model decides. Hooks from
 # .claude/settings.json also run inside subagents. Codex and Antigravity do not
-# read this file; the written rule still governs them.
+# read this file; the written rule still governs them. Not a sandbox: `gh api`
+# or a script file can still merge.
 #
-# Fails closed: if the PR, its file list or the regex cannot be read, or the
-# PR selector is not plain, the merge is refused with a reason. Exit 2 = block
-# (stderr goes to Claude); exit 0 = not ours, normal permission flow continues.
-#
-# Not a sandbox: `bash -c`, `eval`, a gh alias or `gh api` can still merge.
-# It catches the merge commands an agent writes in ordinary work.
+# Exit 2 = block (stderr goes to Claude); exit 0 = normal permission flow.
 
 set -u
 
@@ -28,79 +34,30 @@ block() {
 }
 
 command -v jq >/dev/null 2>&1 || block "jq is required by this hook and is not installed."
+command -v perl >/dev/null 2>&1 || block "perl is required by this hook and is not installed."
 input=$(cat)
 cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null) ||
   block "could not parse the hook input."
+# Join backslash-continued lines, as the shell does.
+cmd=$(printf '%s' "$cmd" | perl -0777 -pe 's/\\\n//g')
 
-# `gh pr merge` in command position: at the start of a line; after ; & | ( {
-# ! $( or a backtick; or after a shell keyword or wrapper (then, do, xargs,
-# env, sudo, ...) and that wrapper's own plain arguments. VAR=value prefixes
-# and a path before `gh` are allowed. The same words inside quotes, a heredoc
-# body or a commit message do not count.
-kw='(^|[[:space:];&|({!`])'
-lead="(^|[;&|({!\`]|\\\$\\(|${kw}(then|do|else|elif)|${kw}(time|env|command|nohup|sudo|xargs)([[:space:]]+[^[:space:];&|\`\"']+)*)"
-merge_re="${lead}[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*([^[:space:];&|\`\"']*/)?gh[[:space:]]+pr[[:space:]]+merge([[:space:]]|\$)"
+# Cheap exit for the common case: the words never appear at all.
+printf '%s' "$cmd" | grep -Eq 'gh[^[:alnum:]]+pr[^[:alnum:]]+merge' || exit 0
 
-printf '%s\n' "$cmd" | grep -Eq "$merge_re" || exit 0
+# Remove heredoc bodies, then single- and double-quoted strings.
+bare=$(printf '%s' "$cmd" | perl -0777 -pe '
+  s/<<-?[ \t]*(["\x27]?)(\w+)\1[^\n]*\n.*?\n[ \t]*\2[ \t]*(\n|\z)/ HEREDOC\n/gs;
+  s/\x27[^\x27]*\x27/Q/g;
+  s/"(?:\\.|[^"\\])*"/Q/g;
+')
 
-count=$(printf '%s\n' "$cmd" | grep -Eo 'gh[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)' | wc -l | tr -d ' ')
-[ "$count" -eq 1 ] || block "merge one PR per command, and keep the phrase out of the rest of it, so the hook can tell which PR is merged."
-line=$(printf '%s\n' "$cmd" | grep -E "$merge_re")
-case "$line" in
-  *'\') block "the merge command continues on the next line; put it on one line." ;;
-esac
-printf '%s' "$line" | grep -Eq '(^|[[:space:];&|(])xargs([[:space:]]|$)' &&
-  block "merging through xargs hides which PR is merged; merge one PR by number."
+# Any remaining mention, however it is wrapped, counts as a merge.
+printf '%s' "$bare" | grep -Eq '(^|[^[:alnum:]_-])gh[^[:alnum:]]+pr[^[:alnum:]]+merge([^[:alnum:]_-]|$)' || exit 0
 
-# Everything after the first command-position `gh pr merge` on that line, up
-# to the next shell separator.
-rest=$(RE="$merge_re" awk '{ if (match($0, ENVIRON["RE"])) { print substr($0, RSTART + RLENGTH); exit } }' <<<"$line")
-args=$(printf '%s' "$rest" | sed -E 's/(&&|\|\||;|\||\)|[<>]).*$//')
-
-selector=""
-repo=()
-first=$(printf '%s' "$args" | awk '{ print $1 }')
-case "$first" in
-  "" | -*)
-    # No leading selector: only plain flags may follow, or we cannot tell
-    # which PR this is.
-    case "$args" in
-      *[\'\"\$\`]*) block "put the PR number first (gh pr merge <N> ...), so the hook can check the right PR." ;;
-    esac
-    ;;
-  *[\'\"\$\`\*\?]*)
-    block "the PR selector '$first' is not plain; use the PR number."
-    ;;
-  *)
-    selector="$first"
-    ;;
-esac
-
-set -f
-# shellcheck disable=SC2086  # deliberate word splitting of the argument list
-set -- $args
-set +f
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -R | --repo)
-      [ $# -ge 2 ] || block "--repo has no value."
-      repo=(--repo "$2")
-      shift 2
-      ;;
-    --repo=*)
-      repo=(--repo "${1#--repo=}")
-      shift
-      ;;
-    -t | --subject | -b | --body | -F | --body-file | -A | --author-email | --match-head-commit)
-      shift 2
-      ;;
-    -*) shift ;;
-    *)
-      [ -z "$selector" ] && selector="$1"
-      shift
-      ;;
-  esac
-done
+form='^[[:space:]]*(cd[[:space:]]+[^;&|`$()<>]+[[:space:]]*&&[[:space:]]*)?gh[[:space:]]+pr[[:space:]]+merge[[:space:]]+([0-9]+)[[:space:]]+--squash[[:space:]]+--match-head-commit[[:space:]]+[0-9a-f]{7,40}([[:space:]]+--delete-branch)?[[:space:]]*$'
+printf '%s' "$cmd" | grep -Eq "$form" ||
+  block "use exactly: gh pr merge <N> --squash --match-head-commit <sha>, alone in the command (odc-orchestration, \"Merging\"), so the hook can check the PR."
+selector=$(printf '%s' "$cmd" | sed -E 's/.*gh[[:space:]]+pr[[:space:]]+merge[[:space:]]+([0-9]+).*/\1/')
 
 root="${CLAUDE_PROJECT_DIR:-$(printf '%s' "$input" | jq -r '.cwd // empty')}"
 skill_path=".claude/skills/odc-orchestration/SKILL.md"
@@ -114,17 +71,12 @@ regex=$(printf '%s\n' "$skill_text" | grep -o "gh pr diff <N> --name-only | grep
 [ -n "$regex" ] || block "cannot find the operator-merges grep in odc-orchestration \"Merging\"."
 self_re='^\.claude/(settings\.json$|hooks/|agents/odc-verifier-builder\.md$)'
 
-if [ -n "$selector" ]; then
-  files=$(gh pr diff "$selector" --name-only "${repo[@]+"${repo[@]}"}" 2>&1) ||
-    block "could not list the files of PR $selector: $files"
-else
-  files=$(gh pr diff --name-only "${repo[@]+"${repo[@]}"}" 2>&1) ||
-    block "could not list the files of the current branch's PR: $files"
-fi
+files=$(gh pr diff "$selector" --name-only 2>&1) ||
+  block "could not list the files of PR $selector: $files"
 
 hits=$(printf '%s\n' "$files" | grep -E "$regex|$self_re")
 if [ -n "$hits" ]; then
-  block "PR ${selector:-for this branch} touches paths only the operator merges (odc-orchestration, \"Merging\"):
+  block "PR $selector touches paths only the operator merges (odc-orchestration, \"Merging\"):
 $hits
 Report it ready to the operator instead of merging it."
 fi

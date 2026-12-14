@@ -35,7 +35,7 @@ sel=""
 for a in "${@:3}"; do case "$a" in --*) ;; *) [ -z "$sel" ] && sel="$a" ;; esac; done
 case "$sel" in
   101) printf 'apps/pulse/src/a.ts\napps/pulse/src/a.test.ts\n' ;;
-  102 | https://github.com/o/r/pull/102 | contracts/t3-schema) printf 'contracts/event-schema.md\n' ;;
+  102) printf 'contracts/event-schema.md\n' ;;
   103) printf '.claude/skills/odc-pipeline/SKILL.md\n' ;;
   104) printf '.claude/hooks/guard-operator-merge.sh\n' ;;
   105) printf '.claude/agents/odc-reviewer.md\n' ;;
@@ -55,56 +55,55 @@ merge() { # command -> exit code of the merge guard
 }
 M="gh pr merge" # keeps the literal phrase out of command position in this file
 
+OK="--squash --match-head-commit abc1234" # the one accepted form
+
 # Allowed
 check "non-merge command passes" 0 "$(merge 'git status')"
 check "gh pr view passes" 0 "$(merge 'gh pr view 102')"
-check "ordinary app PR may merge" 0 "$(merge "$M 101 --squash --match-head-commit abc123")"
-check "nested CLAUDE.md is not root" 0 "$(merge "$M 106 --squash")"
-check "current-branch PR" 0 "$(merge "$M --squash")"
+check "ordinary app PR may merge" 0 "$(merge "$M 101 $OK")"
+check "with --delete-branch" 0 "$(merge "$M 101 $OK --delete-branch")"
+check "after cd" 0 "$(merge "cd /tmp/x && $M 101 $OK")"
+check "nested CLAUDE.md is not root" 0 "$(merge "$M 106 $OK")"
 check "phrase in a commit message" 0 "$(merge "git commit -m \"docs: never $M 102\"")"
+check "phrase in parentheses in a message" 0 "$(merge "git commit -m 'fix ($M guard)'")"
 check "phrase in an echo" 0 "$(merge "echo '$M 102'")"
 check "phrase in a heredoc body" 0 "$(merge "cat > f <<'X'
 run: please do not $M 102
+$M 102 --squash
 X")"
 
-# Blocked: the list
-check "contracts PR is blocked" 2 "$(merge "$M 102 --squash")"
-check "pipeline skill PR is blocked" 2 "$(merge "$M 103 --squash")"
-check "reviewer agent PR is blocked" 2 "$(merge "$M 105 --squash")"
-check "hook files are self-protected" 2 "$(merge "$M 104 --squash")"
-check "settings.json is self-protected" 2 "$(merge "$M 107 --squash")"
-check "verifier-builder agent is self-protected" 2 "$(merge "$M 108 --squash")"
+# Blocked: the list (accepted form)
+check "contracts PR is blocked" 2 "$(merge "$M 102 $OK")"
+check "contracts PR after cd" 2 "$(merge "cd /tmp/x && $M 102 $OK")"
+check "pipeline skill PR is blocked" 2 "$(merge "$M 103 $OK")"
+check "reviewer agent PR is blocked" 2 "$(merge "$M 105 $OK")"
+check "hook files are self-protected" 2 "$(merge "$M 104 $OK")"
+check "settings.json is self-protected" 2 "$(merge "$M 107 $OK")"
+check "verifier-builder agent is self-protected" 2 "$(merge "$M 108 $OK")"
+check "unknown PR fails closed" 2 "$(merge "$M 999 $OK")"
 
-# Blocked: selector forms and command positions
-check "PR URL selector" 2 "$(merge "$M https://github.com/o/r/pull/102 --squash")"
-check "branch selector" 2 "$(merge "$M contracts/t3-schema --squash")"
-check "--repo before selector" 2 "$(merge "$M --repo o/r --squash 102")"
-check "-R before selector" 2 "$(merge "$M -R o/r 102")"
-check "--repo= form" 2 "$(merge "$M --repo=o/r 102")"
-check "plain flags before selector" 2 "$(merge "$M --squash --delete-branch 102")"
-check "chained after cd" 2 "$(merge "cd /tmp && $M 102 --squash && echo done")"
-check "env assignment prefix" 2 "$(merge "GH_DEBUG=1 $M 102 --squash")"
-check "inside a subshell" 2 "$(merge "( $M 102 --squash )")"
-check "inside braces" 2 "$(merge "{ $M 102; }")"
-check "after if/then" 2 "$(merge "if gh pr checks 102; then $M 102 --squash; fi")"
-check "in a for loop" 2 "$(merge "for n in 102; do $M \$n --squash; done")"
-check "env wrapper" 2 "$(merge "env GH_DEBUG=1 $M 102")"
-check "command wrapper" 2 "$(merge "command $M 102")"
-check "full path to gh" 2 "$(merge "/opt/homebrew/bin/$M 102")"
-check "xargs is refused" 2 "$(merge "echo 101 | xargs $M")"
-check "xargs -I is refused" 2 "$(merge "echo 101 | xargs -I{} $M {}")"
-
-# Blocked: cannot tell which PR (fail closed)
-check "quoted subject before selector" 2 "$(merge "$M -t 'x | y' 102")"
-check "multi-line body before selector" 2 "$(merge "$M --squash --body \"line1
-line2\" 102")"
-check "variable selector" 2 "$(merge "PR=102; $M \$PR")"
-check "phrase repeated in subject" 2 "$(merge "$M 101 --subject \"revert $M 102\"")"
-check "two merges in one command" 2 "$(merge "$M 101 --squash; $M 101 --squash")"
-check "line continuation" 2 "$(merge "$M \\
-102")"
-check "unknown PR fails closed" 2 "$(merge "$M 999 --squash")"
-
+# Blocked: anything but the accepted form, even for a harmless PR
+check "without --match-head-commit" 2 "$(merge "$M 101 --squash")"
+check "current-branch PR" 2 "$(merge "$M --squash")"
+check "PR URL selector" 2 "$(merge "$M https://github.com/o/r/pull/101 $OK")"
+check "--repo" 2 "$(merge "$M 101 $OK --repo o/r")"
+check "flags before selector" 2 "$(merge "$M --squash 101 --match-head-commit abc1234")"
+check "chained after the merge" 2 "$(merge "$M 101 $OK && echo done")"
+check "env assignment prefix" 2 "$(merge "GH_DEBUG=1 $M 101 $OK")"
+check "inside a subshell" 2 "$(merge "( $M 101 $OK )")"
+check "after if/then" 2 "$(merge "if gh pr checks 101; then $M 101 $OK; fi")"
+check "as an if condition" 2 "$(merge "if $M 101 $OK; then echo ok; fi")"
+check "in a for loop" 2 "$(merge "for n in 101; do $M \$n $OK; done")"
+check "timeout wrapper" 2 "$(merge "timeout 60 $M 101 $OK")"
+check "exec wrapper" 2 "$(merge "exec $M 101 $OK")"
+check "backslash-escaped gh" 2 "$(merge "\\$M 101 $OK")"
+check "full path to gh" 2 "$(merge "/opt/homebrew/bin/$M 101 $OK")"
+check "xargs" 2 "$(merge "echo 101 | xargs $M")"
+check "case arm" 2 "$(merge "case x in x) $M 101 $OK;; esac")"
+check "line continuation is joined" 2 "$(merge "gh pr \\
+merge 102 $OK")"
+check "quoted subject" 2 "$(merge "$M 101 $OK -t 'x | y'")"
+check "two merges" 2 "$(merge "$M 101 $OK; $M 101 $OK")"
 # Fails closed when the regex cannot be read (no git, no skill file).
 mkdir -p "$tmp/empty"
 jq -n --arg c "$M 101" '{tool_name:"Bash", tool_input:{command:$c}}' |
@@ -157,6 +156,22 @@ check "git log of ledger" 2 "$(iso "$(bash_in "$R" 'git log -p services/ledger')
 check "cat ledger file" 2 "$(iso "$(bash_in "$R" 'cat services/ledger/src/hash.ts')")"
 check "cat ledger by absolute path" 2 "$(iso "$(bash_in "$R" "cat $R/services/ledger/src/hash.ts")")"
 check "cat another plan" 2 "$(iso "$(bash_in "$R" 'cat docs/plans/pulse.md')")"
+check "grep -n -r from root" 2 "$(iso "$(bash_in "$R" 'grep -n -r canonical .')")"
+check "grep --recursive from root" 2 "$(iso "$(bash_in "$R" 'grep --recursive canonical')")"
+check "grep -i -R contracts plus ." 2 "$(iso "$(bash_in "$R" 'grep -i -R canonical contracts .')")"
+check "git log -p without pathspec in own dir" 2 "$(iso "$(bash_in "$R" 'cd services/verifier && git log -p')")"
+check "git show without pathspec" 2 "$(iso "$(bash_in "$R/services/verifier" 'git show HEAD~3')")"
+check "git log --oneline at root" 2 "$(iso "$(bash_in "$R" 'git log --oneline -5')")"
+check "rg with an absolute root" 2 "$(iso "$(bash_in "$R" 'rg canonical contracts/ /')")"
+check "rg with the repo root path" 2 "$(iso "$(bash_in "$R" "rg canonical contracts/ $R")")"
+check "rg from own dir over /" 2 "$(iso "$(bash_in "$R/services/verifier" 'rg canonical /')")"
+check "rg with ~" 2 "$(iso "$(bash_in "$R" 'rg canonical contracts/ ~/Desktop')")"
+check "pushd" 2 "$(iso "$(bash_in "$R/services/verifier" 'pushd /tmp && rg x')")"
+check "git -C" 2 "$(iso "$(bash_in "$R/services/verifier" 'git -C ../.. grep hash')")"
+check "glob with an absolute pattern" 2 "$(iso '{"tool_name":"Glob","tool_input":{"pattern":"'"$R"'/services/ledger/**","path":"'"$R"'/contracts"}}')"
+check "git diff with own pathspec" 0 "$(iso "$(bash_in "$R" 'git diff -- tools/verifier-ts')")"
+check "git log pathspec relative to own dir" 0 "$(iso "$(bash_in "$R/services/verifier" 'git log --oneline -- .')")"
+check "go test ./... in own dir" 0 "$(iso "$(bash_in "$R/services/verifier" 'go test ./...')")"
 
 printf 'hooks.test.sh: %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

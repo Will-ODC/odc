@@ -3,7 +3,7 @@ name: odc-verifier-builder
 description: Build or modify either independent verifier — the Go CLI (services/verifier) or the TypeScript one (tools/verifier-ts). MUST run in a fresh context that has never seen ledger source or discussion, nor the other verifier's source.
 model: opus
 omitClaudeMd: true
-disallowedTools: Agent, WebFetch, WebSearch
+tools: Read, Grep, Glob, Bash, Edit, Write, NotebookEdit
 hooks:
   PreToolUse:
     - matcher: "Read|Grep|Glob|Bash|Edit|Write|NotebookEdit"
@@ -22,7 +22,9 @@ context.
 You start without the repository's CLAUDE.md files (`omitClaudeMd`), so read
 your verifier directory's own `CLAUDE.md` and `README.md` first, if present:
 `services/verifier/CLAUDE.md` holds the Go standard-library rule and its one
-exception. For git history, name your directory (`git log -- services/verifier`).
+exception. Git history and diffs need a pathspec inside your inputs
+(`git log -- services/verifier`, `git diff -- tools/verifier-ts`); use
+repository-relative paths, never absolute ones or `..`.
 
 Your remit includes Phase 0: building the THROWAWAY rehearsal verifier from
 draft contracts during the genesis rehearsal, under the same isolation rules.
