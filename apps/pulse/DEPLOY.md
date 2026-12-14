@@ -94,6 +94,46 @@ out-of-order migrations. For an upgrade, stop all old API instances before
 starting the new version; do not use a rolling API deployment that overlaps old
 and new code.
 
+### Migration 023 preflight
+
+Before upgrading an existing Pulse database to migration 023, check
+`select version from schema_migrations where version = '018'` in the Pulse
+schema. If 018 has run, use the read-only query below. Both counts must be
+zero. For a database older than 018, run the full upgrade on a representative
+copy first. Migration 018 creates `public_vote`, then 023 checks the counts
+under lock as part of the upgrade. Run the query on that upgraded copy before
+scheduling the production upgrade.
+
+```sql
+select
+  (select count(*) from vote v
+   where v.voter_id like 'pv:%'
+     and not exists (select 1 from public_vote pv where pv.vote_id = v.id)
+  ) as votes_without_link,
+  (select count(*) from public_vote pv
+   where not exists (select 1 from vote v where v.id = pv.vote_id)
+  ) as links_without_vote;
+```
+
+If either count is positive, stop and resolve the discrepancy with the
+operator before proceeding. The migration repeats the check under lock and
+rolls back on a mismatch. Take a backup and time the upgrade on a
+representative copy of the database. Use that timing to schedule a maintenance
+window. The access-exclusive locks on `vote` and `public_vote` block voting
+and ballot, results, vote history and public-vote reads through the backfill,
+index build and constraint validation.
+
+If startup fails with 023 pending, check which versions applied in
+`schema_migrations`. Once 018 is recorded, rerun the count query above.
+Startup logs report the database fault without the exception message.
+A positive count identifies a pairing mismatch for the operator to
+investigate before retrying.
+
+After startup, verify anonymous voting and results. If the deployment has
+an open public-vote test poll, verify cast, list, recast and removal there.
+Otherwise, verify those operations on a seeded rehearsal database. The
+currently served API cannot create a public-vote poll.
+
 ### Sign-in link retention
 
 `pending_claim` rows are deleted when redeemed. An expired, unused row is

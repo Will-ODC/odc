@@ -73,6 +73,7 @@ done
 # One public-vote poll with one named vote, written by SQL: creation still
 # refuses "public" until ADR-0048 step 4b.
 docker exec -i "$db" psql -q -v ON_ERROR_STOP=1 -U pulse -d pulse >/dev/null <<'SQL'
+begin;
 insert into voter (id, community, assurance, claimed_at, proof_emails_opt_in, session_generation)
   values ('smoke-voter', null, 'email', now(), false, 0);
 insert into member_profile (voter_id, public_id, display_name, bio, visible, created_at, updated_at)
@@ -89,6 +90,7 @@ insert into public_vote (vote_id, poll_id, voter_id, vote_privacy, account_id, l
 insert into vote_choice (vote_id, choice_id)
   select '00000000-0000-4000-8000-00000000a001', id from poll_choice
    where poll_id = 'smoke-public' and position = 1;
+commit;
 SQL
 
 # GET through nginx as client $1; prints the status, saves headers and body.

@@ -55,7 +55,9 @@ public" / "Votes are anonymous".
    ```
 
 3. **A public vote is not filed under the browser, and the database holds
-   that.** The ballot cookie is shared by every anonymous vote from that
+   that.**
+   [ADR-0055](0055-pulse-public-ballot-pairing.md) proposes enforcing the
+   matching account record in both directions at commit. The ballot cookie is shared by every anonymous vote from that
    browser, so an account stored beside a cookie-filed row would link the
    account to those anonymous answers in a database copy, which breaks
    ADR-0040. A public vote's `vote.voter_id` is `'pv:'` plus a fresh random

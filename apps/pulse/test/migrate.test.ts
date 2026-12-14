@@ -120,6 +120,7 @@ test("applies_a_fresh_schema", { skip }, async () => {
       "020",
       "021",
       "022",
+      "023",
     ]);
     assert.deepEqual(await tablesIn(pool, schema), TABLES);
   });
@@ -790,6 +791,7 @@ test(
         "vote_pkey",
         "vote_poll_confirmation_key",
         "vote_poll_id_voter_id_key",
+        "vote_public_vote_id_idx",
         "voter_credential_pkey",
         "voter_credential_voter_id_idx",
         "voter_password_pkey",

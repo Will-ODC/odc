@@ -4,9 +4,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { loadMigrations, migrate } from "../src/db/migrate.js";
+import { inTransaction } from "../src/db/transaction.js";
 import { isReservedName } from "../src/profiles/input.js";
+import { atBarrier } from "./support/barrier.js";
 import {
   databaseSkip,
   migratedSchema,
@@ -55,17 +57,21 @@ async function pollOf(pool: Pool, id: string, privacy: string): Promise<void> {
   );
 }
 
-async function vote(pool: Pool, poll: string, voter: string): Promise<string> {
+const INSERT_VOTE =
+  "insert into vote (id, poll_id, voter_id, cast_at) values ($1, $2, $3, $4)";
+
+async function vote(
+  pool: Pool | PoolClient,
+  poll: string,
+  voter: string,
+): Promise<string> {
   const id = randomUUID();
-  await pool.query(
-    "insert into vote (id, poll_id, voter_id, cast_at) values ($1, $2, $3, $4)",
-    [id, poll, voter, AT],
-  );
+  await pool.query(INSERT_VOTE, [id, poll, voter, AT]);
   return id;
 }
 
 async function link(
-  pool: Pool,
+  pool: Pool | PoolClient,
   voteId: string,
   poll: string,
   voter: string,
@@ -76,6 +82,14 @@ async function link(
     "insert into public_vote (vote_id, poll_id, voter_id, vote_privacy, account_id, list_key) values ($1, $2, $3, $4, $5, $6)",
     [voteId, poll, voter, privacy, acct, randomUUID()],
   );
+}
+
+function pairedVote(pool: Pool, poll: string, voter: string, acct: string) {
+  return inTransaction(pool, async (client) => {
+    const id = await vote(client, poll, voter);
+    await link(client, id, poll, voter, acct);
+    return id;
+  });
 }
 
 const count = async (pool: Pool, sql: string, args: unknown[] = []) =>
@@ -97,6 +111,7 @@ test(
       "020",
       "021",
       "022",
+      "023",
     ]);
     assert.deepEqual(
       (await pool.query("select id, vote_privacy from polls")).rows,
@@ -146,6 +161,7 @@ test(
       "020",
       "021",
       "022",
+      "023",
     ]);
     await assert.rejects(
       pool.query("update member_profile set display_name = 'verified voter'"),
@@ -199,9 +215,8 @@ test(
       /public_vote_voter_id_check|public_vote_vote_privacy_check/,
     );
 
-    // A linked row: its voter_id cannot move, nor its poll.
-    const named = await vote(pool, "pub", "pv:ada");
-    await link(pool, named, "pub", "pv:ada", "ada");
+    // A linked row cannot change its identity.
+    const named = await pairedVote(pool, "pub", "pv:ada", "ada");
     await assert.rejects(
       pool.query("update vote set voter_id = 'pv:other' where id = $1", [
         named,
@@ -214,10 +229,16 @@ test(
       ]),
       /filed under a pv:/,
     );
-    // A second row for the same (poll, account).
-    const twice = await vote(pool, "pub", "pv:ada-2");
     await assert.rejects(
-      link(pool, twice, "pub", "pv:ada-2", "ada"),
+      pool.query("update vote set id = $1 where id = $2", [
+        randomUUID(),
+        named,
+      ]),
+      /public_vote_vote_id_poll_id_voter_id_fkey/,
+    );
+    // A second row for the same (poll, account).
+    await assert.rejects(
+      pairedVote(pool, "pub", "pv:ada-2", "ada"),
       /public_vote_poll_id_account_id_key/,
     );
 
@@ -241,14 +262,200 @@ test(
     await account(pool, "ada");
     for (const id of ["pub", "pub2"]) {
       await pollOf(pool, id, "public");
-      const v = await vote(pool, id, `pv:${id}`);
-      await link(pool, v, id, `pv:${id}`, "ada");
+      await pairedVote(pool, id, `pv:${id}`, "ada");
     }
     await pool.query("delete from vote where poll_id = 'pub'");
     await pool.query("delete from polls where id = 'pub2'");
     assert.equal(await count(pool, "select count(*) as n from public_vote"), 0);
   },
 );
+
+test(
+  "023_preflight_sees_an_orphan_committed_while_waiting_for_the_lock",
+  options,
+  async (t) => {
+    const pool = await before(t, "023");
+    await pollOf(pool, "pub", "public");
+    const orphan = randomUUID();
+    // Keep the orphan uncommitted until migration 023 queues for the lock.
+    // A preflight that reads before taking the lock misses this ballot.
+    await assert.rejects(
+      atBarrier(
+        pool,
+        INSERT_VOTE,
+        [orphan, "pub", "pv:orphan", AT],
+        1,
+        () => migrate(pool),
+        /lock table vote, public_vote in access exclusive mode/,
+      ),
+      (error: Error) => {
+        assert.ok(error.cause instanceof Error);
+        assert.equal(
+          error.cause.message,
+          "public ballot pairing: 1 vote(s) without a link, 0 link(s) without a vote; resolve them before re-running 023",
+        );
+        return true;
+      },
+    );
+    assert.equal(
+      await count(
+        pool,
+        "select count(*) as n from schema_migrations where version = '023'",
+      ),
+      0,
+    );
+    assert.equal(
+      await count(
+        pool,
+        "select count(*) as n from information_schema.columns where table_schema = current_schema() and table_name = 'vote' and column_name = 'public_vote_id'",
+      ),
+      0,
+    );
+    assert.equal(
+      await count(pool, "select count(*) as n from vote where id = $1", [
+        orphan,
+      ]),
+      1,
+    );
+
+    await account(pool, "ada");
+    await link(pool, orphan, "pub", "pv:orphan", "ada");
+    assert.deepEqual((await migrate(pool)).applied, ["023"]);
+  },
+);
+
+test("023_backfills_only_existing_public_votes", options, async (t) => {
+  const pool = await before(t, "023");
+  await account(pool, "ada");
+  await pollOf(pool, "pub", "public");
+  await pollOf(pool, "anon", "anonymous");
+  const named = await pairedVote(pool, "pub", "pv:ada", "ada");
+  const cookie = await vote(pool, "anon", "b:browser");
+
+  assert.deepEqual((await migrate(pool)).applied, ["023"]);
+  assert.deepEqual(
+    (await pool.query("select id, public_vote_id from vote order by poll_id"))
+      .rows,
+    [
+      { id: cookie, public_vote_id: null },
+      { id: named, public_vote_id: named },
+    ],
+  );
+});
+
+test(
+  "023_rejects_orphan_creation_and_link_only_removal_at_commit",
+  options,
+  async (t) => {
+    const pool = await migratedSchema(t);
+    await account(pool, "ada");
+    await pollOf(pool, "pub", "public");
+
+    let insertFinished = false;
+    await assert.rejects(
+      inTransaction(pool, async (client) => {
+        await vote(client, "pub", "pv:orphan");
+        insertFinished = true;
+      }),
+      { code: "23503", constraint: "vote_public_vote_id_fkey" },
+    );
+    assert.equal(insertFinished, true);
+    assert.equal(await count(pool, "select count(*) as n from vote"), 0);
+
+    const named = await pairedVote(pool, "pub", "pv:ada", "ada");
+    let deleteFinished = false;
+    await assert.rejects(
+      inTransaction(pool, async (client) => {
+        await client.query("delete from public_vote where vote_id = $1", [
+          named,
+        ]);
+        deleteFinished = true;
+      }),
+      { code: "23503", constraint: "vote_public_vote_id_fkey" },
+    );
+    assert.equal(deleteFinished, true);
+    await assert.rejects(
+      inTransaction(pool, async (client) => {
+        await client.query("truncate public_vote");
+        assert.fail("truncation should fail before commit");
+      }),
+      { code: "0A000" },
+    );
+    assert.equal(
+      await count(
+        pool,
+        "select count(*) as n from public_vote where vote_id = $1",
+        [named],
+      ),
+      1,
+    );
+  },
+);
+
+test(
+  "023_holds_both_pairing_tables_exclusive_before_preflight",
+  options,
+  async (t) => {
+    const pool = await before(t, "023");
+    const result = await atBarrier(
+      pool,
+      "lock table public_vote in access share mode",
+      [],
+      1,
+      () => migrate(pool),
+      /lock table vote, public_vote in access exclusive mode/,
+      async () => {
+        assert.equal(
+          await count(
+            pool,
+            `
+        select count(*) as n
+        from pg_locks held join pg_locks waiting on held.pid = waiting.pid
+        where held.relation = 'vote'::regclass and held.granted
+          and held.mode = 'AccessExclusiveLock'
+          and waiting.relation = 'public_vote'::regclass and not waiting.granted
+          and waiting.mode = 'AccessExclusiveLock'
+      `,
+          ),
+          1,
+        );
+      },
+    );
+    assert.deepEqual(result.applied, ["023"]);
+  },
+);
+
+test("023_checks_direct_writes_to_the_pairing_column", options, async (t) => {
+  const pool = await migratedSchema(t);
+  await account(pool, "ada");
+  await pollOf(pool, "pub", "public");
+  await pollOf(pool, "anon", "anonymous");
+  const named = await pairedVote(pool, "pub", "pv:ada", "ada");
+  const cookie = await vote(pool, "anon", "b:browser");
+
+  for (const [value, id] of [
+    [null, named],
+    [randomUUID(), named],
+    [named, cookie],
+  ]) {
+    await assert.rejects(
+      pool.query("update vote set public_vote_id = $1 where id = $2", [
+        value,
+        id,
+      ]),
+      { code: "23514", constraint: "vote_public_vote_id_check" },
+    );
+  }
+  assert.deepEqual(
+    (
+      await pool.query(
+        "update vote set voter_id = 'b:moved' where id = $1 returning public_vote_id",
+        [cookie],
+      )
+    ).rows,
+    [{ public_vote_id: null }],
+  );
+});
 
 // Migration 019: the reserved name in every spelling that reads the same
 // (ADR-0048 decision 8), held to the same table as `isReservedName`.
@@ -332,6 +539,7 @@ test(
       "020",
       "021",
       "022",
+      "023",
     ]);
   },
 );

@@ -261,6 +261,22 @@ If the API rollout needs to be rolled back, the previous API version can run
 against migration 022. Keep the migration in place so it can enforce the
 invariant and preserve writes accepted after the upgrade.
 
+### Migration 023 upgrades
+
+Migration 023 requires each public ballot and its account link to commit in
+the same transaction. Existing API writers already do this. Follow the
+[count-only preflight and rehearsal](./DEPLOY.md#migration-023-preflight)
+before upgrading. Schedule a maintenance window because the migration holds
+access-exclusive locks on `vote` and `public_vote`, blocking both reads and
+writes to those tables until it commits.
+
+If either count is positive, stop the upgrade and investigate. The migration
+checks again under lock and aborts on a mismatch. Any data repair requires an
+operator decision. The previous API code can still write against this
+schema. To revert application code on Railway, use the
+[fix-forward deploy procedure](./DEPLOY.md#deploying-a-release) to deploy
+a new commit that restores that code and keeps migration 023 applied.
+
 ## MCP
 
 `POST /api/mcp` offers three read-only tools: `get_poll`, `get_results` and
