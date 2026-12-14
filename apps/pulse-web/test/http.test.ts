@@ -833,3 +833,64 @@ describe("password authentication", () => {
     });
   });
 });
+
+describe("password management", () => {
+  it("asks for a reset link with the selected community", async () => {
+    const calls = stubFetch({ body: '{"status":"sent"}' });
+    await new HttpPulseApi().requestLink(
+      "sam@example.org",
+      false,
+      "residents",
+      "reset",
+    );
+    expect(calls[0]?.url).toBe("/api/sign-in");
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      email: "sam@example.org",
+      proofEmailsOptIn: false,
+      community: "residents",
+      intent: "reset",
+    });
+  });
+
+  it("reads password presence and owner from the signed-in envelope", async () => {
+    const voter = { id: "v1", email: "sam@example.org", community: null };
+    stubFetch({
+      body: JSON.stringify({ voter, hasPassword: true, owner: true }),
+    });
+    expect(await new HttpPulseApi().account()).toEqual({
+      ...voter,
+      hasPassword: true,
+      owner: true,
+    });
+    expect(await new HttpPulseApi().me()).toEqual(voter);
+  });
+
+  it("saves a password with its spaces intact and removes it with no body", async () => {
+    const save = stubFetch({ body: '{"status":"saved"}' });
+    await new HttpPulseApi().savePassword(" green maple ");
+    expect(save[0]?.url).toBe("/api/me/password");
+    expect(save[0]?.init.method).toBe("POST");
+    expect(save[0]?.init.body).toBe('{"password":" green maple "}');
+
+    const remove = stubFetch({ body: '{"status":"removed"}' });
+    await new HttpPulseApi().removePassword();
+    expect(remove[0]?.url).toBe("/api/me/password/remove");
+    expect(remove[0]?.init.method).toBe("POST");
+    expect(remove[0]?.init.body).toBeUndefined();
+  });
+
+  it("rejects an unexpected successful response and preserves refusal codes", async () => {
+    stubFetch({ body: '{"status":"wrong"}' });
+    await expect(
+      new HttpPulseApi().savePassword("green maple"),
+    ).rejects.toBeInstanceOf(ApiError);
+    stubFetch({
+      status: 403,
+      body: '{"error":"reauth_required","message":"Sign in again."}',
+    });
+    await expect(new HttpPulseApi().removePassword()).rejects.toMatchObject({
+      code: "reauth_required",
+      status: 403,
+    });
+  });
+});

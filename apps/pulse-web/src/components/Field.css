@@ -51,6 +51,12 @@
   color: var(--red);
 }
 
+.field__problem--with-icon {
+  display: flex;
+  align-items: baseline;
+  gap: var(--step);
+}
+
 @media (max-width: 699px) {
   .field__control {
     min-height: calc(var(--touch) + var(--step) / 2);

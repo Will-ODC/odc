@@ -113,6 +113,8 @@ export function stubApi(over: Partial<PulseApi> = {}): PulseApi {
         related: [],
       } satisfies SuggestResult),
     requestLink: unused("requestLink"),
+    savePassword: unused("savePassword"),
+    removePassword: unused("removePassword"),
     signInProviders: async () => ({ password: false }),
     signInWithPassword: unused("signInWithPassword"),
     signUp: unused("signUp"),
@@ -120,6 +122,7 @@ export function stubApi(over: Partial<PulseApi> = {}): PulseApi {
     redeem: unused("redeem"),
     // Nobody signed in: what the server says to a browser with no session.
     me: () => Promise.resolve(null),
+    account: async () => null,
     signOut: unused("signOut"),
     myBallot: () => Promise.resolve(null),
     results: unused("results"),

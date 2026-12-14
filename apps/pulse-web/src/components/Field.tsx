@@ -7,6 +7,7 @@ export function Field({
   label,
   hint,
   problem,
+  problemIcon,
   announceProblem = false,
   className,
   children,
@@ -15,6 +16,7 @@ export function Field({
   label: string;
   hint?: string;
   problem: string | undefined;
+  problemIcon?: ReactNode;
   announceProblem?: boolean;
   className?: string;
   children: (described: { "aria-describedby"?: string }) => ReactNode;
@@ -36,11 +38,16 @@ export function Field({
       {children(ids.length ? { "aria-describedby": ids.join(" ") } : {})}
       {problem ? (
         <p
-          className="field__problem"
+          className={
+            problemIcon
+              ? "field__problem field__problem--with-icon"
+              : "field__problem"
+          }
           id={`${id}-problem`}
           {...(announceProblem ? { role: "alert" as const } : {})}
         >
-          {problem}
+          {problemIcon}
+          {problemIcon ? <span>{problem}</span> : problem}
         </p>
       ) : null}
     </div>

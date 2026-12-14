@@ -89,7 +89,7 @@ it("puts the notice beside a return-to-this-poll sign-in link for a signed-out v
     />,
   );
   const signIn = await screen.findByRole("link", {
-    name: "Sign in with email to vote",
+    name: "Sign in to vote",
     description: /^Votes are public/,
   });
   expect(signIn.getAttribute("href")).toBe("/sign-in?poll=public-demo");
@@ -332,9 +332,7 @@ it("keeps voting actions blank during the session check and offers a keyboard re
   await screen.findByText("Votes are public.");
   const expectNoAction = () => {
     expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
-    expect(
-      screen.queryByRole("link", { name: "Sign in with email to vote" }),
-    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "Sign in to vote" })).toBeNull();
   };
   const failure = "We couldn't check whether you're signed in.";
   expectNoAction();
@@ -346,7 +344,7 @@ it("keeps voting actions blank during the session check and offers a keyboard re
   me.mockResolvedValue(null);
   screen.getByRole("button", { name: "Try again" }).focus();
   await userEvent.setup().keyboard("{Enter}");
-  await screen.findByRole("link", { name: "Sign in with email to vote" });
+  await screen.findByRole("link", { name: "Sign in to vote" });
   expect(screen.queryByText(failure)).toBeNull();
 });
 
@@ -368,7 +366,7 @@ async function focusSessionRetry() {
 // Signed in, the card hands focus to nothing of its own: the question's
 // heading (the page's usual arrival focus target) is what ends up focused.
 it.each([
-  ["signed out", null, { role: "link", name: "Sign in with email to vote" }],
+  ["signed out", null, { role: "link", name: "Sign in to vote" }],
   [
     "signed in",
     session,
@@ -426,7 +424,7 @@ it("leaves focus alone when it moved elsewhere before the session check finished
   heading.focus();
   expect(document.activeElement).toBe(heading);
   await act(async () => resolve(null));
-  await screen.findByRole("link", { name: "Sign in with email to vote" });
+  await screen.findByRole("link", { name: "Sign in to vote" });
   expect(document.activeElement).toBe(heading);
 });
 
@@ -444,7 +442,7 @@ it.each(["anonymous", "public"] as const)(
     fireEvent(window, new StorageEvent("storage", { key: SIGNED_OUT_KEY }));
 
     if (votePrivacy === "public") {
-      await screen.findByRole("link", { name: "Sign in with email to vote" });
+      await screen.findByRole("link", { name: "Sign in to vote" });
       expect(window.location.search).toBe(`?poll=${current.id}`);
     } else {
       await screen.findByLabelText("Your email");
@@ -476,7 +474,7 @@ it("restores the ballot and reloads My votes when sign-in arrives from another t
     results: async () => tally,
   });
   render(<Conversation api={api} pollId={question.id} />);
-  await screen.findByRole("link", { name: "Sign in with email to vote" });
+  await screen.findByRole("link", { name: "Sign in to vote" });
   me.mockResolvedValue(session);
   myBallot.mockResolvedValue([1]);
   myVotes.mockResolvedValue({
