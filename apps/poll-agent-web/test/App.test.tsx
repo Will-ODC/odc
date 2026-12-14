@@ -165,7 +165,7 @@ describe("Poll Agent Web UI", () => {
     expect(
       await screen.findByRole("region", { name: SAMPLE_POLL.prompt }),
     ).toBeTruthy();
-    await user.click(screen.getByRole("link", { name: "Browse all" }));
+    await user.click(screen.getByRole("link", { name: "← All polls" }));
     expect(screen.getByLabelText("Search open polls")).toBeTruthy();
   });
 
@@ -213,6 +213,8 @@ describe("Poll Agent Web UI", () => {
       "fetch",
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        if (url.endsWith("/comments?sort=balanced"))
+          return jsonResponse({ comments: [] });
         if (url === "/api/polls") {
           return jsonResponse({
             polls: [{ ...SAMPLE_POLL, method: "approval" }],
@@ -277,6 +279,8 @@ describe("Poll Agent Web UI", () => {
       const fetchMock = vi.fn(
         async (input: RequestInfo | URL, init?: RequestInit) => {
           const url = String(input);
+          if (url.endsWith("/comments?sort=balanced"))
+            return jsonResponse({ comments: [] });
           if (url === "/api/polls")
             return jsonResponse({
               polls: [{ ...SAMPLE_POLL, method: "approval" }],
@@ -351,6 +355,8 @@ describe("Poll Agent Web UI", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        if (url.endsWith("/comments?sort=balanced"))
+          return jsonResponse({ comments: [] });
         if (url === "/api/polls") {
           return jsonResponse({ polls: [SAMPLE_POLL, multi, next] });
         }
@@ -532,10 +538,14 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       await screen.findByRole("button", { name: /^Next poll · 3 of 3/ }),
     );
-    expect(screen.getByRole("region", { name: next.prompt })).toBeTruthy();
+    const activeCard = screen.getByRole("region", { name: next.prompt });
     const folded = screen.getByRole("button", {
       name: /Riverside Park Upgrade.*You picked Pickleball courts · 100% agree.*Change$/,
     });
+    expect(
+      folded.compareDocumentPosition(activeCard) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(within(folded).getByText("Change")).toBeTruthy();
     const approval =
       /You picked Night trail lighting, Fenced dog park, Change$/;
@@ -554,7 +564,7 @@ describe("Poll Agent Web UI", () => {
       name: /^Next poll · 3 of 3/,
     });
     const foldedButton = screen.getByRole("button", { name: approval });
-    const browseWhileSaving = screen.getByRole("link", { name: "Browse all" });
+    const browseWhileSaving = screen.getByRole("link", { name: "← All polls" });
     expect(nextButton.matches(":disabled")).toBe(true);
     expect(foldedButton.matches(":disabled")).toBe(true);
     expect(browseWhileSaving.getAttribute("aria-disabled")).toBe("true");
@@ -575,8 +585,8 @@ describe("Poll Agent Web UI", () => {
     expect(parkSessions).toBe(3);
     expect(ballots[1]).toEqual({ pairs: [{ optionId: "lighting", value: 1 }] });
 
-    // Browse all focuses the list heading; Back to poll returns focus.
-    const browse = screen.getByRole("link", { name: "Browse all" });
+    // ← All polls focuses the list heading; Back to poll returns focus.
+    const browse = screen.getByRole("link", { name: "← All polls" });
     await user.click(browse);
     expect(window.scrollTo).toHaveBeenCalledWith({ top: 0 });
     const heading = screen.getByRole("heading", { name: "Poll Agent" });
@@ -618,11 +628,11 @@ describe("Poll Agent Web UI", () => {
     render(<App />);
 
     const header = within(await screen.findByRole("banner"));
-    expect(header.getByRole("link", { name: "Browse all" })).toBeTruthy();
+    expect(header.getByRole("link", { name: "← All polls" })).toBeTruthy();
     expect(header.queryByRole("button", { name: "Ask AI" })).toBeNull();
     expect(header.queryByRole("button", { name: /Comments/ })).toBeNull();
-    const comments = screen.getByRole("button", { name: /^Comments/ });
-    expect(comments.matches(".drawer-edge-toggle.drawer-edge-left")).toBe(true);
+    expect(screen.getByRole("heading", { name: /^Comments/ })).toBeTruthy();
+    expect(document.querySelector(".drawer-edge-left")).toBeNull();
     const askAi = screen.getByRole("button", { name: "Ask AI" });
     expect(askAi.matches(".drawer-edge-toggle.drawer-edge-right")).toBe(true);
     expect(askAi.getAttribute("aria-expanded")).toBe("false");
@@ -639,13 +649,10 @@ describe("Poll Agent Web UI", () => {
       await screen.findByRole("region", { name: "LL-Lamb embedded poll chat" }),
     ).toBeTruthy();
 
-    // Close Ask AI to return to the edge tab and open Comments via the left edge tab.
     await user.click(screen.getByRole("button", { name: "Close" }));
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Ask AI" }),
     );
-    await user.click(comments);
-    expect(screen.getByRole("dialog", { name: "Community feed" })).toBeTruthy();
   });
 
   it("reuses one persistent LL-Lamb iframe across poll switches and preloads each poll with the cached token", async () => {
@@ -746,7 +753,7 @@ describe("Poll Agent Web UI", () => {
     await user.click(screen.getByRole("button", { name: "Ask AI" }));
     expect(embedMock).toHaveBeenCalledTimes(1);
     await user.keyboard("{Escape}");
-    await user.click(await screen.findByRole("link", { name: "Browse all" }));
+    await user.click(await screen.findByRole("link", { name: "← All polls" }));
     await user.click(
       screen.getByRole("button", { name: /Local Transit Priority/i }),
     );
@@ -1015,7 +1022,7 @@ describe("Poll Agent Web UI", () => {
     expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
   });
 
-  it("shows the flat community feed and keeps anonymous drafts after moderation errors", async () => {
+  it("focuses an AI draft in the inline thread and keeps anonymous drafts after moderation errors", async () => {
     const proposeComment = installCommentProposal();
     let lastSort = "";
     let postAttempt = 0;
@@ -1102,14 +1109,30 @@ describe("Poll Agent Web UI", () => {
 
     const user = userEvent.setup();
     render(<App />);
-    await proposeComment();
-    const drawer = screen.getByRole("dialog", { name: "Community feed" });
-    expect(drawer.getAttribute("aria-modal")).toBe("true");
-    expect(drawer.contains(document.activeElement)).toBe(true);
+    const thread = within(
+      await screen.findByRole("region", { name: "Comments" }),
+    );
     expect(
-      await screen.findByText("Solar LEDs help everyone after dusk."),
+      await thread.findByText("Solar LEDs help everyone after dusk."),
     ).toBeTruthy();
     expect(lastSort).toBe("balanced");
+    expect(thread.getByRole("heading", { name: "Comments (1)" })).toBeTruthy();
+
+    const input = thread.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Add your perspective",
+    });
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    await user.click(screen.getByRole("button", { name: "Ask AI" }));
+    expect(screen.getByRole("dialog", { name: "Ask AI" })).toBeTruthy();
+    await proposeComment();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("A draft comment");
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      behavior: "smooth",
+      block: "center",
+    });
 
     // Upvote comment via endorse endpoint.
     const upvoteBtn = screen.getByRole("button", {
@@ -1121,7 +1144,6 @@ describe("Poll Agent Web UI", () => {
     );
     expect(upvoteBtn.textContent).toContain("6");
 
-    const input = screen.getByLabelText("Add your perspective");
     await user.clear(input);
     await user.type(input, "Blocked draft text");
     await user.click(screen.getByLabelText("Post anonymously"));
@@ -1135,33 +1157,7 @@ describe("Poll Agent Web UI", () => {
     await user.click(screen.getByRole("button", { name: "Post" }));
     expect(await screen.findByText("Anonymous")).toBeTruthy();
 
-    // Pressing Escape dismisses the comment review.
-    await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
-
-    // Reopen and dismiss via Close button, then via backdrop click.
-    await proposeComment();
-    const reopened = screen.getByRole("dialog", { name: "Community feed" });
-    await user.click(within(reopened).getByRole("button", { name: "Close" }));
-    expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
-
-    await proposeComment();
-    const backdrop = screen.getByRole("dialog", {
-      name: "Community feed",
-    }).parentElement!;
-    await user.click(backdrop);
-    expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
-
-    // Vote from inside the Feed drawer closes the drawer and focuses the Question card.
-    await proposeComment();
-    const drawerForVote = screen.getByRole("dialog", {
-      name: "Community feed",
-    });
-    await user.click(
-      within(drawerForVote).getByRole("button", { name: "Vote on this poll" }),
-    );
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(questionCard());
+    expect(thread.getByRole("heading", { name: "Comments (2)" })).toBeTruthy();
   });
 
   it.each(["typed", "suggested"])(
@@ -1440,6 +1436,8 @@ describe("Poll Agent Web UI", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         switch (String(input)) {
+          case "/api/polls/park-upgrade/comments?sort=balanced":
+            return jsonResponse({ comments: [] });
           case "/api/polls":
             return jsonResponse({ polls: [SAMPLE_POLL] });
           case "/api/embed/token":
@@ -1678,7 +1676,7 @@ describe("Poll Agent Web UI", () => {
     expect(pick(/^Fenced dog park/).getAttribute("aria-checked")).toBe("true");
   });
 
-  it("blocks Next poll and community feed navigation until the ballot request finishes", async () => {
+  it("blocks Next poll and Home navigation until the ballot request finishes", async () => {
     const secondPoll = {
       ...SAMPLE_POLL,
       id: "transit-priority",
@@ -1755,17 +1753,13 @@ describe("Poll Agent Web UI", () => {
     expect(parkSaves).toBe(2);
 
     await user.click(screen.getByRole("button", { name: /Next poll/ }));
-    await user.click(screen.getByRole("button", { name: /^Comments/ }));
-    const feed = within(screen.getByRole("dialog", { name: "Community feed" }));
-    await user.click(
-      feed.getByRole("button", { name: /Local Transit Priority/ }),
-    );
+    await user.click(screen.getByRole("link", { name: "← All polls" }));
+    expect(screen.queryByRole("region", { name: "Open polls" })).toBeNull();
     expect(
       fetchMock.mock.calls.some(
         ([url]) => url === "/api/polls/transit-priority/sessions",
       ),
     ).toBe(false);
-    await user.click(feed.getByRole("button", { name: "Close" }));
     expect(parkCard.getByText("Saving your vote…")).toBeTruthy();
     expect(
       screen.getByRole("region", { name: SAMPLE_POLL.prompt }),
@@ -1814,8 +1808,7 @@ describe("Poll Agent Web UI", () => {
     expect(parkSaves).toBe(2);
   });
 
-  it("ignores stale comment responses when switching polls before opening comment review", async () => {
-    const proposeComment = installCommentProposal();
+  it("loads the selected Home poll and ignores stale comments from the previous poll", async () => {
     const secondPoll = {
       ...SAMPLE_POLL,
       id: "transit-priority",
@@ -1874,40 +1867,44 @@ describe("Poll Agent Web UI", () => {
 
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("link", { name: "Browse all" }));
+    await user.click(await screen.findByRole("link", { name: "← All polls" }));
     await user.click(
       screen.getByRole("button", { name: /Local Transit Priority/i }),
     );
-    await proposeComment();
+    const main = within(screen.getByRole("main"));
+    const poll = main.getByRole("region", { name: secondPoll.prompt });
+    const thread = main.getByRole("region", { name: "Comments" });
     expect(
-      await screen.findByText("Bus signal priority helps commuters."),
+      poll.compareDocumentPosition(thread) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      await within(thread).findByText("Bus signal priority helps commuters."),
     ).toBeTruthy();
 
-    // Now resolve the stale first poll's comments: they must NOT overwrite the newer poll's feed.
-    resolveFirstComments(
-      jsonResponse({
-        pollId: "park-upgrade",
-        sort: "balanced",
-        framing: "",
-        comments: [
-          {
-            id: "c-stale",
-            pollId: "park-upgrade",
-            optionId: null,
-            authorLabel: "Stale User",
-            anonymous: false,
-            content: "Stale park comment should not appear.",
-            endorsements: 1,
-            createdAt: "2026-12-10T00:00:00Z",
-          },
-        ],
-      }),
+    await act(async () =>
+      resolveFirstComments(
+        jsonResponse({
+          pollId: "park-upgrade",
+          sort: "balanced",
+          framing: "",
+          comments: [
+            {
+              id: "c-stale",
+              pollId: "park-upgrade",
+              optionId: null,
+              authorLabel: "Stale User",
+              anonymous: false,
+              content: "Stale park comment should not appear.",
+              endorsements: 1,
+              createdAt: "2026-12-10T00:00:00Z",
+            },
+          ],
+        }),
+      ),
     );
-    await waitFor(() =>
-      expect(
-        screen.queryByText("Stale park comment should not appear."),
-      ).toBeNull(),
-    );
+    expect(
+      screen.queryByText("Stale park comment should not appear."),
+    ).toBeNull();
     expect(
       screen.getByText("Bus signal priority helps commuters."),
     ).toBeTruthy();
@@ -2042,7 +2039,7 @@ describe("Poll Agent Web UI", () => {
     await waitFor(() => expect(seenTokens).toEqual(["tok_fresh_1"]));
 
     // Switch immediately to transit-priority while park-upgrade results are still pending.
-    await user.click(await screen.findByRole("link", { name: "Browse all" }));
+    await user.click(await screen.findByRole("link", { name: "← All polls" }));
     await user.click(
       screen.getByRole("button", { name: /Local Transit Priority/i }),
     );
@@ -2295,7 +2292,7 @@ describe("Poll Agent Web UI", () => {
     ).toBe("true");
   });
 
-  it("docks Ask AI on desktop (>=1100px), switches modes across breakpoint without remounting embed, and keeps docked open when Comments opens", async () => {
+  it("docks Ask AI on desktop (>=1100px), switches modes across breakpoint without remounting embed, and leaves inline comments available on desktop", async () => {
     let onMediaChange: ((e: MediaQueryListEvent) => void) | undefined;
     vi.stubGlobal(
       "matchMedia",
@@ -2357,11 +2354,10 @@ describe("Poll Agent Web UI", () => {
     expect(embedMock).toHaveBeenCalledTimes(1);
 
     // Flip docked -> modal with focus outside: focus lands in drawer, embed does not remount.
-    const commentsBtn = screen.getByRole("button", { name: /^Comments/ });
-    expect(commentsBtn.matches(".drawer-edge-toggle.drawer-edge-left")).toBe(
-      true,
-    );
-    commentsBtn.focus();
+    const commentInput = screen.getByRole("textbox", {
+      name: "Add your perspective",
+    });
+    commentInput.focus();
     act(() => onMediaChange?.({ matches: false } as MediaQueryListEvent));
     expect(aiPanel.getAttribute("role")).toBe("dialog");
     expect(aiPanel.getAttribute("aria-modal")).toBe("true");
@@ -2377,20 +2373,12 @@ describe("Poll Agent Web UI", () => {
     expect(document.activeElement).toBe(aiClose);
     expect(embedMock).toHaveBeenCalledTimes(1);
 
-    const feedPanel = document.getElementById("community-feed-drawer")!;
-    expect(feedPanel.closest(".drawer-left.is-modal")).toBeTruthy();
-    expect(feedPanel.closest(".is-open")).toBeNull();
-    await user.click(commentsBtn);
-    expect(screen.getByRole("dialog", { name: "Community feed" })).toBeTruthy();
-    expect(aiPanel.closest(".is-docked.is-open")).toBeTruthy();
+    await user.click(commentInput);
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog", { name: "Community feed" })).toBeNull();
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: /^Comments/ }),
-    );
-    expect(aiPanel.closest("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(commentInput);
     expect(aiPanel.closest(".is-docked.is-open")).toBeTruthy();
 
+    aiClose.focus();
     await user.click(
       within(aiPanel).getByRole("button", { name: "Minimize AI drawer" }),
     );
@@ -2408,7 +2396,7 @@ describe("Poll Agent Web UI", () => {
     expect(document.activeElement).toBe(document.getElementById("ai-drawer"));
   });
 
-  it("loads Comments in the default wide desktop drawer and remembers minimizing it", async () => {
+  it("loads inline comments beside the docked AI drawer on wide desktops", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches:
         query === "(min-width: 1100px)" || query === "(min-width: 1280px)",
@@ -2439,57 +2427,17 @@ describe("Poll Agent Web UI", () => {
         return jsonResponse({ error: "Not found" }, 404);
       }),
     );
-    const user = userEvent.setup();
-    const { unmount } = render(<App />);
-    const minimize = await screen.findByRole("button", {
-      name: "Minimize comments drawer",
-    });
-    const panel = document.getElementById("community-feed-drawer")!;
-    expect(panel.closest(".drawer-left.is-docked.is-open")).toBeTruthy();
-    expect(
-      document.querySelector(".layout.ai-docked-open.comments-docked-open"),
-    ).toBeTruthy();
-    expect(
-      await within(panel).findByText("Add lights along the river path."),
-    ).toBeTruthy();
-
-    await user.click(minimize);
-    const edge = screen.getByRole("button", { name: "Comments (1)" });
-    expect(edge.matches(".drawer-edge-toggle.drawer-edge-left")).toBe(true);
-    expect(edge.getAttribute("aria-controls")).toBe(panel.id);
-    expect(edge.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(edge);
-    expect(
-      window.sessionStorage.getItem("odc_poll_agent_feed_drawer_open_v1"),
-    ).toBe("0");
-
-    unmount();
     render(<App />);
-    const remounted = await screen.findByRole("button", {
-      name: "Comments (1)",
-    });
-    expect(
-      screen.queryByRole("button", { name: "Minimize comments drawer" }),
-    ).toBeNull();
-    await user.click(remounted);
-    expect(
-      screen.getByRole("button", { name: "Minimize comments drawer" }),
-    ).toBeTruthy();
+    const comment = await screen.findByText("Add lights along the river path.");
+    const mainElement = screen.getByRole("main");
+    expect(mainElement.contains(comment)).toBe(true);
+    const main = within(mainElement);
+    expect(main.getByRole("heading", { name: "Comments (1)" })).toBeTruthy();
+    expect(document.getElementById("community-feed-drawer")).toBeNull();
     expect(document.querySelector(".drawer-edge-left")).toBeNull();
-    expect(document.activeElement).toBe(document.getElementById(panel.id));
-
-    const header = within(screen.getByRole("banner"));
-    expect(header.queryByRole("button", { name: /Comments/ })).toBeNull();
-    expect(header.queryByRole("button", { name: "Ask AI" })).toBeNull();
-    await user.click(
-      screen.getByRole("button", { name: "Minimize comments drawer" }),
-    );
     expect(
-      screen.queryByRole("button", { name: "Minimize comments drawer" }),
-    ).toBeNull();
-    expect(
-      window.sessionStorage.getItem("odc_poll_agent_feed_drawer_open_v1"),
-    ).toBe("0");
+      document.getElementById("ai-drawer")?.closest(".is-docked.is-open"),
+    ).toBeTruthy();
   });
 
   it("caps automatic onAuthError retries at 2 with ?refresh=1, shows manual Retry while keeping poll card usable, and resets after ready", async () => {
