@@ -203,6 +203,7 @@ export function App() {
     summary?: string;
   } | null>(null);
   const [questionFocus, setQuestionFocus] = useState(0);
+  const [startEditing, setStartEditing] = useState(false);
   const [thinking, setThinking] = useState(false);
   const activeSession = session?.pollId === activePollId ? session : null;
   const recordedBallot = activeSession?.recordedBallot;
@@ -491,7 +492,10 @@ export function App() {
   }, [ensureEmbedToken]);
 
   const openPollSession = useCallback(
-    async (pollId: string, opts?: { firstVisit?: boolean }) => {
+    async (
+      pollId: string,
+      opts?: { firstVisit?: boolean; startEditing?: boolean },
+    ) => {
       const sessionReqId = (sessionReqRef.current += 1);
       const resultsReqId = (resultsReqRef.current += 1);
       setBusy(true);
@@ -506,6 +510,7 @@ export function App() {
       setRevealReply(false);
       setChatError(null);
       setSession(null);
+      setStartEditing(Boolean(opts?.startEditing));
       setIsFirstVisit(Boolean(opts?.firstVisit));
       setActivePollId(pollId);
       setView("poll");
@@ -786,14 +791,26 @@ export function App() {
   const handleSubmitBallot = async (
     pairs: VotePair[],
   ): Promise<SaveOutcome> => {
-    if (!activeSession || busy) {
+    if (!activePollId || busy) {
       return { ok: false, error: "Please wait a moment" };
     }
-    const pollId = activeSession.pollId;
+    const pollId = activePollId;
     const sessionReqId = sessionReqRef.current;
     setBusy(true);
     try {
-      const res = await submitBallot(activeSession.id, pairs);
+      let votingSession = activeSession;
+      if (!votingSession) {
+        votingSession = (await startSession(pollId)).session;
+        if (
+          sessionReqRef.current !== sessionReqId ||
+          votingSession.pollId !== pollId
+        ) {
+          return { ok: false, error: "Poll changed" };
+        }
+        setSession(votingSession);
+        setError(null);
+      }
+      const res = await submitBallot(votingSession.id, pairs);
       const ballot = res.session.recordedBallot ?? pairs;
       setAnswers((prev) => new Map(prev).set(pollId, ballot));
       resultsCacheRef.current.set(pollId, res.results);
@@ -1007,8 +1024,8 @@ export function App() {
     if (id !== activePollId) return answers.has(id) ? "done" : "todo";
     return hasVoted ? "done" : "current";
   };
-  const goToPoll = (id: string) => {
-    void openPollSession(id);
+  const goToPoll = (id: string, edit = false) => {
+    void openPollSession(id, { startEditing: edit });
     focusQuestion();
   };
 
@@ -1183,7 +1200,9 @@ export function App() {
                 <button
                   type="button"
                   className="btn btn-secondary"
-                  onClick={() => void openPollSession(activePoll.id)}
+                  onClick={() =>
+                    void openPollSession(activePoll.id, { startEditing })
+                  }
                   disabled={busy}
                 >
                   Retry
@@ -1212,7 +1231,7 @@ export function App() {
                 answer,
                 resultsCacheRef.current.get(poll.id),
               )}
-              onOpen={() => goToPoll(poll.id)}
+              onOpen={() => goToPoll(poll.id, true)}
             />
           );
         })}
@@ -1221,13 +1240,13 @@ export function App() {
             <PollCard
               key={activePoll.id}
               poll={activePoll}
-              session={activeSession}
               savedBallot={savedBallot}
               results={results}
               copy={cardContent?.copy ?? null}
               draftPairs={draftBallot}
               suggestedOption={suggestedOption}
               focusRequest={questionFocus}
+              startEditing={startEditing}
               busy={busy}
               onSaveVote={handleSubmitBallot}
               onClearDraft={() => {

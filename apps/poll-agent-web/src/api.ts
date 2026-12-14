@@ -98,14 +98,28 @@ export interface PollResults {
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const options: RequestInit = {
     ...init,
     credentials: "same-origin",
     headers: {
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
       ...(init?.headers ?? {}),
     },
-  });
+  };
+  const isGet = !init?.method || init.method.toUpperCase() === "GET";
+  const send = async () => fetch(url, options);
+  const res = await send()
+    .catch(async (err: unknown) => {
+      if (!isGet || !(err instanceof TypeError)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return send();
+    })
+    .catch((err: unknown) => {
+      if (!(err instanceof TypeError)) throw err;
+      throw new Error(
+        "Could not reach the poll server. Check your connection and try again.",
+      );
+    });
   const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
   if (!res.ok) {
     throw Object.assign(
