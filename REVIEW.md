@@ -14,25 +14,28 @@ Project context belongs in `CLAUDE.md`, not here.
 Four tags. The left column is what our reviewers write; the right is the
 Claude Code Review name for the same thing.
 
-| ODC tag          | Claude Code Review | Meaning                                                  |
-| ---------------- | ------------------ | -------------------------------------------------------- |
-| `[BLOCKING]`     | Important          | Must be fixed on this branch before merge                |
-| `[SHOULD]`       | Nit (top of list)  | Worth fixing now; does not block alone                   |
-| `[NIT]`          | Nit                | Style or preference; the author may ignore it            |
-| `[PRE-EXISTING]` | Pre-existing       | A real bug this PR did not introduce; never blocks merge |
+| ODC tag          | Claude Code Review | Meaning                                                                                   |
+| ---------------- | ------------------ | ----------------------------------------------------------------------------------------- |
+| `[BLOCKING]`     | Important          | Must be fixed on this branch before merge                                                 |
+| `[SHOULD]`       | Nit (top of list)  | Must be fixed on this branch before merge; not correctness, security, charter or boundary |
+| `[NIT]`          | Nit                | Style or preference; the author may ignore it                                             |
+| `[PRE-EXISTING]` | Pre-existing       | A real bug this PR did not introduce or newly reach; does not block merge                 |
 
-Important (`[BLOCKING]`) here means only:
+Important (`[BLOCKING]`) here means, at least:
 
 - a correctness bug that would break behavior, lose or corrupt data, or block a
   rollback;
-- a security hole: an unauthenticated mutating endpoint, string-built SQL, a
-  key or secret in a log, fixture or error message;
+- a security hole, for example: an unauthenticated or unauthorized mutating
+  endpoint, a signature not verified before append, string-built SQL, a key or
+  secret in a log, fixture or error message;
 - a charter red flag in a charter-governed path (below);
 - a boundary violation (below);
 - a missing test that `odc-testing` requires for the changed behavior;
 - a PR description that does not say what changed, why, and how it was tested.
 
-Report at most five nits per review. A wall of nits is a failed review.
+`[SHOULD]` findings are not nits: report every one, because the merge gate
+(`odc-orchestration`, "Merging") holds a PR while any is open. Report at most
+five `[NIT]` findings per review. A wall of nits is a failed review.
 
 ## Which rules apply: check the path first
 
@@ -43,7 +46,10 @@ Report at most five nits per review. A wall of nits is a failed review.
   Their votes and records are deliberately plain and mutable, with no keys,
   signatures or hash chain. Never report a mutable record, an UPDATE, or a
   missing signature there. Boundaries, security and quality still apply.
-- **Docs and memory** (`docs/`, `memory/`, `*.md`): report only statements that
+- **Contract specs** (`contracts/**/*.md`) are spec, not docs: every rule in
+  this file applies, and `odc-contracts` with it.
+- **Docs and memory** (`docs/`, `memory/`, and `*.md` outside `contracts/`):
+  report only statements that
   are wrong against the repo as it stands (a file, command, section or PR that
   does not exist or says otherwise), and rule changes that contradict
   `docs/charter.md` or another skill. No prose-style nits.
@@ -67,8 +73,8 @@ Report at most five nits per review. A wall of nits is a failed review.
 
 - A service reading another service's tables or private modules. Services talk
   only through public APIs.
-- Any import or read from `apps/**` into `services/**`, `contracts/**`,
-  `tools/**` or a sibling app. The one exception is `tests/pulse-integration/`,
+- Any import, read or write from `apps/**` into `services/**`, `contracts/**`,
+  `tools/**` or a sibling app (source, files or storage). The one exception is `tests/pulse-integration/`,
   which may import Pulse app sources for cross-package tests; production code
   never may.
 - Verifier independence: `services/verifier/` or `tools/verifier-ts/` code that
@@ -88,16 +94,17 @@ Report at most five nits per review. A wall of nits is a failed review.
   not only by convention.
 - User-visible strings in `services/web` follow the dictionary in `odc-ui`'s `services-web.md`.
 - The diff matches the ticket it names: work the ticket gives to another
-  ticket is `[SHOULD]`.
+  ticket, or an unrelated change no ticket covers, is `[SHOULD]` (split it
+  out).
 
 ## Do not report
 
 CI already enforces these on every PR, so a finding about them is noise:
 
 - formatting (Prettier), lint (ESLint), type errors;
-- import boundaries that `pnpm test:boundaries` catches;
+- import boundaries that the ESLint import-boundary rule catches (lint);
 - diff size (`diff-size`), including its exemptions for Markdown, fixtures,
-  mockups, the verifiers and the charter-exempt apps;
+  mockups, the verifiers and the Pulse apps;
 - `contracts/` version lines, the `CONTRACTS-CHANGE.md` entry and the freeze
   (`contracts-guard`);
 - a missing `memory/INDEX.md` row (`memory-index`);
@@ -114,6 +121,11 @@ purpose.
   name or a comment.
 - Before reporting an Important finding, try to disprove it by reading the code
   around it. If you cannot confirm it, drop it or say plainly that it is
-  unconfirmed.
-- A bug in lines this PR did not change is `[PRE-EXISTING]`, reported after the
-  others, and never a reason to block.
+  unconfirmed. Never drop a suspected charter red flag or security hole: report
+  it as unconfirmed.
+- A bug this PR neither introduced nor newly reaches or exposes is
+  `[PRE-EXISTING]`. A PR that adds a call into an existing unsafe path has
+  introduced the problem: rate it normally. `[PRE-EXISTING]` findings come
+  after the others and do not block, but a pre-existing charter red flag or
+  security hole in `contracts/`, `services/` or `tools/` always goes to the
+  operator (the charter wins; stop and flag it).

@@ -69,7 +69,8 @@ other paths.
 6. **Verify before you report.** For each `[BLOCKING]` and `[SHOULD]` candidate,
    read the code around the cited line and try to prove it wrong. Run the
    package's tests when a claim depends on behavior you can run. Drop what you
-   cannot confirm, or label it unconfirmed in one plain sentence. Never report
+   cannot confirm, or label it unconfirmed in one plain sentence; a suspected
+   charter red flag or security hole is never dropped, only labelled. Never report
    what `REVIEW.md`, "Do not report", lists.
 
 ## Output format
@@ -85,13 +86,15 @@ Verdict first, with its handles:
 Then findings, most severe first, each tagged `[BLOCKING]`, `[SHOULD]`,
 `[NIT]` or `[PRE-EXISTING]` (defined in `REVIEW.md`, "Severity"). Each one
 cites `file:line`, names the rule, contract clause or charter principle it
-breaks, and says concretely what to change. At most about ten findings, and at
-most five nits; prioritize.
+breaks, and says concretely what to change. Report every `[BLOCKING]` and
+`[SHOULD]`; at most five `[NIT]`, and about ten findings in all; prioritize.
 
 Findings about this PR are fixed on its branch before merge, not filed as
 issues (`create-issue`, "What gets an issue"). A `[PRE-EXISTING]` finding is
-reported to the orchestrator, which decides whether it earns an issue; it never
-holds the merge.
+reported to the orchestrator, which decides whether it earns an issue; it does
+not hold the merge. The exception is a pre-existing charter red flag or security
+hole in `contracts/`, `services/` or `tools/`: the orchestrator brings it to the
+operator, because the charter wins (root `CLAUDE.md`).
 
 ## Re-reviews
 
