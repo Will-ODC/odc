@@ -6,7 +6,7 @@ description: CI/CD, git hooks, and branch discipline for the ODC monorepo. Use t
 # ODC Pipeline & Branch Discipline
 
 Free, simple equivalents of the commercial tools: GitHub Actions replaces
-Buildkite; a scripted fresh-context Claude review (`odc-code-review`, rules in root `REVIEW.md`)
+Buildkite; a scripted fresh-context review (`.claude/agents/odc-reviewer.md`, rules in root `REVIEW.md`)
 replaces CodeRabbit; lefthook provides local hooks.
 
 ## CI (GitHub Actions)
@@ -129,7 +129,7 @@ IS the ticket.
      its PR and commits name that step and where it is written
      (`ADR-0037 creation routes`) instead of `Closes #N`. That name is its
      handle.
-4. **Review in a fresh context** per `odc-code-review`; **CI green** per this
+4. **Review in a fresh context** per `odc-reviewer` (`.claude/agents/odc-reviewer.md`); **CI green** per this
    skill; **squash-merge** so master reads as one commit per ticket (or
    planned step), message referencing it.
 5. Board columns = pipeline stages: Backlog → In progress (branch open) →
@@ -149,7 +149,7 @@ IS the ticket.
 - **Stack only when the work genuinely depends on work that is not merged yet,
   and keep it shallow — two or three deep.** The real cost is review, not the
   merge: until the base lands, the child's diff carries the base's changes too,
-  and `odc-code-review`'s fresh-context rule gets harder to honour the deeper
+  and `odc-reviewer`'s fresh-context rule gets harder to honour the deeper
   you go. Five deep (the `#128`-`#135` pulse stack) was too deep.
 - **Capture the base's tip sha before you merge it** — `git rev-parse <base>`.
   The merge takes the branch and the sha with it, and the sha is exactly what
@@ -195,7 +195,7 @@ IS the ticket.
 ## Merge checklist (owned by odc-navigator, on master)
 
 1. CI green, all required stages.
-2. Review verdict recorded (APPROVE or APPROVE WITH NITS, per `odc-code-review`)
+2. Review verdict recorded (APPROVE or APPROVE WITH NITS, per `odc-reviewer`)
    on the head commit being merged, plus the `odc-ui-reviewer` verdict for a UI
    PR (`odc-orchestration`, "Merging"), and the PR is not on that section's
    operator-merges list.

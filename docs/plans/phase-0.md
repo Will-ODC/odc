@@ -47,7 +47,7 @@ different bytes? Then the spec is not done._
 
 Rules of engagement: one ticket = one branch = one PR = one session
 (`odc-pipeline`). Branch names `contracts/T3-event-schema` style. Every PR
-fresh-context reviewed (`odc-code-review`). Diff limits apply to code tickets;
+fresh-context reviewed (`odc-reviewer`). Diff limits apply to code tickets;
 spec tickets are exempt from line limits but not from review.
 
 Order: T1 → T2 may run in parallel with T3 → T4 → T5 → T6 → **T5j** → T7 →

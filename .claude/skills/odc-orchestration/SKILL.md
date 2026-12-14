@@ -120,14 +120,14 @@ PR whose diff touches one of these (operator, 2026-11-07):
 
 - `contracts/`, `docs/charter.md`, `services/verifier/`, `tools/verifier-ts/`;
 - the merge and review rules: `.claude/skills/odc-orchestration/`,
-  `.claude/skills/odc-pipeline/`, `.claude/skills/odc-code-review/`,
+  `.claude/skills/odc-pipeline/`,
   `.claude/skills/lead/`, `.claude/agents/odc-reviewer.md`,
   `.claude/agents/odc-ui-reviewer.md`, `.claude/agents/odc-navigator.md`, and
   root `CLAUDE.md` and `REVIEW.md`;
 - CI and guards: `.github/` and `lefthook.yml`.
 
 Check it with one command, which prints nothing when the orchestrator may merge:
-`gh pr diff <N> --name-only | grep -E '^(contracts/|docs/charter\.md$|services/verifier/|tools/verifier-ts/|\.claude/skills/(odc-(orchestration|pipeline|code-review)|lead)/|\.claude/agents/odc-(ui-reviewer|reviewer|navigator)\.md$|CLAUDE\.md$|REVIEW\.md$|\.github/|lefthook\.yml$)'`
+`gh pr diff <N> --name-only | grep -E '^(contracts/|docs/charter\.md$|services/verifier/|tools/verifier-ts/|\.claude/skills/(odc-(orchestration|pipeline)|lead)/|\.claude/agents/odc-(ui-reviewer|reviewer|navigator)\.md$|CLAUDE\.md$|REVIEW\.md$|\.github/|lefthook\.yml$)'`
 
 **Properly reviewed** means all of these:
 

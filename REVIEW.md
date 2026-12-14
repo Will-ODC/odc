@@ -2,8 +2,8 @@
 
 What to flag in an ODC pull request, and what not to. This file is the one
 home for those rules. It is read by our fresh-context reviewers
-(`.claude/skills/odc-code-review/SKILL.md`, which owns the procedure, the
-verdict format and the merge gate), by Claude Code's built-in `/code-review`,
+(`.claude/agents/odc-reviewer.md`, which owns the procedure and the verdict
+format; the merge gate is `odc-orchestration`, "Merging"), by Claude Code's built-in `/code-review`,
 and by Claude Code Review if it is ever turned on for this repository. Keep it
 self-contained: no `@` includes, because `master`'s ruleset does not count as
 protected for Claude Code Review, so includes would be read as plain text.

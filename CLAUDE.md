@@ -37,7 +37,7 @@ docs/            # charter.md, implementation-plan.md, plans/, mockups/,
 memory/          # INDEX.md (read first), STATE.md, pulse.md, pulse-development.md,
                  # OPEN-QUESTIONS(-archive).md
 .claude/
-  skills/        # odc-* skills (contracts, storage, review, testing, pipeline,
+  skills/        # odc-* skills (contracts, storage, testing, pipeline,
                  # boundaries, ui, design, orchestration), create-issue, lead
   agents/        # role definitions with model routing baked in
 ```
@@ -110,7 +110,7 @@ skill before delegating. When in doubt between Opus and Sonnet, route Opus.
 
 Default flow per unit of work: Opus plans → implement on a small branch (about half
 Codex, half Opus or Sonnet, per the skill) →
-fresh-context review per `.claude/skills/odc-code-review` (plus `odc-ui-reviewer`
+fresh-context review per `.claude/agents/odc-reviewer.md` and root `REVIEW.md` (plus `odc-ui-reviewer`
 for UI) → the orchestrator merges on green CI, except the PRs the skill's "Merging"
 section lists, which the operator merges.
 
