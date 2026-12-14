@@ -1,6 +1,13 @@
 export { buildServer, type ServerDeps } from "./server.js";
 export type { Awaitable, PollStore } from "./store.js";
 export {
+  PgPollStore,
+  POLL_AGENT_SCHEMA,
+  type PgClientLike,
+  type PgPoolLike,
+  type Queryable,
+} from "./pg-store.js";
+export {
   DEFAULT_MAX_TURNS,
   InMemoryPollStore,
   PollValidationError,

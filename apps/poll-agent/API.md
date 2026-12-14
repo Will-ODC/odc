@@ -10,9 +10,13 @@ When a vote is recorded, the session transcript is replaced with a single
 assistant message (`Q-015`). It says `Saved: <labels>.` and adds `Your chat
 messages were cleared for privacy.` if the transcript contained a user message.
 
-Chat sessions are stored in memory and end on restart.
-Unexpected server errors return status 500 with
-`{"error":"Internal server error"}` and no internal detail.
+Storage (`Q-042`): with `POLL_AGENT_DATABASE_URL` set, polls, options, ballots,
+comments and endorsements persist in PostgreSQL `poll_agent_*` tables, created
+on boot if missing and seeded with the demo polls when empty. `DATABASE_URL` is
+deliberately ignored so the server never writes into Pulse's database. Unset,
+the server uses the in-memory store. Chat sessions are always in memory and end
+on restart. Unexpected server errors return `500 {"error":"Internal server
+error"}` without internal detail.
 
 ## Live endpoints
 
@@ -76,7 +80,7 @@ returns updated `results` and `themes` (`Q-012`).
 - **400 Bad Request:** Missing or unknown `optionId` for this poll.
 - **403 Forbidden:** Caller does not own the session.
 - **404 Not Found:** Unknown `sessionId`.
-- **409 Conflict:** Another request is updating the session.
+- **409 Conflict:** Another message is currently in flight.
 
 ### `POST /api/embed/token`
 
@@ -141,7 +145,7 @@ LLM adapter without mutating state on failure, and validates any proposed
 - **400 Bad Request:** Empty or over-length (> 1000 chars) content.
 - **403 Forbidden:** Caller does not own the session.
 - **404 Not Found:** Unknown `sessionId`.
-- **409 Conflict:** Session vote is already recorded or another request is updating the session.
+- **409 Conflict:** Session vote is already recorded or another message is in flight.
 - **429 Too Many Requests:** Session turn cap (`maxTurns`) reached.
 - **502 Bad Gateway:** Upstream LLM error (session state and turn count unchanged).
 
@@ -156,7 +160,7 @@ poll results.
 - **400 Bad Request:** Invalid `action`.
 - **403 Forbidden:** Caller does not own the session.
 - **404 Not Found:** Unknown `sessionId`.
-- **409 Conflict:** No pending proposal in `"confirming"` state or another request is updating the session.
+- **409 Conflict:** No pending proposal in `"confirming"` state or a message is in flight.
 
 ### `POST /api/sessions/:sessionId/ballot`
 
@@ -172,7 +176,7 @@ polls (default `1`).
 - **400 Bad Request:** Invalid pairs for the poll's voting method or unknown `optionId`. A mixed `other` ballot returns `{ "error": "Other / Unsure can't be combined with other answers." }`.
 - **403 Forbidden:** Caller does not own the session.
 - **404 Not Found:** Unknown `sessionId` or `pollId`.
-- **409 Conflict:** Another request is updating the session.
+- **409 Conflict:** Another message is currently in flight.
 
 ### `GET /api/polls/:pollId/my-vote`
 
