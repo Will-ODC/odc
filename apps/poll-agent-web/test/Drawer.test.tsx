@@ -35,7 +35,7 @@ function Harness(p: {
       >
         <input aria-label="First field" />
         <button type="button">Action</button>
-        <iframe title="Persistent frame" />
+        <iframe title="Persistent frame" tabIndex={-1} />
       </Drawer>
     </div>
   );

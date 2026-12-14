@@ -131,10 +131,10 @@ function toolResult(
   });
 }
 
-export function handleMcpRequest(
+export async function handleMcpRequest(
   rawBody: unknown,
   store: PollStore,
-): McpHttpResult {
+): Promise<McpHttpResult> {
   const parsed = JsonRpcRequestSchema.safeParse(rawBody);
   if (!parsed.success) {
     return errRpc(null, -32600, "Invalid JSON-RPC 2.0 request");
@@ -170,18 +170,20 @@ export function handleMcpRequest(
     if (!EmptyArgsSchema.safeParse(rawArgs).success) {
       return errRpc(rpcId, -32602, "list_polls takes no arguments");
     }
-    const polls = store.listPolls().map((p) => {
-      const trending = store.getTrendingThemes(p.id);
-      return {
-        id: p.id,
-        title: p.title,
-        prompt: p.prompt,
-        method: p.method,
-        ...(p.methodParams ? { methodParams: p.methodParams } : {}),
-        totalVotes: trending?.totalVotes ?? 0,
-        themes: trending?.themes ?? [],
-      };
-    });
+    const polls = await Promise.all(
+      (await store.listPolls()).map(async (p) => {
+        const trending = await store.getTrendingThemes(p.id);
+        return {
+          id: p.id,
+          title: p.title,
+          prompt: p.prompt,
+          method: p.method,
+          ...(p.methodParams ? { methodParams: p.methodParams } : {}),
+          totalVotes: trending?.totalVotes ?? 0,
+          themes: trending?.themes ?? [],
+        };
+      }),
+    );
     return toolResult(rpcId, { polls });
   }
 
@@ -190,7 +192,7 @@ export function handleMcpRequest(
     if (!args.success) {
       return errRpc(rpcId, -32602, "Valid pollId is required");
     }
-    const poll = store.getPoll(args.data.pollId);
+    const poll = await store.getPoll(args.data.pollId);
     if (!poll) {
       return toolResult(
         rpcId,
@@ -198,7 +200,7 @@ export function handleMcpRequest(
         true,
       );
     }
-    const trending = store.getTrendingThemes(poll.id);
+    const trending = await store.getTrendingThemes(poll.id);
     return toolResult(rpcId, {
       id: poll.id,
       title: poll.title,
@@ -215,7 +217,7 @@ export function handleMcpRequest(
     if (!args.success) {
       return errRpc(rpcId, -32602, "Valid pollId is required");
     }
-    const results = store.getResults(args.data.pollId);
+    const results = await store.getResults(args.data.pollId);
     if (!results) {
       return toolResult(
         rpcId,
@@ -232,7 +234,7 @@ export function handleMcpRequest(
       return errRpc(rpcId, -32602, "Valid pollId (and optional sort) required");
     }
     const sort = args.data.sort ?? "balanced";
-    const comments = store.listComments(args.data.pollId, sort);
+    const comments = await store.listComments(args.data.pollId, sort);
     if (!comments) {
       return toolResult(
         rpcId,
@@ -252,7 +254,7 @@ export function handleMcpRequest(
         "pollId and label (2–80 chars) are required",
       );
     }
-    const added = store.addOption(args.data.pollId, {
+    const added = await store.addOption(args.data.pollId, {
       label: args.data.label,
       ...(args.data.description !== undefined
         ? { description: args.data.description }
@@ -265,7 +267,7 @@ export function handleMcpRequest(
         true,
       );
     }
-    const trending = store.getTrendingThemes(args.data.pollId);
+    const trending = await store.getTrendingThemes(args.data.pollId);
     return toolResult(rpcId, {
       option: {
         optionId: added.option.id,
