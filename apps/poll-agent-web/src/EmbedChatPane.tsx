@@ -655,6 +655,7 @@ export function EmbedChatPane({
             const openedKey = info.scope_key ?? info.key;
             if (openedKey != null && openedKey !== key) return;
 
+            // A reused session may be empty. Leave the fallback in place when history is unknown.
             const count = info.message_count ?? info.messageCount;
             if (
               info.has_messages === true ||
@@ -669,9 +670,6 @@ export function EmbedChatPane({
             ) {
               clearKickoffTimer();
               kickoffIfFresh(embedded, key);
-            } else if (info.created === false) {
-              clearKickoffTimer();
-              markPreloaded(key);
             }
           })
           .on("error", (err) => {

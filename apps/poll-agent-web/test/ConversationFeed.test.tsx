@@ -159,7 +159,7 @@ describe("ConversationFeed and comments API client", () => {
     );
   });
 
-  it("interleaves active poll prompt, comments, articles, and other polls and switches feed filters", async () => {
+  it("interleaves comments, articles, and other polls below the active poll", async () => {
     const otherPoll: PollSummary = {
       id: "transit-priority",
       title: "Local Transit Priority",
@@ -177,6 +177,7 @@ describe("ConversationFeed and comments API client", () => {
       <ConversationFeed
         poll={{ ...POLL, totalVotes: 4 }}
         polls={[{ ...POLL, totalVotes: 4 }, otherPoll]}
+        framing="Goal: collective action"
         comments={[
           {
             id: "c1",
@@ -206,40 +207,35 @@ describe("ConversationFeed and comments API client", () => {
       />,
     );
 
-    // Default "All" tab integrates active poll prompt + interleaves comments, articles, and other polls.
     expect(screen.getByText("What should we fund first?")).toBeTruthy();
-    expect(screen.getByText("Trail lamps help everyone.")).toBeTruthy();
-    expect(
-      screen.getByText("Riverside Park capital budget: what $180k covers"),
-    ).toBeTruthy();
-    expect(screen.getByText("Local Transit Priority")).toBeTruthy();
+    const cards = screen
+      .getAllByRole("listitem")
+      .map((card) => card.textContent);
+    expect(cards.slice(0, 4)).toEqual([
+      expect.stringContaining("Trail lamps help everyone."),
+      expect.stringContaining(
+        "Riverside Park capital budget: what $180k covers",
+      ),
+      expect.stringContaining("A fenced dog area keeps trails calm."),
+      expect.stringContaining("Local Transit Priority"),
+    ]);
     expect(screen.getByText("Governance")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Filter feed" })).toBeNull();
+    expect(screen.queryByText(/^Goal:/)).toBeNull();
+    expect(screen.getByPlaceholderText("Add your perspective…")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Vote on this poll" }));
     expect(onOpenVote).toHaveBeenCalledTimes(1);
 
-    // Filter to Polls and click another poll to switch.
-    await user.click(screen.getByRole("button", { name: "Polls" }));
-    expect(screen.queryByText("Trail lamps help everyone.")).toBeNull();
     await user.click(
       screen.getByRole("button", { name: /Local Transit Priority/i }),
     );
     expect(onSelectPoll).toHaveBeenCalledWith("transit-priority");
 
-    // Filter to Articles and expand a brief inline.
-    await user.click(screen.getByRole("button", { name: "Articles" }));
-    expect(screen.queryByText("Local Transit Priority")).toBeNull();
     const readBtns = screen.getAllByRole("button", { name: "Read brief" });
     await user.click(readBtns[0]!);
     expect(
       screen.getByText(/Solar LED trail lighting along the 1.2 km main loop/i),
     ).toBeTruthy();
-
-    // Filter to Comments only.
-    await user.click(screen.getByRole("button", { name: "Comments" }));
-    expect(screen.getByText("Trail lamps help everyone.")).toBeTruthy();
-    expect(
-      screen.queryByText("Riverside Park capital budget: what $180k covers"),
-    ).toBeNull();
   });
 });

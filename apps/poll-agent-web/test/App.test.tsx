@@ -1015,7 +1015,7 @@ describe("Poll Agent Web UI", () => {
     expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
   });
 
-  it("loads Conversation feed with Balanced/Trending/Random sort, anonymous posting, and moderation error retention", async () => {
+  it("shows the flat community feed and keeps anonymous drafts after moderation errors", async () => {
     const proposeComment = installCommentProposal();
     let lastSort = "";
     let postAttempt = 0;
@@ -1461,7 +1461,8 @@ describe("Poll Agent Web UI", () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "Ask AI" }));
-    expect(screen.queryByText(/token|cost|\$/i)).toBeNull();
+    const aiDrawer = screen.getByRole("dialog", { name: "Ask AI" });
+    expect(within(aiDrawer).queryByText(/token|cost|\$/i)).toBeNull();
     const chip = await screen.findByRole("button", {
       name: "What are the trade-offs?",
     });
@@ -1756,7 +1757,6 @@ describe("Poll Agent Web UI", () => {
     await user.click(screen.getByRole("button", { name: /Next poll/ }));
     await user.click(screen.getByRole("button", { name: /^Comments/ }));
     const feed = within(screen.getByRole("dialog", { name: "Community feed" }));
-    await user.click(feed.getByRole("button", { name: "Polls" }));
     await user.click(
       feed.getByRole("button", { name: /Local Transit Priority/ }),
     );
@@ -1879,8 +1879,6 @@ describe("Poll Agent Web UI", () => {
       screen.getByRole("button", { name: /Local Transit Priority/i }),
     );
     await proposeComment();
-    const feed = screen.getByRole("dialog", { name: "Community feed" });
-    await user.click(within(feed).getByRole("button", { name: "Comments" }));
     expect(
       await screen.findByText("Bus signal priority helps commuters."),
     ).toBeTruthy();
