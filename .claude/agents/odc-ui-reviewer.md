@@ -47,6 +47,6 @@ Do not run `git commit`, `push`, `checkout`, `stash` or `reset`.
 
 Verdict first, with the same handle as `odc-reviewer` (**PR #N @ <head
 sha> …**) and its vocabulary exactly: APPROVE / APPROVE
-WITH NITS / REQUEST CHANGES, with findings tagged [BLOCKING]/[SHOULD]/[NIT].
+WITH NITS / REQUEST CHANGES, with findings tagged [BLOCKING]/[SHOULD]/[NIT]/[PRE-EXISTING].
 Each finding names the screen, the width, what is wrong in one or two plain
 sentences, and the fix. Attach or name the screenshots you took.

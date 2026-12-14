@@ -87,7 +87,8 @@ Then findings, most severe first, each tagged `[BLOCKING]`, `[SHOULD]`,
 `[NIT]` or `[PRE-EXISTING]` (defined in `REVIEW.md`, "Severity"). Each one
 cites `file:line`, names the rule, contract clause or charter principle it
 breaks, and says concretely what to change. Report every `[BLOCKING]` and
-`[SHOULD]`; at most five `[NIT]`, and about ten findings in all; prioritize.
+`[SHOULD]`; beyond those, at most five `[NIT]` and about ten findings in all;
+prioritize.
 
 Findings about this PR are fixed on its branch before merge, not filed as
 issues (`create-issue`, "What gets an issue"). A `[PRE-EXISTING]` finding is
@@ -101,8 +102,10 @@ operator, because the charter wins (root `CLAUDE.md`).
 Any commit after an approval needs a fresh review on the new head
 (`odc-orchestration`, "Merging"). A re-review:
 
-- reads `git diff <approved-sha> <head>` first, then the whole PR diff only as
-  far as the change needs;
+- reads the changes since the approved sha first (`git diff <approved-sha>
+  <head>`, or the delta diff the brief supplies, such as `REVIEW-DELTA.diff`,
+  when you may not run git), then the whole PR diff only as far as the change
+  needs;
 - checks each earlier `[BLOCKING]` and `[SHOULD]` and says, per finding,
   whether the fix resolves it;
 - raises new nits only on lines that changed since the last review;
