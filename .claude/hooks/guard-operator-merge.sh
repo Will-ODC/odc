@@ -21,8 +21,9 @@
 # CLAUDE.md and skills are context, not enforcement; a PreToolUse hook is the
 # documented way to block an action whatever the model decides. Hooks from
 # .claude/settings.json also run inside subagents. Codex and Antigravity do not
-# read this file; the written rule still governs them. Not a sandbox: `gh api`
-# or a script file can still merge.
+# read this file; the written rule still governs them. Not a sandbox: `gh api`,
+# a script file, or a command spelled to dodge the match can still merge.
+# `eval`, `source` and `sh -c` around the merge command are refused.
 #
 # Exit 2 = block (stderr goes to Claude); exit 0 = normal permission flow.
 
@@ -44,16 +45,28 @@ cmd=$(printf '%s' "$cmd" | perl -0777 -pe 's/\\\n//g')
 # Cheap exit for the common case: the words never appear at all.
 printf '%s' "$cmd" | grep -Eq 'gh[^[:alnum:]]+pr[^[:alnum:]]+merge' || exit 0
 
-# Remove heredoc bodies, then single- and double-quoted strings.
+mention='(^|[^[:alnum:]_-])gh[^[:alnum:]]+pr[^[:alnum:]]+merge([^[:alnum:]_-]|$)'
+
+# A shell that runs a string hides the command from everything below.
+printf '%s' "$cmd" | grep -Eq '(^|[^[:alnum:]_-])(eval|source|(ba|z|da|k)?sh[[:space:]]+-[[:alnum:]]*c)([^[:alnum:]_-]|$)' &&
+  printf '%s' "$cmd" | grep -Eq "$mention" &&
+  block "do not run the merge through eval, source or sh -c; use: gh pr merge <N> --squash --match-head-commit <sha>"
+
+# Remove only text the shell never runs: the bodies of heredocs with a quoted
+# terminator (the opener line stays), single-quoted strings, and double-quoted
+# strings with no $( or backtick inside.
 bare=$(printf '%s' "$cmd" | perl -0777 -pe '
-  s/<<-?[ \t]*(["\x27]?)(\w+)\1[^\n]*\n.*?\n[ \t]*\2[ \t]*(\n|\z)/ HEREDOC\n/gs;
+  s/(<<-?[ \t]*(["\x27])(\w+)\2[^\n]*\n)(?:.*?\n)??[ \t]*\3[ \t]*(?=\n|\z)/$1/gs;
   s/\x27[^\x27]*\x27/Q/g;
-  s/"(?:\\.|[^"\\])*"/Q/g;
+  s/"((?:\\.|[^"\\])*)"/ my $s = $1; ($s =~ m{\$\(|`}) ? "\"$s\"" : "Q" /ge;
 ')
 
 # Any remaining mention, however it is wrapped, counts as a merge.
-printf '%s' "$bare" | grep -Eq '(^|[^[:alnum:]_-])gh[^[:alnum:]]+pr[^[:alnum:]]+merge([^[:alnum:]_-]|$)' || exit 0
+printf '%s' "$bare" | grep -Eq "$mention" || exit 0
 
+case "$cmd" in
+  *$'\n'*) block "use exactly: gh pr merge <N> --squash --match-head-commit <sha>, alone in a one-line command, so the hook can check the PR." ;;
+esac
 form='^[[:space:]]*(cd[[:space:]]+[^;&|`$()<>]+[[:space:]]*&&[[:space:]]*)?gh[[:space:]]+pr[[:space:]]+merge[[:space:]]+([0-9]+)[[:space:]]+--squash[[:space:]]+--match-head-commit[[:space:]]+[0-9a-f]{7,40}([[:space:]]+--delete-branch)?[[:space:]]*$'
 printf '%s' "$cmd" | grep -Eq "$form" ||
   block "use exactly: gh pr merge <N> --squash --match-head-commit <sha>, alone in the command (odc-orchestration, \"Merging\"), so the hook can check the PR."
@@ -71,7 +84,7 @@ regex=$(printf '%s\n' "$skill_text" | grep -o "gh pr diff <N> --name-only | grep
 [ -n "$regex" ] || block "cannot find the operator-merges grep in odc-orchestration \"Merging\"."
 self_re='^\.claude/(settings\.json$|hooks/|agents/odc-verifier-builder\.md$)'
 
-files=$(gh pr diff "$selector" --name-only 2>&1) ||
+files=$(cd "${root:-.}" && gh pr diff "$selector" --name-only 2>&1) ||
   block "could not list the files of PR $selector: $files"
 
 hits=$(printf '%s\n' "$files" | grep -E "$regex|$self_re")

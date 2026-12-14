@@ -80,8 +80,14 @@ case "$tool" in
     ;;
   Bash)
     cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty')
-    # Treat absolute paths into the repo like repo-relative ones.
-    [ -n "$root" ] && cmd="${cmd//"$root"\//}"
+    # The repository root itself (with or without a trailing slash, or as
+    # root/* or root/.) would search everything, ledger included.
+    if [ -n "$root" ]; then
+      printf '%s' "$cmd" | ROOT="$root" perl -ne 'BEGIN { $r = quotemeta $ENV{ROOT} } exit 1 if m{$r/?(?:[\s"\x27*.;&|)]|\z)}' ||
+        block "the repository root itself is outside the allowed inputs."
+      # Treat absolute paths into the repo like repo-relative ones.
+      cmd="${cmd//"$root"\//}"
+    fi
     start='(^|[^[:alnum:]_./-])'
     forbidden="${start}(services/(ledger|identity|signer|tally|web|mcp)|services/?([[:space:]]|$)|apps(/|[[:space:]]|$)|tools/(fixtures-gen|rehearsal|service-certs)|tools/?([[:space:]]|$)|tests(/|[[:space:]]|$)|memory(/|[[:space:]]|$)|docs/(decisions|security|audits|mockups|reference|implementation-plan)|docs/?([[:space:]]|$))"
     printf '%s' "$cmd" | grep -Eq "$forbidden" &&
@@ -91,7 +97,7 @@ case "$tool" in
     [ -z "$plans" ] || block "plan files other than docs/plans/phase-0.md are other tickets' discussion."
     # Absolute paths and ~ that survive the strip above point outside the
     # repository, or at its root.
-    printf '%s' "$cmd" | grep -Eq "(^|[[:space:]=:'\"])(~|/)" &&
+    printf '%s' "$cmd" | sed -E 's#/dev/(null|std(in|out|err)|fd/[0-9]+)##g' | grep -Eq "(^|[[:space:]=:'\"])(~|/)" &&
       block "absolute paths and ~ are refused; use repository-relative paths inside the allowed inputs."
     [ -n "$root" ] && case "$cmd" in *"$root"*) block "the repository root itself is outside the allowed inputs." ;; esac
     # A `..` path segment (not Go's `./...`).
@@ -102,17 +108,31 @@ case "$tool" in
 
     # Git history is repository-wide whatever the cwd: it must carry a `--`
     # pathspec made only of allowed paths.
-    if printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])git[[:space:]]+(log|show|diff|blame|grep|whatchanged|reflog|cat-file|ls-tree|archive)([[:space:]]|$)'; then
-      spec=$(printf '%s' "$cmd" | sed -nE 's/.*[[:space:]]--[[:space:]]+(.*)$/\1/p' | sed -E 's/(&&|\|\||;|\|).*$//')
+    # Each command in a chain is checked on its own.
+    history='(^|[[:space:]])git[[:space:]]+(log|show|diff|blame|grep|whatchanged|reflog|cat-file|ls-tree|archive|format-patch|stash[[:space:]]+show)([[:space:]]|$)'
+    relcwd=$(relpath "${cwd:-$root}")
+    segments=$(printf '%s' "$cmd" | perl -pe 's/(&&|\|\||;|\|)/\n/g')
+    while IFS= read -r seg; do
+      printf '%s' "$seg" | grep -Eq "$history" || continue
+      spec=$(printf '%s' "$seg" | sed -nE 's/.*[[:space:]]--[[:space:]]+(.*)$/\1/p')
       [ -n "$spec" ] || block "a git history command needs a pathspec: git log -- services/verifier"
-      relcwd=$(relpath "${cwd:-$root}")
+      set -f
       for p in $spec; do
+        p=$(printf '%s' "$p" | tr -d "\"'")
+        case "$p" in
+          :*) block "git pathspec magic ('$p') is refused; name a plain path." ;;
+        esac
         full="$p"
         [ "$relcwd" = "." ] || full="$relcwd/$p"
-        printf '%s' "${full%/}" | grep -Eq "$allowed_re" ||
+        full="${full%/}"
+        [ "$full" = "$relcwd/." ] && full="$relcwd"
+        printf '%s' "$full" | grep -Eq "$allowed_re" ||
           block "git pathspec '$p' is outside the allowed inputs."
       done
-    fi
+      set +f
+    done <<EOF
+$segments
+EOF
 
     # Recursive searches: allowed from inside an allowed directory, or when
     # every path they name is inside one.

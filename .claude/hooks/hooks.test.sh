@@ -104,6 +104,18 @@ check "line continuation is joined" 2 "$(merge "gh pr \\
 merge 102 $OK")"
 check "quoted subject" 2 "$(merge "$M 101 $OK -t 'x | y'")"
 check "two merges" 2 "$(merge "$M 101 $OK; $M 101 $OK")"
+check "merge on a heredoc opener line" 2 "$(merge "gh pr review 102 --approve --body-file - <<'X' && $M 102 $OK
+body
+X")"
+check "merge inside a quoted \$(...)" 2 "$(merge "out=\"\$($M 102 --squash 2>&1)\"; echo \"\$out\"")"
+check "merge in backticks inside quotes" 2 "$(merge "echo \"merged: \`$M 102 --squash\`\"")"
+check "merge in an unquoted-terminator heredoc" 2 "$(merge "cat <<X
+\$($M 102 --squash)
+X")"
+check "bash -c" 2 "$(merge "bash -c '$M 102 --squash'")"
+check "eval" 2 "$(merge "eval \"$M 102\"")"
+check "accepted form on two lines" 2 "$(merge "$M 101 $OK
+echo done")"
 # Fails closed when the regex cannot be read (no git, no skill file).
 mkdir -p "$tmp/empty"
 jq -n --arg c "$M 101" '{tool_name:"Bash", tool_input:{command:$c}}' |
@@ -172,6 +184,20 @@ check "glob with an absolute pattern" 2 "$(iso '{"tool_name":"Glob","tool_input"
 check "git diff with own pathspec" 0 "$(iso "$(bash_in "$R" 'git diff -- tools/verifier-ts')")"
 check "git log pathspec relative to own dir" 0 "$(iso "$(bash_in "$R/services/verifier" 'git log --oneline -- .')")"
 check "go test ./... in own dir" 0 "$(iso "$(bash_in "$R/services/verifier" 'go test ./...')")"
+check "repo root with a slash" 2 "$(iso "$(bash_in "$R/services/verifier" "rg canonical $R/")")"
+check "repo root slash star" 2 "$(iso "$(bash_in "$R/services/verifier" "grep -rn x $R/*")")"
+check "find from the repo root" 2 "$(iso "$(bash_in "$R/services/verifier" "find $R/ -name '*.ts'")")"
+check "pathspec with the repo root" 2 "$(iso "$(bash_in "$R" "git log -p -- services/verifier $R/")")"
+check "contracts plus the repo root" 2 "$(iso "$(bash_in "$R" "rg canonical contracts $R/")")"
+check "chained git log without pathspec" 2 "$(iso "$(bash_in "$R" 'git log -p -- services/verifier && git log -p')")"
+check "git show after a scoped log" 2 "$(iso "$(bash_in "$R" 'git log -p --all -- services/verifier; git show HEAD~1')")"
+check "echo -- then git log" 2 "$(iso "$(bash_in "$R/services/verifier" 'echo -- ok; git log -p')")"
+check "git stash show" 2 "$(iso "$(bash_in "$R/services/verifier" 'git stash show -p')")"
+check "git format-patch" 2 "$(iso "$(bash_in "$R/services/verifier" 'git format-patch -1 HEAD')")"
+check "redirect to /dev/null" 0 "$(iso "$(bash_in "$R/services/verifier" 'go build ./... > /dev/null 2> /dev/null')")"
+check "absolute repo path into contracts" 0 "$(iso "$(bash_in "$R/services/verifier" "go run ./cmd/verifier $R/contracts/fixtures/v1.ndjson")")"
+check "tee to /tmp" 2 "$(iso "$(bash_in "$R/tools/verifier-ts" 'pnpm test | tee /tmp/out.txt')")"
+check "git pathspec magic" 2 "$(iso "$(bash_in "$R/services/verifier" "git log -p -- ':(top)'")")"
 
 printf 'hooks.test.sh: %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
