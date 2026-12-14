@@ -179,11 +179,19 @@ Codex process that did not write or orchestrate the change. To start one:
 When Antigravity orchestrates, the same gate holds. It meets the
 `odc-reviewer` requirement with a fresh Claude run through `claude -p --model
 opus` (see "Dispatch by role"), set up like the Codex reviewer above, never
-with a Gemini subagent.
+with a Gemini subagent. If Claude has hit its usage limit (`model-usage
+--once`, see "Wrap up at 90% usage"), Antigravity either runs a fresh
+`codex exec` reviewer by exactly the Codex-orchestrator steps above
+(`REVIEW.diff`, `PR.json`, `TICKET.md`, the `odc-reviewer.md` text, the sha in
+the verdict, the sparse-worktree line for a verifier PR), or leaves the PR
+open and marked unreviewed in the hand-off for the next Claude session. It
+never merges on a Gemini review.
 
 A UI PR also needs the `odc-ui-reviewer` review, which checks the screens in
-a real browser: a fresh Antigravity run with its built-in browser, or Claude
-with the desktop browser tools. Either way it is a context that did not write
+a real browser: a fresh Antigravity run through its built-in browser
+subagent inside an Antigravity session (not headless `agy -p --sandbox`,
+which is untested for browser work), or Claude with the desktop browser
+tools. Either way it is a context that did not write
 or orchestrate the change, follows `.claude/agents/odc-ui-reviewer.md`, and
 names the sha. Codex has no browser here, so under a Codex orchestrator a UI
 PR waits for an Antigravity or Claude session to run that review. Any PR whose
@@ -306,12 +314,19 @@ Run it headless in its own worktree:
   review and never replace it; only a fresh run briefed with
   `.claude/agents/odc-ui-reviewer.md` counts as the `odc-ui-reviewer` review
   ("Merging"). Post its verdicts on the PR so they are recorded.
+- **The headless command above is for code, text and reviews of a diff.**
+  Real-browser work (the `odc-ui-reviewer` review, live-page diagnosis) runs
+  through Antigravity's built-in browser subagent in an Antigravity session,
+  not `agy -p --sandbox`, which is untested for browser work.
 
 ### Wrap up at 90% usage
 
-Check usage (`mcp__ccd_session_mgmt__get_usage`, a deferred tool: load it with
-`ToolSearch` first) at each checkpoint of a long run: a push, a PR, CI going
-green, a lead's report. At about 90% (operator, 2026-10-20):
+Check usage at each checkpoint of a long run: a push, a PR, CI going green, a
+lead's report. On the operator's Mac, run `model-usage --once`
+(`~/.local/bin/model-usage`): it prints the live remaining 5-hour and weekly
+quota for Claude, Codex and Antigravity in one snapshot. Elsewhere, Claude's
+own usage is `mcp__ccd_session_mgmt__get_usage` (a deferred tool: load it with
+`ToolSearch` first). At about 90% (operator, 2026-10-20):
 
 1. Tell every lead and subagent to stop starting new work, finish or park the
    current step, and report.
@@ -324,23 +339,32 @@ green, a lead's report. At about 90% (operator, 2026-10-20):
    Claude memory directory. Each lead writes its own memory file; only the
    orchestrator edits the `MEMORY.md` index line. Repo `memory/` changes only
    at merge time on `master`.
-4. **Hand off to Codex if it can continue** (operator, 2026-11-07). See below.
+4. **Hand off to the engine with the most quota left** (operator,
+   2026-11-07; widened to Antigravity 2026-12-14). Run `model-usage --once`
+   and pick, of Codex and Antigravity, the one with the most quota left,
+   counting each by the lower of its 5-hour and weekly remaining. See below.
 5. Tell the operator in two or three lines where the work stopped and what
    the next session starts with. Then stop.
 
 ### Hand off to Codex as the next orchestrator
 
-When Claude usage is running out and Codex has more left, Codex can take over
-as orchestrator. This works only where the `codex` CLI is installed and signed
-in, and the session has the terminal tools (the operator's Mac). If
-`command -v codex` finds nothing, or the terminal tools are missing (any cloud
-session), skip this step.
+When Claude usage is running out, orchestration goes to whichever remaining
+engine `model-usage --once` shows with the most quota left (step 4 above).
+The steps below are for Codex. If Antigravity has more, write the same
+hand-off and ask the operator to open an Antigravity session on it, pointing
+at the same files; it then orchestrates as "Dispatch by role" and "Merging"
+describe for Antigravity. The Codex route works only where the `codex` CLI is
+installed and signed in, and the session has the terminal tools (the
+operator's Mac). If `command -v codex` finds nothing, or the terminal tools
+are missing (any cloud session), skip it.
 
-- **Ask the operator in one popup** (Claude cannot see how much Codex usage is
-  left): "Claude usage is at about 90%. Codex can carry on as the orchestrator
-  from the hand-off notes." Options: "Hand off to Codex (Recommended): Codex
-  continues in a terminal tab." / "Stop here: the next Claude session
-  continues."
+- **Ask the operator in one popup,** naming the engine and its quota from
+  `model-usage --once`: "Claude usage is at about 90%. Codex has the most
+  quota left (<5-hour>/<weekly>) and can carry on as the orchestrator from the
+  hand-off notes." Options: "Hand off to Codex (Recommended): Codex continues
+  in a terminal tab." / "Stop here: the next Claude session continues." If
+  `model-usage` is not available, say so in the popup; Claude cannot see the
+  other engines' usage without it.
 - **Write the hand-off** in the memory file from step 3: the goal, the
   operator's answers so far, open questions, branches and PRs with their
   state, and the next step.
@@ -435,6 +459,16 @@ branches, PRs and merging, `odc-pipeline` is the source; this file follows it.
 Each engine has a role (operator, 2026-12-14). Send a unit to the engine whose
 role covers it; the routing table below gives the row-by-row detail.
 
+**This replaces the 2026-12-07 "no Antigravity" rule everywhere in the repo**
+(operator, 2026-12-14), including the line in `memory/INDEX.md`, which is
+corrected on `master` at the next merge. Antigravity now works by the role
+below. What does not change: either verifier, `contracts/` and ADRs stay
+strictly with Claude Opus.
+
+**Check the balance before dispatching:** `model-usage --once` (see "Wrap up
+at 90% usage") shows the live 5-hour and weekly quota left for Claude, Codex
+and Antigravity, and tells the orchestrator which way to shift shared units.
+
 - **Claude** (Opus or Sonnet). Architecture, `contracts/` and ADRs
   (`odc-architect`); either verifier (`odc-verifier-builder`, Opus, sparse
   worktree); the required fresh-context pre-merge review (`odc-reviewer`);
@@ -446,13 +480,17 @@ role covers it; the routing table below gives the row-by-row detail.
   `claude -p --model opus|sonnet --allowedTools "<tools>" -- "<brief>" < /dev/null`.
   Each `claude -p` run is a fresh context. It loads `CLAUDE.md` but not a
   role, so the brief names the `.claude/agents/<role>.md` file to follow.
+  For a verifier build or a verifier review, run it from a sparse worktree
+  and add to the brief: read nothing outside this worktree, and do not use
+  git to read other paths.
 - **Codex** (`codex exec`, `codex review`). Scoped feature implementation,
   backend and frontend; refactors; bug fixes; writing and running unit and
   integration tests; independent second reviews (`codex review`). See "Use
   Codex where it helps".
 - **Antigravity** (Gemini, `agy`). Orchestrating a session opened in
-  Antigravity; real-browser UI checks and the `odc-ui-reviewer` role with
-  its built-in Chromium browser; visual mockups (`odc-design`); quick
+  Antigravity; real-browser UI checks and the `odc-ui-reviewer` role through
+  its built-in browser subagent in an Antigravity session (not headless
+  `agy -p --sandbox`); visual mockups (`odc-design`); quick
   diagnosis of a live page. See "Use Antigravity as a third delegate".
 
 **When Antigravity orchestrates,** its built-in `invoke_subagent` runs
@@ -488,6 +526,7 @@ Codex is low on usage (see "Dispatch by role").
 | Building either verifier (contracts-only, fresh context)       | **Opus**                               | `odc-verifier-builder`           |
 | Pre-merge review (fresh context)                               | **Opus**                               | `odc-reviewer`                   |
 | Pre-merge review when Codex orchestrates ("Merging")           | **Codex**                              | fresh `codex exec`               |
+| Pre-merge review when Antigravity orchestrates ("Merging")     | **Opus** (Codex if Claude is out)      | `claude -p` / fresh `codex exec` |
 | UI and design review of a UI PR (fresh context)                | **Antigravity** / Opus                 | `odc-ui-reviewer`                |
 | Visual mockups; quick diagnosis of a live page                 | **Antigravity** / Opus                 | `odc-design` / (browser)         |
 | Second, independent review of a UI or complex PR               | **Codex**                              | `codex review`                   |
@@ -500,7 +539,7 @@ Codex is low on usage (see "Dispatch by role").
 | Running tests or guards and reporting the output               | **Codex** ~half / Sonnet               | `codex exec` / `odc-navigator`   |
 | Simple implementation: a one-behaviour fix with a clear spec   | **Codex** ~half / Sonnet               | `codex exec` / `odc-navigator`   |
 | Merge mechanics and the merge checklist, memory included       | **Sonnet** (Claude orchestrator)       | `odc-navigator`                  |
-| Taking over as orchestrator when Claude usage runs out         | **Codex**                              | (hand-off — see above)           |
+| Taking over as orchestrator when Claude usage runs out         | **Codex** / Antigravity (most quota)   | (hand-off — see above)           |
 
 **The line between "simple" and "complex" implementation.** Codex takes
 about half of both, with one exception: `contracts/` work and ADRs never go
