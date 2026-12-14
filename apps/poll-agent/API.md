@@ -10,6 +10,14 @@ When a vote is recorded, the session transcript is replaced with a single
 assistant message (`Q-015`). It says `Saved: <labels>.` and adds `Your chat
 messages were cleared for privacy.` if the transcript contained a user message.
 
+Storage (`Q-042`): with `POLL_AGENT_DATABASE_URL` set, polls, options, ballots,
+comments and endorsements persist in PostgreSQL `poll_agent_*` tables, created
+on boot if missing and seeded with the demo polls when empty. `DATABASE_URL` is
+deliberately ignored so the server never writes into Pulse's database. Unset,
+the server uses the in-memory store. Chat sessions are always in memory and end
+on restart. Unexpected server errors return `500 {"error":"Internal server
+error"}` without internal detail.
+
 ## Live endpoints
 
 ### `GET /api/health`

@@ -8,7 +8,11 @@ import {
   type CommentSort,
   type ModerationService,
 } from "./comments.js";
-import { InMemoryPollStore, type PollSession } from "./domain.js";
+import {
+  InMemoryPollStore,
+  PollValidationError,
+  type PollSession,
+} from "./domain.js";
 import {
   EMBED_SESSION_COOKIE,
   getOrAssignVoterId,
@@ -80,6 +84,12 @@ function toPublicSession(session: PollSession) {
   };
 }
 
+/** Ballot rejections become 400s; storage failures propagate as 500s. */
+function ballotErrorMessage(err: unknown): string {
+  if (err instanceof PollValidationError) return err.message;
+  throw err;
+}
+
 export interface ServerDeps {
   store?: PollStore;
   llm?: LlmAdapter;
@@ -111,6 +121,12 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       : randomBytes(32).toString("hex"));
   const inFlightSessions = new Set<string>();
   const app = Fastify({ logger: false });
+  // Never echo internal (e.g. database) error text to clients; 4xx keep
+  // Fastify's default body.
+  app.setErrorHandler((err: { statusCode?: number }, _req, reply) => {
+    if ((err.statusCode ?? 500) < 500) return reply.send(err);
+    return reply.code(500).send({ error: "Internal server error" });
+  });
 
   app.get("/api/health", async () => {
     return { status: "ok", service: "poll-agent" };
@@ -176,27 +192,29 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
 
   app.get("/api/polls", async () => {
     return {
-      polls: store.listPolls().map((p) => {
-        const trending = store.getTrendingThemes(p.id);
-        return {
-          id: p.id,
-          title: p.title,
-          prompt: p.prompt,
-          category: p.category ?? "community",
-          method: p.method,
-          ...(p.methodParams ? { methodParams: p.methodParams } : {}),
-          optionCount: p.options.length,
-          totalVotes: trending?.totalVotes ?? 0,
-          themes: trending?.themes ?? [],
-        };
-      }),
+      polls: await Promise.all(
+        (await store.listPolls()).map(async (p) => {
+          const trending = await store.getTrendingThemes(p.id);
+          return {
+            id: p.id,
+            title: p.title,
+            prompt: p.prompt,
+            category: p.category ?? "community",
+            method: p.method,
+            ...(p.methodParams ? { methodParams: p.methodParams } : {}),
+            optionCount: p.options.length,
+            totalVotes: trending?.totalVotes ?? 0,
+            themes: trending?.themes ?? [],
+          };
+        }),
+      ),
     };
   });
 
   app.post<{ Params: { pollId: string } }>(
     "/api/polls/:pollId/options",
     async (req, reply) => {
-      if (!store.getPoll(req.params.pollId)) {
+      if (!(await store.getPoll(req.params.pollId))) {
         return reply.code(404).send({ error: "Poll not found" });
       }
       const parsed = AddOptionBodySchema.safeParse(req.body);
@@ -205,7 +223,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           .code(400)
           .send({ error: "Option label must be 2 to 80 characters" });
       }
-      const added = store.addOption(req.params.pollId, {
+      const added = await store.addOption(req.params.pollId, {
         label: parsed.data.label,
         ...(parsed.data.description !== undefined
           ? { description: parsed.data.description }
@@ -214,7 +232,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!added) {
         return reply.code(404).send({ error: "Poll not found" });
       }
-      const trending = store.getTrendingThemes(req.params.pollId);
+      const trending = await store.getTrendingThemes(req.params.pollId);
       return reply.code(added.created ? 201 : 200).send({
         option: {
           optionId: added.option.id,
@@ -231,11 +249,11 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     "/api/polls/:pollId/sessions",
     async (req, reply) => {
       // Check poll existence before assigning a voter cookie.
-      if (!store.getPoll(req.params.pollId)) {
+      if (!(await store.getPoll(req.params.pollId))) {
         return reply.code(404).send({ error: "Poll not found" });
       }
       const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
-      const session = store.createSession(req.params.pollId, voterId);
+      const session = await store.createSession(req.params.pollId, voterId);
       if (!session) {
         return reply.code(404).send({ error: "Poll not found" });
       }
@@ -246,7 +264,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   app.get<{ Params: { sessionId: string } }>(
     "/api/sessions/:sessionId",
     async (req, reply) => {
-      const session = store.getSession(req.params.sessionId);
+      const session = await store.getSession(req.params.sessionId);
       if (!session) {
         return reply.code(404).send({ error: "Session not found" });
       }
@@ -260,7 +278,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   app.post<{ Params: { sessionId: string } }>(
     "/api/sessions/:sessionId/messages",
     async (req, reply) => {
-      const session = store.getSession(req.params.sessionId);
+      const session = await store.getSession(req.params.sessionId);
       if (!session) {
         return reply.code(404).send({ error: "Session not found" });
       }
@@ -290,7 +308,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           .send({ error: "Message content must be 1 to 1000 characters" });
       }
 
-      const poll = store.getPoll(session.pollId);
+      const poll = await store.getPoll(session.pollId);
       if (!poll) {
         return reply.code(404).send({ error: "Poll not found" });
       }
@@ -316,7 +334,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         inFlightSessions.delete(session.id);
       }
 
-      const afterAwait = store.getSession(session.id);
+      const afterAwait = await store.getSession(session.id);
       if (!afterAwait || afterAwait.state === "recorded") {
         return reply
           .code(409)
@@ -388,7 +406,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   app.post<{ Params: { sessionId: string } }>(
     "/api/sessions/:sessionId/confirm",
     async (req, reply) => {
-      const session = store.getSession(req.params.sessionId);
+      const session = await store.getSession(req.params.sessionId);
       if (!session) {
         return reply.code(404).send({ error: "Session not found" });
       }
@@ -428,7 +446,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
 
       let optionIdToRecord = session.proposal.optionId;
       if (session.proposal.isNewOption) {
-        const added = store.addOption(session.pollId, {
+        const added = await store.addOption(session.pollId, {
           label: session.proposal.optionLabel,
           description: session.proposal.summary,
         });
@@ -440,14 +458,13 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
 
       let updated;
       try {
-        updated = store.recordVote(session.id, optionIdToRecord);
+        updated = await store.recordVote(session.id, optionIdToRecord);
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : "Invalid ballot for this poll";
+        const message = ballotErrorMessage(err);
         return reply.code(400).send({ error: message });
       }
-      const results = store.getResults(session.pollId);
-      const trending = store.getTrendingThemes(session.pollId);
+      const results = await store.getResults(session.pollId);
+      const trending = await store.getTrendingThemes(session.pollId);
       return {
         session: toPublicSession(updated),
         results,
@@ -459,7 +476,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   app.post<{ Params: { sessionId: string } }>(
     "/api/sessions/:sessionId/select",
     async (req, reply) => {
-      const session = store.getSession(req.params.sessionId);
+      const session = await store.getSession(req.params.sessionId);
       if (!session) {
         return reply.code(404).send({ error: "Session not found" });
       }
@@ -475,7 +492,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!parsed.success) {
         return reply.code(400).send({ error: "Valid optionId is required" });
       }
-      const poll = store.getPoll(session.pollId);
+      const poll = await store.getPoll(session.pollId);
       if (!poll) {
         return reply.code(404).send({ error: "Poll not found" });
       }
@@ -490,14 +507,13 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (session.state === "recorded") {
         let updated;
         try {
-          updated = store.recordVote(session.id, option.id);
+          updated = await store.recordVote(session.id, option.id);
         } catch (err) {
-          const message =
-            err instanceof Error ? err.message : "Invalid ballot for this poll";
+          const message = ballotErrorMessage(err);
           return reply.code(400).send({ error: message });
         }
-        const results = store.getResults(session.pollId);
-        const trending = store.getTrendingThemes(session.pollId);
+        const results = await store.getResults(session.pollId);
+        const trending = await store.getTrendingThemes(session.pollId);
         return {
           session: toPublicSession(updated),
           results,
@@ -518,7 +534,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   app.post<{ Params: { sessionId: string } }>(
     "/api/sessions/:sessionId/ballot",
     async (req, reply) => {
-      const session = store.getSession(req.params.sessionId);
+      const session = await store.getSession(req.params.sessionId);
       if (!session) {
         return reply.code(404).send({ error: "Session not found" });
       }
@@ -536,21 +552,20 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           error: "Ballot must include at least one { optionId, value } pair",
         });
       }
-      if (!store.getPoll(session.pollId)) {
+      if (!(await store.getPoll(session.pollId))) {
         return reply.code(404).send({ error: "Poll not found" });
       }
       try {
-        const updated = store.recordBallot(session.id, parsed.data.pairs);
-        const results = store.getResults(session.pollId);
-        const trending = store.getTrendingThemes(session.pollId);
+        const updated = await store.recordBallot(session.id, parsed.data.pairs);
+        const results = await store.getResults(session.pollId);
+        const trending = await store.getTrendingThemes(session.pollId);
         return {
           session: toPublicSession(updated),
           results,
           themes: trending?.themes ?? [],
         };
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : "Invalid ballot for this poll";
+        const message = ballotErrorMessage(err);
         return reply.code(400).send({ error: message });
       }
     },
@@ -560,7 +575,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     "/api/polls/:pollId/cards",
     async (req, reply) => {
       reply.header("Cache-Control", "no-store");
-      const poll = store.getPoll(req.params.pollId);
+      const poll = await store.getPoll(req.params.pollId);
       if (!poll) {
         return reply.code(404).send({ error: "Poll not found" });
       }
@@ -572,13 +587,15 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   app.get<{ Params: { pollId: string } }>(
     "/api/polls/:pollId/my-vote",
     async (req, reply) => {
-      const poll = store.getPoll(req.params.pollId);
+      const poll = await store.getPoll(req.params.pollId);
       if (!poll) {
         return reply.code(404).send({ error: "Poll not found" });
       }
       reply.header("Cache-Control", "no-store");
       const voterId = readCallerVoterId(req, allowHeaderVoterId);
-      const ballot = voterId ? store.getVoterBallot(poll.id, voterId) : null;
+      const ballot = voterId
+        ? await store.getVoterBallot(poll.id, voterId)
+        : null;
       return { pollId: poll.id, method: poll.method, ballot };
     },
   );
@@ -600,13 +617,13 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         .send({ error: "sort must be balanced, trending, or random" });
     }
     const sort: CommentSort = parsedSort.data;
-    const comments = store.listComments(req.params.pollId, sort);
+    const comments = await store.listComments(req.params.pollId, sort);
     if (!comments) {
       return reply.code(404).send({ error: "Poll not found" });
     }
     const voterId = readCallerVoterId(req, allowHeaderVoterId);
     const endorsedCommentIds = voterId
-      ? store.getEndorsedCommentIds(req.params.pollId, voterId)
+      ? await store.getEndorsedCommentIds(req.params.pollId, voterId)
       : [];
     reply.header("Cache-Control", "no-store");
     return {
@@ -621,7 +638,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   app.post<{ Params: { pollId: string } }>(
     "/api/polls/:pollId/comments",
     async (req, reply) => {
-      const poll = store.getPoll(req.params.pollId);
+      const poll = await store.getPoll(req.params.pollId);
       if (!poll) {
         return reply.code(404).send({ error: "Poll not found" });
       }
@@ -657,7 +674,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           category: decision.category,
         });
       }
-      const comment = store.addComment(poll.id, {
+      const comment = await store.addComment(poll.id, {
         content: parsed.data.content,
         optionId: parsed.data.optionId ?? null,
         anonymous,
@@ -672,14 +689,14 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   app.post<{ Params: { pollId: string; commentId: string } }>(
     "/api/polls/:pollId/comments/:commentId/endorse",
     async (req, reply) => {
-      if (!store.getPoll(req.params.pollId)) {
+      if (!(await store.getPoll(req.params.pollId))) {
         return reply.code(404).send({ error: "Poll not found" });
       }
-      if (!store.hasComment(req.params.pollId, req.params.commentId)) {
+      if (!(await store.hasComment(req.params.pollId, req.params.commentId))) {
         return reply.code(404).send({ error: "Comment not found" });
       }
       const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
-      const updated = store.endorseComment(
+      const updated = await store.endorseComment(
         req.params.pollId,
         req.params.commentId,
         voterId,
@@ -697,7 +714,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     if (rawOrigin && !allowedEmbedOrigins.has(rawOrigin)) {
       return reply.code(403).send({ error: "Origin not allowed for MCP" });
     }
-    const outcome = handleMcpRequest(req.body, store);
+    const outcome = await handleMcpRequest(req.body, store);
     if (outcome.body === undefined) {
       return reply.code(outcome.statusCode).send();
     }
@@ -707,7 +724,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   app.get<{ Params: { pollId: string } }>(
     "/api/polls/:pollId/results",
     async (req, reply) => {
-      const results = store.getResults(req.params.pollId);
+      const results = await store.getResults(req.params.pollId);
       if (!results) {
         return reply.code(404).send({ error: "Poll not found" });
       }

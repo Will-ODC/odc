@@ -1,9 +1,11 @@
 export { buildServer, type ServerDeps } from "./server.js";
-export type { PollStore } from "./store.js";
+export type { Awaitable, PollStore } from "./store.js";
 export {
   DEFAULT_MAX_TURNS,
   InMemoryPollStore,
+  PollValidationError,
   SEEDED_POLLS,
+  type NewCommentInput,
   type ChatAttachment,
   type ChatMessage,
   type Poll,
