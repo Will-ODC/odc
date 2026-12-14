@@ -10,6 +10,7 @@ import type {
 import { getPollReference } from "./pollReferences.js";
 
 const EMBED_SDK_VERSION = "1.7.0";
+const EMBED_SDK_SELECTOR = `script[data-onstep-embed="${EMBED_SDK_VERSION}"]`;
 const EMBED_SDK_SRI =
   "sha384-b4flDQNO9eT1B9E1tS4caq2lQ5BUaXgFUpi95xK5fxtYJMr13MdsjUPC2FPrPGId";
 const PRELOADED_KEYS_STORAGE = "odc_poll_agent_preloaded_keys_v1";
@@ -59,9 +60,7 @@ declare global {
 function loadOnStepSdk(appOrigin: string): Promise<OnStepGlobal> {
   if (window.OnStep) return Promise.resolve(window.OnStep);
   return new Promise((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>(
-      `script[data-onstep-embed="${EMBED_SDK_VERSION}"]`,
-    );
+    const existing = document.head.querySelector(EMBED_SDK_SELECTOR);
     if (existing) {
       existing.addEventListener("load", () =>
         window.OnStep
@@ -88,6 +87,10 @@ function loadOnStepSdk(appOrigin: string): Promise<OnStepGlobal> {
     };
     document.head.appendChild(script);
   });
+}
+
+function removeUnloadedOnStepSdk(): void {
+  if (!window.OnStep) document.head.querySelector(EMBED_SDK_SELECTOR)?.remove();
 }
 
 export function preloadOnStepSdk(appOrigin: string): void {
@@ -367,7 +370,10 @@ export function EmbedChatPane({
     setEmbedError(null);
     setReady(false);
     setTimedOut(false);
-    const readyTimer = setTimeout(() => setTimedOut(true), readyTimeoutMs);
+    const readyTimer = setTimeout(() => {
+      removeUnloadedOnStepSdk();
+      setTimedOut(true);
+    }, readyTimeoutMs);
 
     void loadOnStepSdk(appOrigin)
       .then((OnStep) => {
@@ -764,6 +770,12 @@ export function EmbedChatPane({
     if (readyRef.current) scheduleFallbackKickoff(embedded, sessionKey);
   }, [poll, isFirstVisit, sessionKey]);
 
+  const alertMessage =
+    embedError ??
+    (timedOut
+      ? "AI chat took too long to connect. You can still vote on the poll, or try again."
+      : null);
+
   return (
     <div
       className="embed-shell"
@@ -771,32 +783,30 @@ export function EmbedChatPane({
       aria-label="LL-Lamb embedded poll chat"
     >
       <PollChatSummary poll={poll} isFirstVisit={isFirstVisit} />
-      {embedError && (
+      {alertMessage !== null && (
         <div className="error-banner" role="alert">
-          <span>{embedError}</span>
-        </div>
-      )}
-      {timedOut && (
-        <div className="error-banner" role="alert">
-          <span>
-            AI chat took too long to connect. You can still vote on the poll, or
-            try again.
-          </span>
+          <span>{alertMessage}</span>
           {onTimeoutRetry && (
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={onTimeoutRetry}
+              onClick={() => {
+                removeUnloadedOnStepSdk();
+                onTimeoutRetry();
+              }}
             >
               Retry
             </button>
           )}
         </div>
       )}
-      {!ready && !embedError && !timedOut && (
+      {!ready && alertMessage === null && (
         <p className="embed-loading">Opening poll chat…</p>
       )}
-      <div className="embed-frame-clip" hidden={timedOut}>
+      <div
+        className="embed-frame-clip"
+        hidden={timedOut || (!ready && embedError !== null)}
+      >
         <div ref={containerRef} className="embed-frame-host" />
       </div>
     </div>

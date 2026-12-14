@@ -56,6 +56,7 @@ const POLL_B: PollSummary = {
 
 afterEach(() => {
   cleanup();
+  document.head.querySelector("script[data-onstep-embed]")?.remove();
   vi.restoreAllMocks();
   vi.useRealTimers();
   window.sessionStorage.clear();
@@ -330,6 +331,68 @@ describe("EmbedChatPane & pollReferences", () => {
     expect(screen.getByText(POLL_A.prompt)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(onTimeoutRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["timeout", "SDK initialization failure"])(
+    "loads a fresh SDK script on Retry after %s",
+    async (failure) => {
+      vi.useFakeTimers();
+      const onTimeoutRetry = vi.fn();
+      const view = pane(POLL_A, false, { onTimeoutRetry });
+      const { unmount } = render(view);
+      const stalledScript = document.head.querySelector(
+        "script[data-onstep-embed]",
+      );
+      expect(stalledScript).toBeTruthy();
+      expect(window.OnStep).toBeUndefined();
+
+      if (failure === "timeout") {
+        act(() => vi.advanceTimersByTime(8000));
+        expect(stalledScript?.isConnected).toBe(false);
+      } else {
+        await act(async () => fireEvent.load(stalledScript!));
+        expect(screen.getByRole("alert").textContent).toContain(
+          "LL-Lamb embed SDK did not initialize",
+        );
+      }
+
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(onTimeoutRetry).toHaveBeenCalledTimes(1);
+      unmount();
+      render(view);
+
+      const freshScript = document.head.querySelector(
+        "script[data-onstep-embed]",
+      );
+      expect(freshScript).toBeTruthy();
+      expect(freshScript).not.toBe(stalledScript);
+      expect(stalledScript?.isConnected).toBe(false);
+    },
+  );
+
+  it("keeps Retry available and the failed iframe hidden after a late SDK error", async () => {
+    vi.useFakeTimers();
+    const sdk = installMockOnStep();
+    const onTimeoutRetry = vi.fn();
+    const onAuthError = vi.fn();
+    const { container } = render(
+      pane(POLL_A, false, { onTimeoutRetry, onAuthError }),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(8000));
+    const iframe = container.querySelector("iframe");
+    expect(iframe).toBeTruthy();
+
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    act(() => sdk.emit("error", { message: "Chat connection failed." }));
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Chat connection failed.");
+    const retry = screen.getByRole("button", { name: "Retry" });
+    expect(alert.contains(retry)).toBe(true);
+    expect(iframe?.closest("[hidden]")).toBeTruthy();
+    fireEvent.click(retry);
+    expect(onTimeoutRetry).toHaveBeenCalledTimes(1);
+    expect(onAuthError).not.toHaveBeenCalled();
   });
 
   it.each(["ready", "error"])(
