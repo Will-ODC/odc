@@ -19,11 +19,12 @@ const phoneRules = (css: string) => {
   throw new Error("unclosed phone media block");
 };
 
-it("gives only the boxed buttons a full-height touch target on a phone", () => {
+it("gives boxed buttons and opted-in quiet buttons full-height phone targets", () => {
   const phone = phoneRules(read("../src/components/Button.css"));
   expect(phone).toMatch(
-    /\.btn--primary,\s*\.btn--secondary \{[^}]*min-height: var\(--touch\);/,
+    /\.btn--touch,\s*\.btn--primary,\s*\.btn--secondary \{[^}]*min-height: var\(--touch\);/,
   );
+  expect(phone).toMatch(/\.btn--touch \{[^}]*min-inline-size: var\(--touch\);/);
   // A quiet button sits inside a sentence ("… Change") and must stay inline.
   expect(phone).not.toMatch(/(^|[\s,{])\.btn\s*[,{]/);
   expect(phone).not.toContain(".btn--quiet");
@@ -164,7 +165,7 @@ it("defines the focus ring once, including choice wrappers and saved-answer focu
   const allowed = new Set([
     "components/IntroPage.css: .welcome h1:focus",
     "components/VoteCard.css: .vote-card__note:focus",
-    "screens/SignIn.css: .signin__title:focus",
+    "components/SignIn.css: .signin__title:focus",
     "screens/NewPoll.css: .post__title:focus",
     "screens/Conversation.css: .conversation__hero h1:focus",
     // Focused by script when the posted notice closes before the question loads.

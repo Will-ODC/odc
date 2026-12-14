@@ -3,7 +3,7 @@ import type { CommunityChoice } from "../api/types.js";
 import { Button } from "./Button.js";
 import { Choice } from "./Choice.js";
 import { ScreenFrame } from "./ScreenFrame.js";
-import "../screens/SignIn.css";
+import "./SignIn.css";
 
 /**
  * Which community, when an address belongs to more than one (P2, ADR-0023).
@@ -27,7 +27,7 @@ export function ChooseCommunity({
   onPick,
   onBack,
 }: {
-  variant?: "signIn" | "signUp";
+  variant?: "signIn" | "signUp" | "reset";
   email: string;
   communities: CommunityChoice[];
   sending: boolean;
@@ -64,7 +64,11 @@ export function ChooseCommunity({
   const headingText = signingUp
     ? "Which community are you joining?"
     : "Which community are you signing in to?";
-  const sendLabel = signingUp ? "Send confirmation link" : "Send my link";
+  const sendLabel = signingUp
+    ? "Send confirmation link"
+    : variant === "reset"
+      ? "Send sign-in link"
+      : "Send my link";
 
   return (
     <ScreenFrame>
@@ -72,9 +76,12 @@ export function ChooseCommunity({
         {headingText}
       </h1>
       <p className="signin__lede">
-        <b>{email}</b> belongs to more than one. Choose one and we will send
-        your {link}. If you have signed in before, you stay in the community you
-        first joined.
+        <b>{email}</b> belongs to more than one.{" "}
+        {variant === "reset"
+          ? "Choose one to get a sign-in link."
+          : `Choose one and we will send your ${link}.`}{" "}
+        If you have signed in before, you stay in the community you first
+        joined.
       </p>
 
       <form className="signin__form" onSubmit={submit} noValidate>

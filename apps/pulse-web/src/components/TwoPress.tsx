@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { buttonClasses } from "./Button.js";
 import "./TwoPress.css";
 
 /** How far the confirmed action has got. `useSession` reports exactly this. */
@@ -55,7 +56,7 @@ export function TwoPress({
    * `link` is the quiet text button the top bar uses; `primary` is a page's
    * main action, full size.
    */
-  variant?: "link" | "primary";
+  variant?: "link" | "primary" | "secondary";
 }) {
   const [asking, setAsking] = useState(false);
   const questionId = useId();
@@ -74,7 +75,10 @@ export function TwoPress({
   }, [progress.status]);
 
   const sending = progress.status === "sending";
-  const action = `two-press__action two-press__action--${variant}`;
+  const action =
+    variant === "secondary"
+      ? buttonClasses("secondary", "small")
+      : `two-press__action two-press__action--${variant}`;
 
   if (!asking) {
     return (
@@ -114,7 +118,11 @@ export function TwoPress({
       </button>
       <button
         type="button"
-        className={`two-press__action two-press__action--${variant === "primary" ? "secondary" : "link"}`}
+        className={
+          variant === "secondary"
+            ? `${buttonClasses("quiet")} btn--touch`
+            : `two-press__action two-press__action--${variant === "primary" ? "secondary" : "link"}`
+        }
         disabled={sending}
         onClick={() => {
           setAsking(false);

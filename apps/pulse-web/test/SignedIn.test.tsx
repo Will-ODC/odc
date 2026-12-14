@@ -82,6 +82,10 @@ describe("who is signed in, and the way out", () => {
       />,
     );
     await user.tab();
+    const manage = screen.getByRole("link", { name: "Manage account" });
+    expect(manage.getAttribute("href")).toBe("/account");
+    expect(document.activeElement).toBe(manage);
+    await user.tab();
     expect(document.activeElement).toBe(
       screen.getByRole("link", { name: "Your profile" }),
     );
