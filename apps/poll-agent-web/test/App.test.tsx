@@ -594,7 +594,9 @@ describe("Poll Agent Web UI", () => {
     expect(screen.getByRole("region", { name: "Open polls" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "← Back to poll" }));
     expect(screen.queryByRole("region", { name: "Open polls" })).toBeNull();
-    expect(document.activeElement).toBe(browse);
+    expect(document.activeElement).toBe(
+      screen.getByRole("link", { name: "← All polls" }),
+    );
     expect(questionCard()).toBeTruthy();
   });
 
@@ -2437,7 +2439,7 @@ describe("Poll Agent Web UI", () => {
     expect(document.activeElement).toBe(menu);
 
     const openNav = async () => {
-      await user.click(menu);
+      await user.click(screen.getByRole("button", { name: "Show navigation" }));
       return within(
         screen.getByRole("navigation", { name: "Primary navigation" }),
       );
@@ -2448,14 +2450,36 @@ describe("Poll Agent Web UI", () => {
         .getByRole("button", { name: "Current poll" })
         .getAttribute("aria-current"),
     ).toBe("page");
+    expect(
+      pollNav
+        .getByRole("button", { name: SAMPLE_POLL.title })
+        .getAttribute("aria-current"),
+    ).toBe("true");
+    expect(
+      pollNav
+        .getByRole("button", { name: secondPoll.title })
+        .hasAttribute("aria-current"),
+    ).toBe(false);
     await user.click(pollNav.getByRole("button", { name: "Home" }));
     expect(screen.getByRole("region", { name: "Open polls" })).toBeTruthy();
+    const homeMenu = screen.getByRole("button", { name: "Show navigation" });
+    expect(homeMenu.closest("header")?.querySelector("h1")?.textContent).toBe(
+      "Poll Agent",
+    );
+    await user.click(homeMenu);
+    await user.keyboard("{Escape}");
+    expect(document.activeElement).toBe(homeMenu);
     const homeNav = await openNav();
     expect(
       homeNav
         .getByRole("button", { name: "Home" })
         .getAttribute("aria-current"),
     ).toBe("page");
+    expect(
+      homeNav
+        .getByRole("button", { name: SAMPLE_POLL.title })
+        .hasAttribute("aria-current"),
+    ).toBe(false);
     await user.click(homeNav.getByRole("button", { name: "Current poll" }));
     expect(questionCard()).toBeTruthy();
     const quickNav = await openNav();
@@ -2464,6 +2488,12 @@ describe("Poll Agent Web UI", () => {
       screen.getByRole("region", { name: secondPoll.prompt }),
     ).toBeTruthy();
     expect(screen.queryByRole("navigation")).toBeNull();
+    const secondPollNav = await openNav();
+    expect(
+      secondPollNav
+        .getByRole("button", { name: secondPoll.title })
+        .getAttribute("aria-current"),
+    ).toBe("true");
   });
 
   it("loads inline comments beside the docked AI drawer on wide desktops", async () => {

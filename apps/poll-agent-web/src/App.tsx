@@ -1072,6 +1072,27 @@ export function App() {
   const aiAvailable = Boolean(activePoll) && !showHome;
   const aiOpen = aiAvailable && aiDrawerOpen;
   const navOpen = isDesktop ? railOpen : mobileNavOpen;
+  const navToggle = (
+    <button
+      ref={navToggleRef}
+      type="button"
+      className="left-nav-toggle"
+      aria-label={navOpen ? "Hide navigation" : "Show navigation"}
+      aria-expanded={navOpen}
+      aria-controls="left-nav"
+      aria-haspopup={isDesktop ? undefined : "dialog"}
+      onClick={() => {
+        if (isDesktop) {
+          setRailOpen(!railOpen);
+          writeDrawerPreference(LEFT_NAV_OPEN_KEY, !railOpen);
+        } else {
+          setMobileNavOpen(true);
+        }
+      }}
+    >
+      <span aria-hidden="true" />
+    </button>
+  );
   const nav = (
     <LeftNav
       polls={polls}
@@ -1100,30 +1121,12 @@ export function App() {
     <div
       className={`layout${aiOpen && isDesktop ? " ai-docked-open" : ""}${isDesktop && railOpen ? " left-nav-docked-open" : ""}`}
     >
-      <header className="path-header">
-        <div className="path-header-inner">
-          <button
-            ref={navToggleRef}
-            type="button"
-            className="left-nav-toggle"
-            aria-label={navOpen ? "Hide navigation" : "Show navigation"}
-            aria-expanded={navOpen}
-            aria-controls="left-nav"
-            aria-haspopup={isDesktop ? undefined : "dialog"}
-            onClick={() => {
-              if (isDesktop) {
-                setRailOpen(!railOpen);
-                writeDrawerPreference(LEFT_NAV_OPEN_KEY, !railOpen);
-              } else {
-                setMobileNavOpen(true);
-              }
-            }}
-          >
-            <span aria-hidden="true" />
-          </button>
-          {!showHome && <span className="brand">Poll Agent</span>}
-          {!showHome &&
-            (polls.length <= 7 ? (
+      {!showHome && (
+        <header className="path-header">
+          <div className="path-header-inner">
+            {navToggle}
+            <span className="brand">Poll Agent</span>
+            {polls.length <= 7 ? (
               <div
                 className="path-dots"
                 role="img"
@@ -1140,22 +1143,22 @@ export function App() {
                 value={answeredCount}
                 max={polls.length}
               />
-            ))}
-          <a
-            ref={browseLinkRef}
-            href="#browse"
-            hidden={showHome}
-            aria-disabled={savingVote || undefined}
-            onClick={(event) => {
-              event.preventDefault();
-              if (savingVoteRef.current) return;
-              setView("home");
-            }}
-          >
-            ← All polls
-          </a>
-        </div>
-      </header>
+            )}
+            <a
+              ref={browseLinkRef}
+              href="#browse"
+              aria-disabled={savingVote || undefined}
+              onClick={(event) => {
+                event.preventDefault();
+                if (savingVoteRef.current) return;
+                setView("home");
+              }}
+            >
+              ← All polls
+            </a>
+          </div>
+        </header>
+      )}
       {isDesktop ? (
         <div id="left-nav" className="left-nav-rail" hidden={!railOpen}>
           {nav}
@@ -1190,12 +1193,17 @@ export function App() {
                   ← Back to poll
                 </button>
               )}
-              <h1 className="brand" ref={browseHeadingRef} tabIndex={-1}>
-                Poll Agent
-              </h1>
-              <p className="home-subtitle">
-                Pick an open poll and share your view in your own words.
-              </p>
+              <div className="home-heading">
+                {navToggle}
+                <div>
+                  <h1 className="brand" ref={browseHeadingRef} tabIndex={-1}>
+                    Poll Agent
+                  </h1>
+                  <p className="home-subtitle">
+                    Pick an open poll and share your view in your own words.
+                  </p>
+                </div>
+              </div>
             </div>
             <input
               type="search"

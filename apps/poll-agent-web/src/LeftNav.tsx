@@ -44,6 +44,9 @@ export function LeftNav({
             <button
               type="button"
               title={title}
+              aria-current={
+                !showHome && id === activePollId ? "true" : undefined
+              }
               disabled={savingVote}
               onClick={() => onPoll(id)}
             >

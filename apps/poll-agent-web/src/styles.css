@@ -384,6 +384,12 @@ body {
   margin-bottom: 28px;
 }
 
+.home-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .home-subtitle {
   margin: 4px 0 0;
   color: var(--text-muted);
@@ -1119,6 +1125,7 @@ body {
 }
 
 .path-header :is(a, button):focus-visible,
+.left-nav-toggle:focus-visible,
 .poll-path :is(.folded-poll, .path-next, summary, a):focus-visible,
 .back-link:focus-visible,
 .ghost-btn:focus-visible,
@@ -1735,14 +1742,14 @@ svg.line .dot {
 }
 
 .poll-path a,
-.path-header :is(a, button):not([hidden]) {
+.path-header a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
   color: var(--accent-hover);
 }
 
-.path-header :is(a, button) {
+.path-header a {
   flex: none;
   padding: 0;
   border: 0;
@@ -1754,12 +1761,18 @@ svg.line .dot {
   cursor: pointer;
 }
 
-.path-header button.left-nav-toggle {
+button.left-nav-toggle {
   display: grid;
   place-items: center;
+  flex: none;
   width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-sm);
+  background: none;
   color: var(--text-muted);
+  cursor: pointer;
 }
 
 .left-nav-toggle span {
@@ -1823,15 +1836,15 @@ svg.line .dot {
   cursor: pointer;
 }
 
-.left-nav button[aria-current="page"] {
+.left-nav button:where(:enabled):hover,
+button.left-nav-toggle:hover {
+  background: var(--surface-hover);
+}
+
+.left-nav button:is([aria-current="page"], [aria-current="true"]) {
   background: var(--surface-active);
   color: var(--accent-hover);
   font-weight: 600;
-}
-
-.left-nav button:enabled:hover,
-.path-header .left-nav-toggle:hover {
-  background: var(--surface-hover);
 }
 
 .left-nav button:focus-visible {
@@ -1846,9 +1859,13 @@ svg.line .dot {
 
 @media (min-width: 1100px) {
   .left-nav-docked-open {
+    --left-nav-width: 200px;
+    padding-inline-start: var(--left-nav-width);
+  }
+
+  .left-nav-docked-open.ai-docked-open {
     /* Reserve 560px for cards and 20px for gutters beside the AI drawer. */
     --left-nav-width: min(200px, calc(100% - var(--ai-drawer-width) - 580px));
-    padding-inline-start: var(--left-nav-width);
   }
 
   .left-nav-rail {
