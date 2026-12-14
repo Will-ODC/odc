@@ -1,4 +1,5 @@
 export { buildServer, type ServerDeps } from "./server.js";
+export type { PollStore } from "./store.js";
 export {
   DEFAULT_MAX_TURNS,
   InMemoryPollStore,
@@ -30,9 +31,11 @@ export {
 } from "./ll-lamb.js";
 export {
   COLLECTIVE_ACTION_FRAMING,
+  COMMENT_RANKERS,
   DefaultModerationService,
   SEEDED_COMMENTS,
   sortComments,
+  type CommentRanker,
   type CommentSort,
   type ModerationCategory,
   type ModerationDecision,
