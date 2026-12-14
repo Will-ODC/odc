@@ -306,21 +306,29 @@ describe("EmbedChatPane & pollReferences", () => {
       for (const element of wrapped
         ? [host?.firstElementChild, iframe]
         : [iframe]) {
-        const sizingRule = sizingRules.find(
-          (rule) =>
-            element?.matches(rule.selectorText) && rule.style.width === "100%",
+        const matching = sizingRules.filter((rule) =>
+          element?.matches(rule.selectorText),
         );
-        expect(sizingRule?.style.height).toBe("100%");
-        expect(sizingRule?.style.getPropertyPriority("width")).toBe(
+        const winningWidth = matching
+          .filter((rule) => rule.style.getPropertyValue("width") !== "")
+          .at(-1);
+        const winningHeight = matching
+          .filter((rule) => rule.style.getPropertyValue("height") !== "")
+          .at(-1);
+        expect(winningWidth?.style.width).toBe("100%");
+        expect(winningWidth?.style.getPropertyPriority("width")).toBe(
           "important",
         );
-        expect(sizingRule?.style.getPropertyPriority("height")).toBe(
+        expect(winningHeight?.style.height).toBe("100%");
+        expect(winningHeight?.style.getPropertyPriority("height")).toBe(
           "important",
         );
-        expect(sizingRule?.style.getPropertyValue("min-width")).toBe("100%");
-        expect(sizingRule?.style.getPropertyValue("min-height")).toBe("100%");
-        expect(sizingRule?.style.border).toBe("0");
-        expect(sizingRule?.style.display).toBe("block");
+        expect(winningWidth?.style.getPropertyValue("min-width")).toBe("100%");
+        expect(winningHeight?.style.getPropertyValue("min-height")).toBe(
+          "100%",
+        );
+        expect(winningWidth?.style.border).toBe("0");
+        expect(winningWidth?.style.display).toBe("block");
       }
     },
   );
