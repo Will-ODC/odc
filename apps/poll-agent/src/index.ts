@@ -29,6 +29,31 @@ export {
   type LlLambConfig,
 } from "./ll-lamb.js";
 export {
+  COLLECTIVE_ACTION_FRAMING,
+  DefaultModerationService,
+  SEEDED_COMMENTS,
+  sortComments,
+  type CommentSort,
+  type ModerationCategory,
+  type ModerationDecision,
+  type ModerationService,
+  type PollComment,
+} from "./comments.js";
+export {
+  getVoteMethod,
+  VOTE_METHODS,
+  type BallotValidationResult,
+  type ComputedTally,
+  type MethodOptionRef,
+  type MethodParams,
+  type MethodResults,
+  type RankedRound,
+  type ResultOptionSummary,
+  type VoteMethodSpec,
+  type VotePair,
+  type VotingMethodName,
+} from "./voting-methods.js";
+export {
   createDefaultEmbedService,
   LlLambEmbedService,
   type EmbedService,

@@ -1240,7 +1240,8 @@ for it or set. Every response, errors included, carries `Cache-Control: no-store
   polls included. `null` means the voter has no profile: clients show it as
   "Verified voter" in a distinct style, with no link. Names are self-chosen and not
   unique.
-- `choices` are poll-order indices, ascending, matched on `ChoiceResult.index`.
+- `choices` are indices of choices in this poll, sorted in ascending order. Match
+  them on `ChoiceResult.index`.
 - Nothing else is sent: no email address, account id, ballot, vote id, cast time,
   profile `publicId` or bio, and no profile link.
 - Order is fixed at each vote's first cast and is **not chronological**; a re-cast
@@ -1960,9 +1961,9 @@ can receive up to 500 messages, with at most 20 from one account. Identical
 idempotent retries do not consume another entry.
 
 `GET /api/contributions/:id/messages` returns `{messages:[{id,message,createdAt}]}`
-to the organizer. A signed-in non-organizer receives 403. Both routes require
-sign-in and return 404 for an unknown contribution. Public responses never
-include messages or sender information.
+to the organizer in the order messages were accepted. A signed-in non-organizer
+receives 403. Both routes require sign-in and return 404 for an unknown
+contribution. Public responses never include messages or sender information.
 
 All POST bodies require `accountId`, a nonempty string containing the `/api/me`
 account ID the page believes it is writing for. A missing or invalid field

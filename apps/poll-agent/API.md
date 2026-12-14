@@ -6,6 +6,10 @@ Base URL in local dev: `http://localhost:8081` (proxied from
 Voter sessions use an HttpOnly `poll_voter_id` cookie assigned on session
 creation. Token/cost usage is tracked server-side only (`Q-004`).
 
+When a vote is recorded, the session transcript is replaced with a single
+assistant message (`Q-015`). It says `Saved: <labels>.` and adds `Your chat
+messages were cleared for privacy.` if the transcript contained a user message.
+
 ## Live endpoints
 
 ### `GET /api/health`
@@ -16,10 +20,36 @@ Liveness check for `@odc/poll-agent`.
 
 ### `GET /api/polls`
 
-Lists available polls with `totalVotes` and trending themes ranked by popularity
-(`Q-002`, `Q-037`).
+Lists available polls with `method`, optional `methodParams`, `totalVotes`, and
+trending themes ranked by popularity (`Q-002`, `Q-037`, ADR-0021).
 
-- **200 OK:** `{ "polls": [{ "id", "title", "prompt", "optionCount", "totalVotes", "themes": [{ "optionId", "label", "summary", "rank" }] }] }`
+- **200 OK:** `{ "polls": [{ "id", "title", "prompt", "category": "community" | "site" | "governance", "method", "methodParams"?, "optionCount", "totalVotes", "themes": [{ "optionId", "label", "summary", "rank" }] }] }`
+
+Supported `method` values (stored as `(optionId, value)` integer pairs per ADR-0021):
+`single`, `approval`, `ranked`, `score`.
+
+### `GET /api/polls/:pollId/cards`
+
+Returns up to two relevant articles in order of relevance, an optional reference
+link, and one short line of copy for each card slot. `copy.hello` stays the
+same across polls for a given `poll_voter_id` cookie. The reveal, thanks,
+and next lines are selected per voter and poll. Requests without a voter ID
+share a welcome across polls and leave the cookie unset.
+
+Use `copy.reveal` only after a single or approval ballot whose pick is
+something other than `other` ("Other / Unsure"). Fill `{option}` with the
+label of the voter's single choice or first selected approval option. Fill
+`{share}` with the matching option's `counts[].share` from the results.
+That value is a fraction from 0 to 1: multiply by 100 and round to a whole
+percentage, such as `40%`.
+
+Use `copy.thanks` after ranked or score ballots and after an `other` ballot.
+This line has no placeholders.
+
+All responses set `Cache-Control: no-store`.
+
+- **200 OK:** `{ "pollId": string, "articles": [{ "id": string, "title": string, "source": string, "readTime": string, "summary": string, "body": string, "url"?: string }], "reference": { "label": string, "url": string, "note": string } | null, "copy": { "hello": string, "reveal": string, "thanks": string, "next": string } }`. Returns `articles: []` or `reference: null` when that content is unavailable.
+- **404 Not Found:** `{ "error": "Poll not found" }`.
 
 ### `POST /api/polls/:pollId/options`
 
@@ -46,14 +76,27 @@ returns updated `results` and `themes` (`Q-012`).
 
 ### `POST /api/embed/token`
 
-Mints a per-page-load LL-Lamb Bridge embed token (`config.mode: "bridge"`) for
-the caller's voter session cookie, validating `Origin` against
-`POLL_AGENT_ALLOWED_ORIGINS` (defaults to `http://127.0.0.1:5174`,
-`http://localhost:5174`). Returns `{ "enabled": false }` when `ON_STEP_API_KEY`
-is unset.
+Mints (and caches for up to 24h per `(embedSessionId, allowedOrigin)` with a
+5-minute refresh buffer) an LL-Lamb Bridge embed token (`config.mode: "bridge"`),
+validating `Origin` against `POLL_AGENT_ALLOWED_ORIGINS` (defaults to
+`http://127.0.0.1:5174`, `http://localhost:5174`). Embed identity uses an
+independent HMAC-signed `HttpOnly` `poll_embed_session` cookie (keyed from
+`POLL_AGENT_COOKIE_SECRET`, or derived from `ON_STEP_API_KEY`, or random
+per-process) without reading or modifying `poll_voter_id`. A plain
+`POST /api/embed/token` reuses a valid `poll_embed_session` or issues a fresh
+signed one when absent, empty, or invalid (such as after secret rotation). Pass
+optional query parameter `?refresh=1` (or `?refresh=true`) to invalidate the
+cached Bridge token for `(embedSessionId, allowedOrigin)` and mint a fresh one
+(for example, after an early-revoked token); `?refresh=1|true` requires a valid
+`poll_embed_session` cookie and returns `403` before checking whether embed is
+enabled if missing, empty, or invalid. Defaults to pinning `carbon`
+(`allowed_models: ["carbon"]`, `ui.model_picker: false`); override via
+`ON_STEP_EMBED_MODEL` or set `ON_STEP_EMBED_MODEL=none` to unpin. Returns
+`{ "enabled": false }` when `ON_STEP_API_KEY` is unset.
 
 - **200 OK:** `{ "enabled": false }` or `{ "enabled": true, "embedToken", "appOrigin", "expiresAt", "mode": "bridge" }`
-- **403 Forbidden:** Untrusted `Origin` header.
+- **403 Forbidden:** Untrusted `Origin` header (checked first), or `?refresh=1|true` without a valid HMAC-signed `poll_embed_session` cookie.
+- **429 Too Many Requests:** Force-refresh rate limit exceeded (five force-refresh mint attempts per embed session per five minutes across all origins; failed attempts count toward the quota).
 - **502 Bad Gateway:** Upstream LL-Lamb child/token mint failure.
 
 ### `GET /api/media/:fileId`
@@ -111,9 +154,80 @@ poll results.
 - **404 Not Found:** Unknown `sessionId`.
 - **409 Conflict:** No pending proposal in `"confirming"` state or a message is in flight.
 
+### `POST /api/sessions/:sessionId/ballot`
+
+Records a voter-confirmed ballot as ADR-0021 `(optionId, value)` integer pairs
+(`{ "pairs": [{ "optionId": string, "value": integer }] }`). Validated against
+the poll's `method` and `methodParams` (`single`, `approval`, `ranked`, `score`).
+Replaces any prior ballot from the same voter and discards raw chat text (`Q-015`).
+An `other` ("Other / Unsure") ballot contains exactly one pair. Its value is
+`1` for single, approval, and ranked polls, or the poll's `minScore` for score
+polls (default `1`).
+
+- **200 OK:** `{ "session": { ... }, "results": { ... }, "themes": [...] }`
+- **400 Bad Request:** Invalid pairs for the poll's voting method or unknown `optionId`. A mixed `other` ballot returns `{ "error": "Other / Unsure can't be combined with other answers." }`.
+- **403 Forbidden:** Caller does not own the session.
+- **404 Not Found:** Unknown `sessionId` or `pollId`.
+- **409 Conflict:** Another message is currently in flight.
+
+### `GET /api/polls/:pollId/my-vote`
+
+Returns the calling voter's recorded `(optionId, value)` ballot for this poll
+using the `poll_voter_id` cookie (never exposes other voters' ballots).
+
+- **200 OK:** `{ "pollId", "method", "ballot": [{ "optionId", "value" }] | null }`
+- **404 Not Found:** Unknown `pollId`.
+
 ### `GET /api/polls/:pollId/results`
 
-Returns categorized vote counts and total votes (no voter IDs or transcripts).
+Returns categorized vote tallies and method-specific results without voter IDs or
+transcripts. Ranked polls include IRV `rounds` and `winnerOptionId` in
+`methodResults`. Score polls include
+`minScore` and `maxScore` in `methodResults` and report `average` and
+`distribution` on each scored option in `counts`. The `other` row contains
+only `optionId`, `label`, and `count` and is listed last in theme rankings.
 
-- **200 OK:** `{ "results": { "pollId", "totalVotes", "counts": [{ "optionId", "label", "count" }] } }`
+- **200 OK:** `{ "results": { "pollId", "method", "methodParams"?, "totalVotes", "counts": [{ "optionId", "label", "count", "share"?, "average"?, "distribution"? }], "methodResults"?: { ... } } }`
 - **404 Not Found:** Unknown `pollId`.
+
+### `GET /api/polls/:pollId/comments`
+
+Returns moderated community comments for a poll with customizable ordering to
+avoid echo chambers (`sort=balanced|trending|random`, default `balanced`).
+`balanced` interleaves perspectives across distinct options and mixes in a
+random pick so no viewpoint is cut off.
+
+- **200 OK:** `{ "pollId", "sort", "framing", "comments": [{ "id", "pollId", "optionId", "authorLabel", "anonymous", "content", "endorsements", "createdAt" }], "endorsedCommentIds": string[] }` (`Cache-Control: no-store`)
+- **400 Bad Request:** Invalid `sort` parameter.
+- **404 Not Found:** Unknown `pollId`.
+
+### `POST /api/polls/:pollId/comments`
+
+Submits a user comment (`{ "content": string (3–600 chars), "optionId"?: string, "anonymous"?: boolean, "authorLabel"?: string (1–40 chars) }`).
+Runs server-side safety moderation (abuse, harassment, violence/harm, illegal
+threats) before storing, treating comment text strictly as untrusted data.
+
+- **201 Created:** `{ "comment": { ... } }`
+- **400 Bad Request:** Invalid body or unknown `optionId` on this poll.
+- **404 Not Found:** Unknown `pollId`.
+- **422 Unprocessable Entity:** `{ "error", "category" }` when blocked by moderation.
+
+### `POST /api/polls/:pollId/comments/:commentId/endorse`
+
+Toggles a voter's upvote/endorsement on a comment (one per voter cookie).
+
+- **200 OK:** `{ "comment": { ... }, "endorsed": boolean }`
+- **404 Not Found:** Unknown `pollId` or `commentId`.
+
+### `POST /api/mcp`
+
+Streamable HTTP MCP endpoint (JSON-RPC 2.0, per ADR-0036) exposing Poll Agent's
+read and option-discovery tools to LL-Lamb or external MCP clients:
+`initialize`, `notifications/initialized`, `tools/list`, and `tools/call`
+(`list_polls`, `get_poll`, `get_results`, `get_comments`, `add_option`). Rejects untrusted
+`Origin` headers with `403` when `Origin` is present, enforces strict object
+schemas, and returns operational failures as MCP tool results with `isError: true`.
+
+- **200 OK:** JSON-RPC 2.0 response (`result` or `error`).
+- **202 Accepted:** Notification acknowledged (e.g. `notifications/initialized`).
+- **403 Forbidden:** Untrusted `Origin` header.

@@ -1,0 +1,423 @@
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  MethodParams,
+  PollSession,
+  PollResults,
+  VotePair,
+  VotingMethodName,
+} from "../src/api.js";
+import { PollCard, type SaveOutcome } from "../src/PollCard.js";
+
+const THEMES = [
+  { optionId: "lighting", label: "Night trail lighting", summary: "" },
+  { optionId: "dog-park", label: "Fenced dog park", summary: "" },
+  { optionId: "benches", label: "Shaded benches", summary: "" },
+  { optionId: "other", label: "Other / Unsure", summary: "" },
+];
+
+const COPY = {
+  hello: "Hi",
+  reveal: "You're with {share} of voters on {option}.",
+  thanks: "Thanks for voting.",
+  next: "Ready for the next poll?",
+};
+
+const SESSION: PollSession = {
+  id: "sess-1",
+  pollId: "poll",
+  state: "conversing",
+  turnCount: 0,
+  maxTurns: 6,
+  messages: [],
+  proposal: null,
+  recordedOptionId: null,
+};
+
+function renderCard(
+  method: VotingMethodName,
+  opts: {
+    params?: MethodParams;
+    onSaveVote?: (pairs: VotePair[]) => Promise<SaveOutcome>;
+    draftPairs?: VotePair[];
+    savedBallot?: VotePair[];
+    results?: PollResults | null;
+    noSession?: boolean;
+  } = {},
+) {
+  const onSaveVote =
+    opts.onSaveVote ?? vi.fn(async (): Promise<SaveOutcome> => ({ ok: true }));
+  const onClearDraft = vi.fn();
+  const onAddOption = vi.fn(async () => ({
+    ok: true as const,
+    optionId: "benches",
+  }));
+  render(
+    <PollCard
+      poll={{
+        id: `poll-${method}`,
+        title: "Riverside Park",
+        prompt: "What should we fund first?",
+        method,
+        ...(opts.params ? { methodParams: opts.params } : {}),
+        optionCount: THEMES.length,
+        themes: THEMES,
+      }}
+      session={opts.noSession ? null : SESSION}
+      savedBallot={opts.savedBallot ?? null}
+      results={opts.results ?? null}
+      copy={COPY}
+      draftPairs={opts.draftPairs ?? null}
+      suggestedOption={null}
+      focusRequest={0}
+      busy={false}
+      onSaveVote={onSaveVote}
+      onClearDraft={onClearDraft}
+      onAddOption={onAddOption}
+    />,
+  );
+  return { onSaveVote, onAddOption, onClearDraft };
+}
+
+const confirmVote = () => screen.getByRole("button", { name: /Confirm/ });
+const status = () => document.querySelector(".pc-status")!;
+const checked = (el: HTMLElement) =>
+  el.getAttribute("aria-checked") ?? el.getAttribute("aria-pressed");
+
+afterEach(cleanup);
+
+describe("Poll card answers", () => {
+  it.each(["{Enter}", "[Space]"])(
+    "single: %s saves the tabbed-to tile",
+    async (key) => {
+      const user = userEvent.setup();
+      const { onSaveVote } = renderCard("single");
+      const group = screen.getByRole("group", {
+        name: "What should we fund first?",
+        description: "Tap an answer to vote.",
+      });
+      expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+
+      const tile = within(group).getByRole("button", {
+        name: /Night trail lighting/,
+        pressed: false,
+      });
+      await user.tab();
+      expect(document.activeElement).toBe(tile);
+      await user.keyboard(key);
+      expect(onSaveVote).toHaveBeenCalledWith([
+        { optionId: "lighting", value: 1 },
+      ]);
+      expect(onSaveVote).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("single: double-tapping Other / Unsure saves once while tiles are disabled", async () => {
+    const user = userEvent.setup();
+    let finishSave!: (outcome: SaveOutcome) => void;
+    const pending = new Promise<SaveOutcome>((resolve) => {
+      finishSave = resolve;
+    });
+    const onSaveVote = vi.fn(() => pending);
+    renderCard("single", { onSaveVote });
+
+    const unsure = screen.getByRole("button", { name: /Other \/ Unsure/ });
+    await user.dblClick(unsure);
+    expect(onSaveVote).toHaveBeenCalledTimes(1);
+    expect(onSaveVote).toHaveBeenCalledWith([{ optionId: "other", value: 1 }]);
+    const tiles = within(screen.getByRole("group")).getAllByRole("button");
+    for (const tile of tiles) {
+      expect(tile).toHaveProperty("disabled", true);
+    }
+    expect(status().textContent).toBe("Saving your vote…");
+    await act(async () => finishSave({ ok: true }));
+  });
+
+  it("single: a failed save clears the highlight and allows a tile retry", async () => {
+    const user = userEvent.setup();
+    const onSaveVote = vi
+      .fn<(pairs: VotePair[]) => Promise<SaveOutcome>>()
+      .mockResolvedValueOnce({ ok: false, error: "Request failed (500)" })
+      .mockResolvedValueOnce({ ok: true });
+    renderCard("single", {
+      onSaveVote,
+      draftPairs: [{ optionId: "dog-park", value: 1 }],
+    });
+    const tile = screen.getByRole("button", { name: /Fenced dog park/ });
+    await user.click(tile);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Your vote didn't save.",
+    );
+    expect(screen.queryAllByRole("button", { pressed: true })).toHaveLength(0);
+    expect(tile).toHaveProperty("disabled", false);
+    await user.click(tile);
+    expect(onSaveVote).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("approval: checkboxes by keyboard, and a tap past the limit explains itself", async () => {
+    const user = userEvent.setup();
+    const { onSaveVote } = renderCard("approval", {
+      params: { maxSelections: 2 },
+    });
+    expect(status().textContent).toBe("Pick an answer to confirm.");
+    expect(confirmVote()).toHaveProperty("disabled", true);
+    screen.getByRole("checkbox", { name: /Night trail lighting/ }).focus();
+    await user.keyboard("{Enter}");
+    await user.tab();
+    await user.keyboard(" ");
+    await user.tab();
+    await user.keyboard(" ");
+    expect(status().textContent).toBe(
+      "2 of 2 picked. Untick one to pick another.",
+    );
+    expect(
+      checked(screen.getByRole("checkbox", { name: /Shaded benches/ })),
+    ).toBe("false");
+    await user.tab(); // Other / Unsure
+    await user.tab(); // + Add an answer
+    await user.tab(); // Confirm
+    expect(document.activeElement).toBe(confirmVote());
+    expect(onSaveVote).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(onSaveVote).toHaveBeenCalledWith([
+      { optionId: "lighting", value: 1 },
+      { optionId: "dog-park", value: 1 },
+    ]);
+  });
+
+  it("ranked: shows 1st/2nd and the next number, re-numbers on undo, saves ranks", async () => {
+    const user = userEvent.setup();
+    const { onSaveVote } = renderCard("ranked");
+    const row = (name: RegExp) => screen.getByRole("button", { name });
+    expect(row(/Shaded benches Tap to make it 1st/)).toBeTruthy();
+    await user.click(row(/Fenced dog park/));
+    await user.click(row(/Night trail/));
+    await user.click(row(/Shaded benches/));
+    expect(row(/Shaded benches Your 3rd choice/)).toBeTruthy();
+
+    await user.click(row(/Fenced dog park/));
+    expect(row(/Night trail lighting Your 1st choice/)).toBeTruthy();
+    expect(row(/Fenced dog park Tap to make it 3rd/)).toBeTruthy();
+    expect(onSaveVote).not.toHaveBeenCalled();
+    await user.click(confirmVote());
+    expect(onSaveVote).toHaveBeenCalledWith([
+      { optionId: "lighting", value: 1 },
+      { optionId: "benches", value: 2 },
+    ]);
+  });
+
+  it("score: line faces from the poll's own range, by pointer and keyboard", async () => {
+    const user = userEvent.setup();
+    const { onSaveVote } = renderCard("score", {
+      params: { minScore: 1, maxScore: 5 },
+    });
+    expect(status().textContent).toBe("Rate at least one to confirm.");
+    const rate = (label: string) =>
+      screen.getByRole("radiogroup", { name: `Rate ${label}` });
+    const lighting = rate("Night trail lighting");
+    expect(within(lighting).getAllByRole("radio")).toHaveLength(5);
+    expect(lighting.querySelector("svg")).toBeTruthy();
+    await user.click(
+      within(lighting).getByRole("radio", { name: "4 out of 5" }),
+    );
+    within(rate("Shaded benches"))
+      .getByRole("radio", { name: "2 out of 5" })
+      .focus();
+    await user.keyboard("{Enter}");
+    expect(status().textContent).toBe("2 of 3 rated.");
+    expect(onSaveVote).not.toHaveBeenCalled();
+    await user.click(confirmVote());
+    expect(onSaveVote).toHaveBeenCalledWith([
+      { optionId: "lighting", value: 4 },
+      { optionId: "benches", value: 2 },
+    ]);
+  });
+
+  it("score 0 to 10: eleven faces, and Other / Unsure saves the minimum", async () => {
+    const user = userEvent.setup();
+    const { onSaveVote } = renderCard("score", {
+      params: { minScore: 0, maxScore: 10 },
+    });
+    const group = screen.getByRole("radiogroup", {
+      name: "Rate Fenced dog park",
+    });
+    const faces = within(group).getAllByRole("radio");
+    expect(faces).toHaveLength(11);
+    expect(faces[0]!.getAttribute("aria-label")).toBe("0 out of 10");
+    expect(faces[10]!.getAttribute("aria-label")).toBe("10 out of 10");
+    await user.click(faces[7]!);
+    await user.click(screen.getByRole("checkbox", { name: /Other \/ Unsure/ }));
+    expect(checked(faces[7]!)).toBe("false");
+    await user.click(confirmVote());
+    expect(onSaveVote).toHaveBeenCalledWith([{ optionId: "other", value: 0 }]);
+  });
+
+  it("keeps the taps and shows a plain retry message when saving fails", async () => {
+    const user = userEvent.setup();
+    const onSaveVote = vi
+      .fn<(pairs: VotePair[]) => Promise<SaveOutcome>>()
+      .mockResolvedValueOnce({ ok: false, error: "Request failed (500)" })
+      .mockResolvedValueOnce({ ok: true });
+    renderCard("approval", { onSaveVote });
+    await user.click(screen.getByRole("checkbox", { name: /Fenced dog park/ }));
+    await user.click(confirmVote());
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "Your vote didn't save. Check your connection and tap Confirm again.",
+    );
+    expect(
+      checked(screen.getByRole("checkbox", { name: /Fenced dog park/ })),
+    ).toBe("true");
+    await user.click(confirmVote());
+    expect(onSaveVote).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("describes a chat suggestion without saving it", () => {
+    const { onSaveVote } = renderCard("single", {
+      draftPairs: [{ optionId: "dog-park", value: 1 }],
+    });
+    const note = screen.getByText(/We filled this in from the chat/);
+    const group = screen.getByRole("group");
+    expect(group.getAttribute("aria-describedby")).toContain(note.id);
+    const tile = screen.getByRole("button", {
+      name: /Fenced dog park/,
+      pressed: false,
+    });
+    expect(tile.querySelector(".pc-mark")).toBeNull();
+    expect(screen.queryByText("Tap an answer to vote.")).toBeNull();
+    expect(status().textContent).toBe("Tap Fenced dog park to vote.");
+    expect(onSaveVote).not.toHaveBeenCalled();
+  });
+
+  it("clears a pending chat draft and returns to results when the voter taps their saved pick", async () => {
+    const user = userEvent.setup();
+    const { onSaveVote, onClearDraft } = renderCard("single", {
+      savedBallot: [{ optionId: "lighting", value: 1 }],
+      draftPairs: [{ optionId: "dog-park", value: 1 }],
+    });
+    expect(
+      screen.getByRole("button", { name: /Fenced dog park/, pressed: false }),
+    ).toBeTruthy();
+    await user.click(
+      screen.getByRole("button", {
+        name: /Night trail lighting/,
+        pressed: true,
+      }),
+    );
+    expect(onClearDraft).toHaveBeenCalledTimes(1);
+    expect(onSaveVote).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Change my vote" })).toBeTruthy();
+  });
+
+  it("shows a saved ballot as results; Change my vote focuses the first ticked answer", async () => {
+    const user = userEvent.setup();
+    renderCard("ranked", {
+      savedBallot: [
+        { optionId: "benches", value: 2 },
+        { optionId: "dog-park", value: 1 },
+      ],
+      results: {
+        pollId: "poll-ranked",
+        totalVotes: 4,
+        counts: [
+          { optionId: "dog-park", label: "Fenced dog park", count: 3 },
+          { optionId: "benches", label: "Shaded benches", count: 1 },
+        ],
+      },
+    });
+    expect(screen.getByText("Thanks for voting.")).toBeTruthy();
+    expect(screen.getByText("4 votes")).toBeTruthy();
+    const region = screen.getByRole("region", { name: "Poll results" });
+    expect(region.textContent).toContain("Fenced dog park · your 1st");
+    expect(screen.queryByRole("button", { name: /Confirm/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Change my vote" }));
+    expect(document.activeElement?.textContent).toContain(
+      "Fenced dog park1Your 1st choice",
+    );
+  });
+
+  it("reveals the share agreeing with a single pick, with bars and the pick marked", () => {
+    renderCard("single", {
+      savedBallot: [{ optionId: "lighting", value: 1 }],
+      results: {
+        pollId: "poll-single",
+        totalVotes: 3,
+        counts: [
+          {
+            optionId: "lighting",
+            label: "Night trail lighting",
+            count: 2,
+            share: 0.6667,
+          },
+          {
+            optionId: "dog-park",
+            label: "Fenced dog park",
+            count: 1,
+            share: 0.3333,
+          },
+        ],
+      },
+    });
+    expect(
+      screen.getByText("You're with 67% of voters on Night trail lighting."),
+    ).toBeTruthy();
+    const mine = document.querySelector(".pc-bar.mine")!;
+    expect(mine.textContent).toContain("Night trail lighting · your pick67%");
+    expect(
+      document.querySelector<HTMLElement>(".pc-bar.mine .pc-bar-fill")!.style
+        .width,
+    ).toBe("67%");
+  });
+
+  it("ticks and focuses a newly added answer", async () => {
+    const user = userEvent.setup();
+    const { onAddOption } = renderCard("approval");
+    await user.click(screen.getByRole("button", { name: "+ Add an answer" }));
+    await user.type(screen.getByLabelText("New answer"), "Pickleball courts");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    expect(onAddOption).toHaveBeenCalledWith("Pickleball courts", undefined);
+    const added = screen.getByRole("checkbox", { name: /Shaded benches/ });
+    expect(document.activeElement).toBe(added);
+    expect(checked(added)).toBe("true");
+  });
+
+  it("says the question, then the results, are loading", () => {
+    renderCard("single", { noSession: true });
+    const tile = screen.getByRole("button", { name: /Fenced dog park/ });
+    expect(tile).toHaveProperty("disabled", true);
+    expect(status().textContent).toBe("Getting the question ready…");
+    cleanup();
+    renderCard("single", { savedBallot: [{ optionId: "other", value: 1 }] });
+    expect(screen.getByText("Thanks for voting.")).toBeTruthy();
+    expect(screen.getByText("Loading results…")).toBeTruthy();
+  });
+});
+
+describe("Other / Unsure", () => {
+  it.each(["approval", "ranked"] as const)(
+    "%s: shown once, last, clears the others and saves alone",
+    async (method) => {
+      const user = userEvent.setup();
+      const { onSaveVote } = renderCard(method);
+      const rows = Array.from(document.querySelectorAll(".pc-answers button"));
+      expect(rows.at(-1)!.textContent).toContain(
+        "Other / UnsurePicking this clears the others.",
+      );
+      const other = rows.at(-1) as HTMLElement;
+      await user.click(rows[1] as HTMLElement);
+      await user.click(other);
+      expect(
+        document.querySelectorAll("[aria-checked=true],[aria-pressed=true]"),
+      ).toHaveLength(1);
+      await user.click(confirmVote());
+      expect(onSaveVote).toHaveBeenLastCalledWith([
+        { optionId: "other", value: 1 },
+      ]);
+      await user.click(rows[2] as HTMLElement);
+      expect(checked(other)).toBe("false");
+    },
+  );
+});

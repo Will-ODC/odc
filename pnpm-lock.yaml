@@ -245,6 +245,8 @@ importers:
         specifier: ^20.14.0
         version: 20.19.43
 
+  tools/service-certs: {}
+
   tools/verifier-ts:
     dependencies:
       '@noble/curves':

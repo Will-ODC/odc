@@ -19,12 +19,13 @@ import {
   type ContributionTransaction,
   type Replay,
   type StoredContribution,
+  type StoredMessage,
   type Summary,
 } from "./store.js";
-class PostgresRepository implements ContributionRepository {
+export class PostgresContributionRepository implements ContributionRepository {
   constructor(private readonly pool: Pool) {}
   async read(id: string) {
-    return read(this.pool, id, false);
+    return read(this.pool, id);
   }
   async list(query: ListQuery, ownerId?: string): Promise<Summary[]> {
     const result = await this.pool.query<
@@ -110,7 +111,12 @@ class PostgresRepository implements ContributionRepository {
               )
             ).rows[0]?.count ?? 0,
           ),
-        get: async (id) => read(client, id, true),
+        get: async (id) => {
+          // Read the picture after locking the parent. A joined locking query
+          // could wait for a replacement and still see the older image snapshot.
+          if ((await lockOwner(client, id)) === undefined) return undefined;
+          return read(client, id);
+        },
         save: async (record, isNew) => {
           if (isNew)
             await client.query(
@@ -124,13 +130,22 @@ class PostgresRepository implements ContributionRepository {
             );
           else
             await client.query(
-              "update contribution set public_record=$2, private_messages=$3 where id=$1",
-              [
-                record.public.id,
-                JSON.stringify(record.public),
-                JSON.stringify(record.privateMessages ?? []),
-              ],
+              "update contribution set public_record=$2 where id=$1",
+              [record.public.id, JSON.stringify(record.public)],
             );
+        },
+        lockOwner: (id) => lockOwner(client, id),
+        readMessages: async (id) => {
+          const { rows } = await client.query<{
+            private_messages: StoredMessage[];
+          }>("select private_messages from contribution where id=$1", [id]);
+          return rows[0]!.private_messages;
+        },
+        appendMessage: async (id, message) => {
+          await client.query(
+            "update contribution set private_messages=private_messages || jsonb_build_array($2::jsonb) where id=$1",
+            [id, JSON.stringify(message)],
+          );
         },
         setPicture: (id, now, change) =>
           setPicture(client, actor.voterId, id, now, change),
@@ -238,26 +253,29 @@ async function setPicture(
   return image;
 }
 
+async function lockOwner(
+  client: PoolClient,
+  id: string,
+): Promise<string | undefined> {
+  const { rows } = await client.query<{ owner_id: string }>(
+    "select owner_id from contribution where id=$1 for update",
+    [id],
+  );
+  return rows[0]?.owner_id;
+}
+
 async function read(
   client: Pool | PoolClient,
   id: string,
-  lock: boolean,
 ): Promise<StoredContribution | undefined> {
-  // Read the picture after locking the parent. A joined locking query could
-  // wait for a replacement and still see the older image-table snapshot.
-  if (lock)
-    await client.query("select id from contribution where id = $1 for update", [
-      id,
-    ]);
   const row = (
     await client.query<
       PictureRow & {
         owner_id: string;
         public_record: ContributionRecord;
-        private_messages?: NonNullable<StoredContribution["privateMessages"]>;
       }
     >(
-      `select c.owner_id, c.public_record${lock ? ", c.private_messages" : ""}, ${pictureColumns}
+      `select c.owner_id, c.public_record, ${pictureColumns}
        from contribution c ${pictureJoin} where c.id=$1`,
       [id],
     )
@@ -268,14 +286,11 @@ async function read(
         ownerId: row.owner_id,
         public: row.public_record,
         ...(image ? { image } : {}),
-        ...(row.private_messages
-          ? { privateMessages: row.private_messages }
-          : {}),
       }
     : undefined;
 }
 export class PostgresContributionsStore extends ContributionsStore {
   constructor(pool: Pool, clock?: () => Date) {
-    super(new PostgresRepository(pool), clock);
+    super(new PostgresContributionRepository(pool), clock);
   }
 }

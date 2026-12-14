@@ -68,6 +68,17 @@ its README and CLAUDE.md; `services/signer/` holds README, CLAUDE.md and API.md
 closes the whole open batch; above P = 10,000 ballots it is signed as k parts
 at one `ts`; the ledger draws the split, stores it before declaring, never
 redraws, and names parts `<seal_id>-<i>`; the signer stores P per seal.
+Signer docs follow decision 5 (#809, `bc6c395`) and ADR-0053 (#813,
+`d6a9a4d`).
+
+**ADR-0053 is accepted** (#808, `904aad5`; operator answers #811, `8398e1c`):
+mutual TLS on every non-public core port (identity → signer admission,
+ledger → signer, identity and operator → ledger internal), one private CA per
+environment, caller identity from a single SPIFFE URI SAN, deny lists checked
+both ways, published `odc-test` certificates never accepted in production
+(append-only compiled fingerprints), no record of successful admission-port
+connections on identity or signer. Operator: production host decided later
+(before build step 6); production CA key is an encrypted file offline.
 
 ## Next
 
@@ -89,11 +100,16 @@ are retained.
    wiring the append path. The embedded checker already verifies v2 (EV-26).
    Identity's private linkage and fresh proof-of-possession challenge remain
    on the identity service track.
-2. **Seals in parts** (ADR-0043 decision 5, #802, settles `seal_id`): #804
-   signer docs first, then #803 ledger (blocked by #804; needs mTLS only for
-   transport). #805: tooling warns when `ballot_batch_min` > P/2. The signer's
-   Sign must not be built before #804 lands.
-3. **Signer lead** (`services/signer/`, docs merged in #787) and
+2. **ADR-0053 build order**: step 1 cert tool and test set (#812, in
+   review); step 2 ledger internal port (server side), then rebase and unhold
+   #788; step 3 ledger signer client (parallel with 2); 4 signer; 5 identity
+   clients; 5a operator client; 6 production runbook (waits on hosting).
+3. **Seals in parts** (ADR-0043 decision 5): signer docs done (#809); #803
+   ledger next (its scope also drops "ledger-proposed" from `seal_id` in
+   ledger API.md and adds the Declare refusal set; see its comments). #805:
+   tooling warns when `ballot_batch_min` > P/2 (ledger operator path; waits on
+   the ledger WIP).
+4. **Signer lead** (`services/signer/`, docs merged in #787, #809, #813) and
    **identity lead** (`services/identity/`). Open signer-API points from the
    ledger: refusal codes, a cheap "batch at minimum?" read, and when the signer
    durably records the batch position if the first call times out. ADR-0043

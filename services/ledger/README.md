@@ -23,7 +23,11 @@ Two ports, both documented in `API.md`. The **public** port serves
 `GET /events` (`contracts/read-api.md`), `GET /head` and `GET /export`; it is
 unauthenticated and read-only. The **internal** port takes the operator's
 signed appends (`POST /appends`) and close calls
-(`POST /issues/{issue_id}/close`); bind it to a private network only.
+(`POST /issues/{issue_id}/close`). It requires mutual TLS (ADR-0053): it
+admits only `identity` (v2 registrations, not yet enabled) and `operator`,
+named by the client certificate's single SPIFFE URI SAN, and refuses
+everyone else at the handshake. Bind it to a private network as well; it is
+never platform health-checked.
 The ledger's one outbound call is to the signer, on the ballot write path
 (`API.md` "Calls the ledger makes"): `src/batching/` seals, orders, signs and
 appends ballot batches through `src/clients/signer.ts`.
@@ -51,8 +55,14 @@ up -d --wait db`, apply the migrations as the owner role (`migrate()` in
 `src/db/migrate.ts`; there is no CLI for it yet), build with
 `pnpm --filter @odc/ledger build`, then run
 `LEDGER_DATABASE_URL=postgres://ledger_app:<password>@127.0.0.1:5434/ledger
-LEDGER_SIGNER_URL=<signer base URL> pnpm --filter @odc/ledger start`. Both are
-required. On start, if the stored log verifies `VALID`, it replays any stored
+LEDGER_SIGNER_URL=<signer base URL> LEDGER_TLS_CERT=... LEDGER_TLS_KEY=...
+LEDGER_TLS_CA=... LEDGER_TLS_DENY= pnpm --filter @odc/ledger start`. All six
+are required; the four `LEDGER_TLS_*` values are PEM text (`API.md`,
+"Internal port", "Configuration"; `LEDGER_TLS_DENY` may be empty but not
+unset). For local development use the published test set in
+`tools/service-certs/test/` (`ledger.cert.pem`, `ledger.key.pem`,
+`ca.cert.pem`) with `ODC_ALLOW_TEST_CERTS=1`; never set that flag in
+production, where the ledger refuses to start on a published test CA. On start, if the stored log verifies `VALID`, it replays any stored
 sign request before the internal port listens, then seals ballot batches on a
 one-second timer; a log that is not `VALID` serves reads only.
 `LEDGER_PUBLIC_PORT` (default 8090), `LEDGER_PUBLIC_HOST` (default `0.0.0.0`),
@@ -93,5 +103,7 @@ missing verifier is a failure.
 
 - Give the public port a SELECT-only database role and its own pool, so
   read-only is structural, not by code (deferred from the #461 review).
+- Issue production service certificates from an offline CA (ADR-0053 build
+  step 6, the runbook, waits on the hosting choice).
 - Build and deploy `services/signer/` (ADR-0043); until then the ledger has
   nothing to seal against and the close call stays `closing`.

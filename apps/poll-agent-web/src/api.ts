@@ -1,3 +1,17 @@
+export type VotingMethodName = "single" | "approval" | "ranked" | "score";
+
+export interface VotePair {
+  optionId: string;
+  value: number;
+}
+
+export interface MethodParams {
+  maxSelections?: number;
+  minScore?: number;
+  maxScore?: number;
+  displayHint?: "list" | "rating_scale";
+}
+
 export interface PollTheme {
   optionId: string;
   label: string;
@@ -5,10 +19,15 @@ export interface PollTheme {
   rank?: number;
 }
 
+export type PollCategory = "community" | "site" | "governance";
+
 export interface PollSummary {
   id: string;
   title: string;
   prompt: string;
+  category?: PollCategory;
+  method?: VotingMethodName;
+  methodParams?: MethodParams;
   optionCount: number;
   totalVotes?: number;
   themes: PollTheme[];
@@ -44,12 +63,38 @@ export interface PollSession {
   messages: ChatMessage[];
   proposal: Proposal | null;
   recordedOptionId: string | null;
+  recordedBallot?: VotePair[] | null;
+}
+
+export interface ResultOptionSummary {
+  optionId: string;
+  label: string;
+  count: number;
+  share?: number;
+  average?: number;
+  distribution?: Record<number, number>;
+}
+
+export interface RankedRound {
+  round: number;
+  counts: Record<string, number>;
+  eliminatedOptionId?: string;
+  winnerOptionId?: string;
 }
 
 export interface PollResults {
   pollId: string;
+  method?: VotingMethodName;
+  methodParams?: MethodParams;
   totalVotes: number;
-  counts: Array<{ optionId: string; label: string; count: number }>;
+  counts: ResultOptionSummary[];
+  methodResults?: {
+    kind: VotingMethodName;
+    rounds?: RankedRound[];
+    winnerOptionId?: string | null;
+    minScore?: number;
+    maxScore?: number;
+  };
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -63,7 +108,10 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
   const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
   if (!res.ok) {
-    throw new Error(data.error ?? `Request failed (${res.status})`);
+    throw Object.assign(
+      new Error(data.error ?? `Request failed (${res.status})`),
+      { status: res.status },
+    );
   }
   return data;
 }
@@ -93,34 +141,6 @@ export function sendMessage(
   );
 }
 
-export function confirmProposal(
-  sessionId: string,
-  action: "confirm" | "revise",
-): Promise<{
-  session: PollSession;
-  results: PollResults | null;
-  themes?: PollTheme[];
-}> {
-  return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/confirm`, {
-    method: "POST",
-    body: JSON.stringify({ action }),
-  });
-}
-
-export function selectOption(
-  sessionId: string,
-  optionId: string,
-): Promise<{
-  session: PollSession;
-  results?: PollResults | null;
-  themes?: PollTheme[];
-}> {
-  return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/select`, {
-    method: "POST",
-    body: JSON.stringify({ optionId }),
-  });
-}
-
 export interface EmbedTokenResponse {
   enabled: boolean;
   embedToken?: string;
@@ -129,7 +149,18 @@ export interface EmbedTokenResponse {
   mode?: "bridge";
 }
 
-export function fetchEmbedToken(): Promise<EmbedTokenResponse> {
+export async function fetchEmbedToken(options?: {
+  refresh?: boolean;
+}): Promise<EmbedTokenResponse> {
+  if (options?.refresh) {
+    try {
+      return await requestJson("/api/embed/token?refresh=1", {
+        method: "POST",
+      });
+    } catch (err) {
+      if ((err as { status?: number })?.status !== 403) throw err;
+    }
+  }
   return requestJson("/api/embed/token", { method: "POST" });
 }
 
@@ -146,4 +177,112 @@ export function addPollOption(
     method: "POST",
     body: JSON.stringify(description ? { label, description } : { label }),
   });
+}
+
+export function submitBallot(
+  sessionId: string,
+  pairs: VotePair[],
+): Promise<{
+  session: PollSession;
+  results: PollResults;
+  themes?: PollTheme[];
+}> {
+  return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/ballot`, {
+    method: "POST",
+    body: JSON.stringify({ pairs }),
+  });
+}
+
+export function fetchMyVote(
+  pollId: string,
+): Promise<{ pollId: string; ballot: VotePair[] | null }> {
+  return requestJson(`/api/polls/${encodeURIComponent(pollId)}/my-vote`);
+}
+
+export interface PollArticle {
+  id: string;
+  title: string;
+  source: string;
+  readTime: string;
+  summary: string;
+  body: string;
+  url?: string;
+}
+
+/** Short lines of copy for each card slot (`GET /api/polls/:id/cards`). */
+export interface CardCopy {
+  hello: string;
+  reveal: string;
+  thanks: string;
+  next: string;
+}
+
+export interface PollCards {
+  pollId: string;
+  articles: PollArticle[];
+  reference: { label: string; url: string; note: string } | null;
+  copy: CardCopy;
+}
+
+export function fetchCards(pollId: string): Promise<PollCards> {
+  return requestJson(`/api/polls/${encodeURIComponent(pollId)}/cards`);
+}
+
+export function fetchResults(
+  pollId: string,
+): Promise<{ results: PollResults }> {
+  return requestJson(`/api/polls/${encodeURIComponent(pollId)}/results`);
+}
+
+export type CommentSort = "balanced" | "trending" | "random";
+
+export interface PollComment {
+  id: string;
+  pollId: string;
+  optionId: string | null;
+  authorLabel: string;
+  anonymous: boolean;
+  content: string;
+  endorsements: number;
+  createdAt: string;
+}
+
+export function fetchComments(
+  pollId: string,
+  sort: CommentSort = "balanced",
+): Promise<{
+  pollId: string;
+  sort: CommentSort;
+  framing: string;
+  comments: PollComment[];
+  endorsedCommentIds?: string[];
+}> {
+  return requestJson(
+    `/api/polls/${encodeURIComponent(pollId)}/comments?sort=${encodeURIComponent(sort)}`,
+  );
+}
+
+export function postComment(
+  pollId: string,
+  input: {
+    content: string;
+    optionId?: string | null;
+    anonymous: boolean;
+    authorLabel?: string;
+  },
+): Promise<{ comment: PollComment }> {
+  return requestJson(`/api/polls/${encodeURIComponent(pollId)}/comments`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function endorseComment(
+  pollId: string,
+  commentId: string,
+): Promise<{ comment: PollComment; endorsed: boolean }> {
+  return requestJson(
+    `/api/polls/${encodeURIComponent(pollId)}/comments/${encodeURIComponent(commentId)}/endorse`,
+    { method: "POST" },
+  );
 }

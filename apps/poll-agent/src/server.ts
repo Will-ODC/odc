@@ -1,16 +1,30 @@
-import { randomUUID } from "node:crypto";
+import {
+  createHmac,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import Fastify, {
   type FastifyInstance,
   type FastifyReply,
   type FastifyRequest,
 } from "fastify";
 import { z } from "zod";
+import { getPollCards } from "./cards.js";
+import {
+  COLLECTIVE_ACTION_FRAMING,
+  DefaultModerationService,
+  type CommentSort,
+  type ModerationService,
+} from "./comments.js";
 import { InMemoryPollStore, type PollSession } from "./domain.js";
 import {
   createDefaultEmbedService,
+  EmbedRefreshRateLimitError,
   type EmbedService,
 } from "./ll-lamb-embed.js";
 import { createDefaultLlmAdapter, type LlmAdapter } from "./llm.js";
+import { handleMcpRequest } from "./mcp.js";
 
 const MessageBodySchema = z.object({
   content: z.string().trim().min(1).max(1000),
@@ -29,7 +43,29 @@ const SelectOptionBodySchema = z.object({
   optionId: z.string().trim().min(1).max(80),
 });
 
+const BallotBodySchema = z.object({
+  pairs: z
+    .array(
+      z.object({
+        optionId: z.string().trim().min(1).max(80),
+        value: z.number().int(),
+      }),
+    )
+    .min(1)
+    .max(100),
+});
+
+const CommentSortSchema = z.enum(["balanced", "trending", "random"]);
+
+const CreateCommentBodySchema = z.object({
+  content: z.string().trim().min(3).max(600),
+  optionId: z.string().trim().min(1).max(80).nullable().optional(),
+  anonymous: z.boolean().optional(),
+  authorLabel: z.string().trim().min(1).max(40).optional(),
+});
+
 const VOTER_COOKIE = "poll_voter_id";
+const EMBED_SESSION_COOKIE = "poll_embed_session";
 
 function parseCookies(header: string | undefined): Record<string, string> {
   if (!header) return {};
@@ -63,6 +99,28 @@ function readCallerVoterId(
   return cookies[VOTER_COOKIE];
 }
 
+function readEmbedSessionToken(req: FastifyRequest): string | undefined {
+  return parseCookies(req.headers.cookie)[EMBED_SESSION_COOKIE];
+}
+
+function signEmbedId(embedId: string, secret: string): string {
+  return `${embedId}.${createHmac("sha256", secret).update(embedId).digest("base64url")}`;
+}
+
+function verifyEmbedSessionCookie(
+  raw: string | undefined,
+  secret: string,
+): string | null {
+  if (!raw) return null;
+  const parts = raw.split(".");
+  if (parts.length !== 2) return null;
+  const [embedId, sig] = parts;
+  if (!embedId || !sig || !/^[a-zA-Z0-9_-]{8,64}$/.test(embedId)) return null;
+  const a = Buffer.from(raw, "utf8");
+  const b = Buffer.from(signEmbedId(embedId, secret), "utf8");
+  return a.length === b.length && timingSafeEqual(a, b) ? embedId : null;
+}
+
 function getOrAssignVoterId(
   req: FastifyRequest,
   reply: FastifyReply,
@@ -90,6 +148,7 @@ function toPublicSession(session: PollSession) {
     messages: session.messages,
     proposal: session.proposal,
     recordedOptionId: session.recordedOptionId,
+    recordedBallot: session.recordedBallot,
   };
 }
 
@@ -118,7 +177,9 @@ export interface ServerDeps {
   store?: InMemoryPollStore;
   llm?: LlmAdapter;
   embed?: EmbedService | null;
+  moderation?: ModerationService;
   allowedEmbedOrigins?: string[];
+  cookieSecret?: string;
   /** Test-only escape hatch; production/dev always use the HttpOnly cookie. */
   allowHeaderVoterId?: boolean;
 }
@@ -128,10 +189,19 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   const llm = deps.llm ?? createDefaultLlmAdapter();
   const embed =
     deps.embed !== undefined ? deps.embed : createDefaultEmbedService();
+  const moderation = deps.moderation ?? new DefaultModerationService();
   const allowedEmbedOrigins = resolveAllowedEmbedOrigins(
     deps.allowedEmbedOrigins,
   );
   const allowHeaderVoterId = deps.allowHeaderVoterId ?? false;
+  const cookieSecret =
+    deps.cookieSecret?.trim() ||
+    process.env.POLL_AGENT_COOKIE_SECRET?.trim() ||
+    (process.env.ON_STEP_API_KEY?.trim()
+      ? createHmac("sha256", "odc-poll-agent-embed-session-v1")
+          .update(process.env.ON_STEP_API_KEY.trim())
+          .digest("hex")
+      : randomBytes(32).toString("hex"));
   const inFlightSessions = new Set<string>();
   const app = Fastify({ logger: false });
 
@@ -139,33 +209,63 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     return { status: "ok", service: "poll-agent" };
   });
 
-  app.post("/api/embed/token", async (req, reply) => {
-    if (!embed) {
-      return { enabled: false };
-    }
-    const rawOrigin =
-      typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
-    const candidateOrigin =
-      rawOrigin ||
-      (allowedEmbedOrigins.values().next().value ?? "http://127.0.0.1:5174");
-    if (!allowedEmbedOrigins.has(candidateOrigin)) {
-      return reply.code(403).send({ error: "Origin not allowed for embed" });
-    }
-    const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
-    try {
-      const minted = await embed.mintBridgeToken({
-        voterId,
-        allowedOrigin: candidateOrigin,
-      });
-      return { enabled: true, ...minted };
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : "unknown error";
-      console.error(`[poll-agent] embed token mint failed: ${detail}`);
-      return reply
-        .code(502)
-        .send({ error: "Could not initialize embedded LL-Lamb chat" });
-    }
-  });
+  app.post<{ Querystring: { refresh?: unknown } }>(
+    "/api/embed/token",
+    async (req, reply) => {
+      const rawOrigin =
+        typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+      const candidateOrigin =
+        rawOrigin ||
+        (allowedEmbedOrigins.values().next().value ?? "http://127.0.0.1:5174");
+      if (!allowedEmbedOrigins.has(candidateOrigin)) {
+        return reply.code(403).send({ error: "Origin not allowed for embed" });
+      }
+      const rawRefresh =
+        typeof req.query.refresh === "string"
+          ? req.query.refresh.trim().toLowerCase()
+          : "";
+      const forceRefresh = rawRefresh === "1" || rawRefresh === "true";
+      const verifiedEmbedId = verifyEmbedSessionCookie(
+        readEmbedSessionToken(req),
+        cookieSecret,
+      );
+      if (forceRefresh && !verifiedEmbedId) {
+        return reply.code(403).send({
+          error: "Valid embed session required to refresh embed token",
+        });
+      }
+      if (!embed) {
+        return { enabled: false };
+      }
+      const isFresh = !verifiedEmbedId;
+      const embedId = verifiedEmbedId ?? randomUUID();
+      if (isFresh) {
+        reply.header(
+          "Set-Cookie",
+          `${EMBED_SESSION_COOKIE}=${signEmbedId(embedId, cookieSecret)}; Path=/; HttpOnly; SameSite=Lax`,
+        );
+      }
+      try {
+        const minted = await embed.mintBridgeToken({
+          voterId: embedId,
+          allowedOrigin: candidateOrigin,
+          forceRefresh,
+        });
+        return { enabled: true, ...minted };
+      } catch (err) {
+        if (err instanceof EmbedRefreshRateLimitError) {
+          return reply.code(429).send({ error: err.message });
+        }
+        const statusMatch =
+          err instanceof Error ? /\((\d{3})\)/.exec(err.message) : null;
+        const suffix = statusMatch ? ` (upstream HTTP ${statusMatch[1]})` : "";
+        console.error(`[poll-agent] embed token mint failed${suffix}`);
+        return reply
+          .code(502)
+          .send({ error: "Could not initialize embedded LL-Lamb chat" });
+      }
+    },
+  );
 
   app.get("/api/polls", async () => {
     return {
@@ -175,6 +275,9 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           id: p.id,
           title: p.title,
           prompt: p.prompt,
+          category: p.category ?? "community",
+          method: p.method,
+          ...(p.methodParams ? { methodParams: p.methodParams } : {}),
           optionCount: p.options.length,
           totalVotes: trending?.totalVotes ?? 0,
           themes: trending?.themes ?? [],
@@ -428,7 +531,14 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         optionIdToRecord = added.option.id;
       }
 
-      const updated = store.recordVote(session.id, optionIdToRecord);
+      let updated;
+      try {
+        updated = store.recordVote(session.id, optionIdToRecord);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Invalid ballot for this poll";
+        return reply.code(400).send({ error: message });
+      }
       const results = store.getResults(session.pollId);
       const trending = store.getTrendingThemes(session.pollId);
       return {
@@ -471,7 +581,14 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
 
       // Per Q-012 (Decided): once results are shown (recorded), picking another option switches the vote immediately.
       if (session.state === "recorded") {
-        const updated = store.recordVote(session.id, option.id);
+        let updated;
+        try {
+          updated = store.recordVote(session.id, option.id);
+        } catch (err) {
+          const message =
+            err instanceof Error ? err.message : "Invalid ballot for this poll";
+          return reply.code(400).send({ error: message });
+        }
         const results = store.getResults(session.pollId);
         const trending = store.getTrendingThemes(session.pollId);
         return {
@@ -490,6 +607,195 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       return { session: toPublicSession(session), results: null };
     },
   );
+
+  app.post<{ Params: { sessionId: string } }>(
+    "/api/sessions/:sessionId/ballot",
+    async (req, reply) => {
+      const session = store.getSession(req.params.sessionId);
+      if (!session) {
+        return reply.code(404).send({ error: "Session not found" });
+      }
+      if (readCallerVoterId(req, allowHeaderVoterId) !== session.voterId) {
+        return reply.code(403).send({ error: "Forbidden" });
+      }
+      if (inFlightSessions.has(session.id)) {
+        return reply
+          .code(409)
+          .send({ error: "Another message is already in progress" });
+      }
+      const parsed = BallotBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({
+          error: "Ballot must include at least one { optionId, value } pair",
+        });
+      }
+      if (!store.getPoll(session.pollId)) {
+        return reply.code(404).send({ error: "Poll not found" });
+      }
+      try {
+        const updated = store.recordBallot(session.id, parsed.data.pairs);
+        const results = store.getResults(session.pollId);
+        const trending = store.getTrendingThemes(session.pollId);
+        return {
+          session: toPublicSession(updated),
+          results,
+          themes: trending?.themes ?? [],
+        };
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Invalid ballot for this poll";
+        return reply.code(400).send({ error: message });
+      }
+    },
+  );
+
+  app.get<{ Params: { pollId: string } }>(
+    "/api/polls/:pollId/cards",
+    async (req, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const poll = store.getPoll(req.params.pollId);
+      if (!poll) {
+        return reply.code(404).send({ error: "Poll not found" });
+      }
+      const voterId = readCallerVoterId(req, allowHeaderVoterId) ?? "";
+      return getPollCards(poll.id, voterId);
+    },
+  );
+
+  app.get<{ Params: { pollId: string } }>(
+    "/api/polls/:pollId/my-vote",
+    async (req, reply) => {
+      const poll = store.getPoll(req.params.pollId);
+      if (!poll) {
+        return reply.code(404).send({ error: "Poll not found" });
+      }
+      reply.header("Cache-Control", "no-store");
+      const voterId = readCallerVoterId(req, allowHeaderVoterId);
+      const ballot = voterId ? store.getVoterBallot(poll.id, voterId) : null;
+      return { pollId: poll.id, method: poll.method, ballot };
+    },
+  );
+
+  app.get<{
+    Params: { pollId: string };
+    Querystring: { sort?: unknown };
+  }>("/api/polls/:pollId/comments", async (req, reply) => {
+    const rawSort =
+      req.query.sort === undefined
+        ? "balanced"
+        : typeof req.query.sort === "string"
+          ? req.query.sort.trim() || "balanced"
+          : null;
+    const parsedSort = CommentSortSchema.safeParse(rawSort);
+    if (!parsedSort.success) {
+      return reply
+        .code(400)
+        .send({ error: "sort must be balanced, trending, or random" });
+    }
+    const sort: CommentSort = parsedSort.data;
+    const comments = store.listComments(req.params.pollId, sort);
+    if (!comments) {
+      return reply.code(404).send({ error: "Poll not found" });
+    }
+    const voterId = readCallerVoterId(req, allowHeaderVoterId);
+    const endorsedCommentIds = voterId
+      ? store.getEndorsedCommentIds(req.params.pollId, voterId)
+      : [];
+    reply.header("Cache-Control", "no-store");
+    return {
+      pollId: req.params.pollId,
+      sort,
+      framing: COLLECTIVE_ACTION_FRAMING,
+      comments,
+      endorsedCommentIds,
+    };
+  });
+
+  app.post<{ Params: { pollId: string } }>(
+    "/api/polls/:pollId/comments",
+    async (req, reply) => {
+      const poll = store.getPoll(req.params.pollId);
+      if (!poll) {
+        return reply.code(404).send({ error: "Poll not found" });
+      }
+      const parsed = CreateCommentBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({
+          error:
+            "Invalid comment payload (comment must be 3 to 600 characters)",
+        });
+      }
+      if (
+        parsed.data.optionId &&
+        !poll.options.some((opt) => opt.id === parsed.data.optionId)
+      ) {
+        return reply.code(400).send({ error: "Option not found on this poll" });
+      }
+      const anonymous = parsed.data.anonymous ?? false;
+      const textToScreen =
+        !anonymous && parsed.data.authorLabel
+          ? `${parsed.data.authorLabel}\n${parsed.data.content}`
+          : parsed.data.content;
+      let decision;
+      try {
+        decision = await moderation.screenComment(textToScreen);
+      } catch {
+        return reply.code(503).send({
+          error: "Moderation service temporarily unavailable; please retry",
+        });
+      }
+      if (!decision.allowed) {
+        return reply.code(422).send({
+          error: decision.reason,
+          category: decision.category,
+        });
+      }
+      const comment = store.addComment(poll.id, {
+        content: parsed.data.content,
+        optionId: parsed.data.optionId ?? null,
+        anonymous,
+        ...(parsed.data.authorLabel !== undefined
+          ? { authorLabel: parsed.data.authorLabel }
+          : {}),
+      });
+      return reply.code(201).send({ comment });
+    },
+  );
+
+  app.post<{ Params: { pollId: string; commentId: string } }>(
+    "/api/polls/:pollId/comments/:commentId/endorse",
+    async (req, reply) => {
+      if (!store.getPoll(req.params.pollId)) {
+        return reply.code(404).send({ error: "Poll not found" });
+      }
+      if (!store.hasComment(req.params.pollId, req.params.commentId)) {
+        return reply.code(404).send({ error: "Comment not found" });
+      }
+      const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
+      const updated = store.endorseComment(
+        req.params.pollId,
+        req.params.commentId,
+        voterId,
+      );
+      if (!updated) {
+        return reply.code(404).send({ error: "Comment not found" });
+      }
+      return updated;
+    },
+  );
+
+  app.post("/api/mcp", async (req, reply) => {
+    const rawOrigin =
+      typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+    if (rawOrigin && !allowedEmbedOrigins.has(rawOrigin)) {
+      return reply.code(403).send({ error: "Origin not allowed for MCP" });
+    }
+    const outcome = handleMcpRequest(req.body, store);
+    if (outcome.body === undefined) {
+      return reply.code(outcome.statusCode).send();
+    }
+    return reply.code(outcome.statusCode).send(outcome.body);
+  });
 
   app.get<{ Params: { pollId: string } }>(
     "/api/polls/:pollId/results",

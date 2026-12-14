@@ -21,6 +21,7 @@ import {
 import { ClaimService, hashToken } from "../src/identity/claim.js";
 import { ConsoleMailer } from "../src/identity/mailer.js";
 import { CredentialTakenError } from "../src/identity/store.js";
+import { PostgresVotingStore } from "../src/voting/pg-store.js";
 
 /**
  * The runner, against a real Postgres.
@@ -118,10 +119,154 @@ test("applies_a_fresh_schema", { skip }, async () => {
       "019",
       "020",
       "021",
+      "022",
+      "023",
     ]);
     assert.deepEqual(await tablesIn(pool, schema), TABLES);
   });
 });
+
+async function withLegacyBallot(
+  run: (
+    pool: Pool,
+    ballot: { voteId: string; choiceId: string; foreignChoiceId: string },
+  ) => Promise<void>,
+): Promise<void> {
+  await inTempDir(async (dir) => {
+    await writeMigrations(dir, await loadMigrations(), (v) => v < "022");
+    await inThrowawaySchema(async (pool) => {
+      await migrate(pool, { dir, clock: () => AT });
+      await new PostgresVoterStore(pool).create(
+        {
+          id: "ada",
+          community: null,
+          assurance: "email",
+          claimedAt: AT,
+          proofEmailsOptIn: false,
+        },
+        { kind: "email", value: "ada@example.test", verifiedAt: AT },
+      );
+      await pool.query(
+        "insert into polls (id, question, method, created_at, accepts_suggestions, vote_privacy)" +
+          " values ('public-poll', 'Q', 'single', $1, false, 'public')," +
+          " ('other-poll', 'Q', 'single', $1, false, 'anonymous')",
+        [AT],
+      );
+      const voteId = randomUUID();
+      const choiceId = randomUUID();
+      const foreignChoiceId = randomUUID();
+      await pool.query(
+        "insert into poll_choice (id, poll_id, position, label)" +
+          " values ($1, 'public-poll', 0, 'A'), ($2, 'other-poll', 1, 'B')",
+        [choiceId, foreignChoiceId],
+      );
+      await pool.query(
+        "insert into vote (id, poll_id, voter_id, cast_at)" +
+          " values ($1, 'public-poll', 'pv:legacy', $2)",
+        [voteId, AT],
+      );
+      await pool.query(
+        "insert into public_vote (vote_id, poll_id, voter_id, vote_privacy, account_id, list_key)" +
+          " values ($1, 'public-poll', 'pv:legacy', 'public', 'ada', $2)",
+        [voteId, randomUUID()],
+      );
+      await pool.query(
+        "insert into vote_choice (vote_id, choice_id, value) values ($1, $2, 7)",
+        [voteId, choiceId],
+      );
+      await run(pool, { voteId, choiceId, foreignChoiceId });
+    });
+  });
+}
+
+test(
+  "022_keeps_existing_ballot_choices_and_their_values",
+  { skip },
+  async () => {
+    await withLegacyBallot(async (pool, { voteId, choiceId }) => {
+      assert.deepEqual(
+        (await migrate(pool)).applied,
+        await versionsFrom("022"),
+      );
+      assert.deepEqual(
+        (
+          await pool.query(
+            "select vote_id, choice_id, poll_id, value from vote_choice",
+          )
+        ).rows,
+        [
+          {
+            vote_id: voteId,
+            choice_id: choiceId,
+            poll_id: "public-poll",
+            value: 7,
+          },
+        ],
+      );
+      const store = new PostgresVotingStore(pool, () => AT);
+      assert.deepEqual(
+        (await store.listPublicVotes("public-poll", 20))?.map(
+          (entry) => entry.choices,
+        ),
+        [[0]],
+      );
+      await pool.query("delete from poll_choice where id = $1", [choiceId]);
+      assert.equal((await pool.query("select 1 from vote_choice")).rowCount, 0);
+      assert.equal((await pool.query("select 1 from vote")).rowCount, 1);
+    });
+  },
+);
+
+test(
+  "a_legacy_cross_poll_choice_is_filtered_and_blocks_022",
+  { skip },
+  async () => {
+    await withLegacyBallot(
+      async (pool, { voteId, choiceId, foreignChoiceId }) => {
+        await pool.query(
+          "insert into vote_choice (vote_id, choice_id) values ($1, $2)",
+          [voteId, foreignChoiceId],
+        );
+        const store = new PostgresVotingStore(pool, () => AT);
+        assert.deepEqual(
+          (await store.listPublicVotes("public-poll", 20))?.map(
+            (entry) => entry.choices,
+          ),
+          [[0]],
+        );
+        assert.deepEqual(
+          (await store.publicVoteOf("public-poll", "ada"))?.choices,
+          [0],
+        );
+        assert.deepEqual(
+          (await store.results("public-poll")).choices.map(
+            (choice) => choice.count,
+          ),
+          [1],
+        );
+        await assert.rejects(migrate(pool), (error: Error) => {
+          assert.match(String(error.cause), /cross-poll ballot choices/);
+          return true;
+        });
+        const { rows } = await pool.query(
+          "select * from vote_choice order by value",
+        );
+        assert.deepEqual(rows, [
+          { vote_id: voteId, choice_id: foreignChoiceId, value: 1 },
+          { vote_id: voteId, choice_id: choiceId, value: 7 },
+        ]);
+        assert.equal(
+          (
+            await pool.query(
+              "select 1 from schema_migrations where version = '022'",
+            )
+          ).rowCount,
+          0,
+        );
+      },
+    );
+  },
+);
 
 test("applying_twice_changes_nothing", { skip }, async () => {
   await inThrowawaySchema(async (pool, schema) => {
@@ -615,6 +760,7 @@ test(
         "pending_claim_expiry_idx",
         "pending_claim_kind_subject_idx",
         "pending_claim_pkey",
+        "poll_choice_id_poll_key",
         "poll_choice_pkey",
         "poll_choice_poll_id_position_key",
         "poll_creation_replay_pkey",
@@ -640,10 +786,12 @@ test(
         "vote_choice_choice_id_idx",
         "vote_choice_pkey",
         "vote_history_idx",
+        "vote_id_poll_key",
         "vote_id_poll_voter_key",
         "vote_pkey",
         "vote_poll_confirmation_key",
         "vote_poll_id_voter_id_key",
+        "vote_public_vote_id_idx",
         "voter_credential_pkey",
         "voter_credential_voter_id_idx",
         "voter_password_pkey",

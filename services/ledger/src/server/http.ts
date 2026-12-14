@@ -2,6 +2,7 @@ import Fastify, {
   type FastifyInstance,
   type FastifyServerOptions,
 } from "fastify";
+import type { ServerOptions as HttpsServerOptions } from "node:https";
 import { MAX_INT } from "../chain/index.js";
 
 /**
@@ -34,11 +35,16 @@ function clientErrorCode(status: number): string {
   return "bad_request";
 }
 
+/** With `https`, HTTPS only (the internal port, ADR-0053): no plaintext. */
 export function createApp(
   logger: ServerLogger,
   bodyLimit: number,
+  https?: HttpsServerOptions,
 ): FastifyInstance {
-  const app = Fastify({ logger: logger ?? false, bodyLimit });
+  const options = { logger: logger ?? false, bodyLimit };
+  const app = (
+    https === undefined ? Fastify(options) : Fastify({ ...options, https })
+  ) as FastifyInstance;
   app.setNotFoundHandler((_req, reply) => {
     void reply.code(404).send({ error: "not_found" });
   });

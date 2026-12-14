@@ -1,0 +1,11 @@
+{
+  "name": "@odc/service-certs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Issues ODC service certificates and generates the published mTLS test set.",
+  "scripts": {
+    "test": "node --test service-certs.test.mjs",
+    "lint": "eslint service-certs.test.mjs"
+  }
+}

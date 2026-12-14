@@ -10,10 +10,11 @@ import { Ledger } from "../../src/ledger.js";
 import { TestChain } from "../chain/support/builders.js";
 import { skip, withDb } from "../db/harness.js";
 import { FakeSigner } from "../support/fake-signer.js";
+import { call, tlsEnv } from "../support/mtls.js";
 import { seed } from "./harness.js";
 
 const MAIN = fileURLToPath(new URL("../../src/main.js", import.meta.url));
-const LISTENING = /Server listening at (http:\/\/127\.0\.0\.1:\d+)/;
+const LISTENING = /Server listening at (https?:\/\/127\.0\.0\.1:\d+)/;
 
 /** Both listening URLs, in listen order (public, then internal). */
 function listening(child: ChildProcess, ms: number): Promise<string[]> {
@@ -61,6 +62,7 @@ test(
       const child = spawn(process.execPath, [MAIN], {
         env: {
           ...process.env,
+          ...tlsEnv(),
           LEDGER_DATABASE_URL: db.app.options.connectionString,
           LEDGER_SIGNER_URL: fake.url,
           LEDGER_PUBLIC_HOST: "127.0.0.1",
@@ -76,7 +78,15 @@ test(
         [number | null, NodeJS.Signals | null]
       >;
       try {
-        const [pub] = await listening(child, 15_000);
+        const [pub, internal] = await listening(child, 15_000);
+        // The internal port is mutual TLS: no certificate, no connection.
+        assert.match(internal as string, /^https:/);
+        await assert.rejects(
+          call(`${internal as string}/missing`, { as: null }),
+        );
+        const op = await call(`${internal as string}/missing`);
+        assert.equal(op.status, 404);
+        assert.match(stderr, /ODC_ALLOW_TEST_CERTS=1/); // the start warning
         const res = await fetch(`${pub as string}/head`);
         assert.equal(res.status, 200);
         assert.deepEqual(await res.json(), {
@@ -103,3 +113,20 @@ test(
       }
     }),
 );
+
+test("the_built_entry_point_refuses_to_start_on_a_tls_misconfiguration", async () => {
+  // odc-test certificates without ODC_ALLOW_TEST_CERTS (ADR-0053 decision 9).
+  // Config is read before the database is touched, so no database is needed.
+  const env = {
+    LEDGER_DATABASE_URL: "postgres://u@127.0.0.1:1/x",
+    LEDGER_SIGNER_URL: "http://127.0.0.1:1",
+  };
+  const child = spawn(process.execPath, [MAIN], {
+    env: { ...env, ...tlsEnv({ ODC_ALLOW_TEST_CERTS: undefined }) },
+  });
+  let stderr = "";
+  child.stderr.on("data", (c: Buffer) => (stderr += String(c)));
+  assert.deepEqual(await once(child, "close"), [1, null]);
+  assert.match(stderr, /ODC_ALLOW_TEST_CERTS is not 1/);
+  assert.doesNotMatch(stderr, /BEGIN|PRIVATE KEY/);
+});

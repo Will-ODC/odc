@@ -4,6 +4,7 @@ import type { Event } from "../../src/chain/index.js";
 import { Ledger } from "../../src/ledger.js";
 import { buildServers, type CloseIssue } from "../../src/server/index.js";
 import { withDb, type TestDb } from "../db/harness.js";
+import { testTls, type As } from "../support/mtls.js";
 import { postJson, serving, unhashed } from "./harness.js";
 
 export interface WriteCtx {
@@ -13,8 +14,8 @@ export interface WriteCtx {
   pub: string;
   /** The internal port's base URL. */
   internal: string;
-  /** POST /appends with `event`'s six content fields. */
-  submit: (event: Event) => Promise<Response>;
+  /** POST /appends with `event`'s six content fields, as `operator` by default. */
+  submit: (event: Event, as?: As) => Promise<Response>;
   /** The real batcher, wired as main.ts wires it, when one was asked for. */
   batcher: Batcher | null;
 }
@@ -42,14 +43,15 @@ export function withServers(
     const { publicApp, internalApp } = buildServers({
       ledger,
       pool,
+      tls: testTls(),
       closeIssue: batcher ? (id) => batcher.closeIssue(id) : opts.closeIssue,
       batchPending: batcher ? () => batcher.signPending() : opts.batchPending,
       clock: opts.clock ?? Date.now,
     });
     await serving([publicApp, internalApp], async ([pub, internal]) => {
       const base = internal as string;
-      const submit = (event: Event): Promise<Response> =>
-        postJson(`${base}/appends`, { event: unhashed(event) });
+      const submit = (event: Event, as?: As): Promise<Response> =>
+        postJson(`${base}/appends`, { event: unhashed(event) }, as);
       const ctx = { db, ledger, pub: pub as string, internal: base, submit };
       await fn({ ...ctx, batcher });
     });

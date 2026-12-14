@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { REGISTRAR, TestChain, testKey } from "../chain/support/builders.js";
 import { eventRow, insertRaw, skip, ZERO_HASH } from "../db/harness.js";
+import { call } from "../support/mtls.js";
 import { getBytes, postJson, unhashed } from "./harness.js";
 import { withServers } from "./write-harness.js";
 
@@ -79,19 +80,27 @@ test("two_submitters_racing_for_one_tail_get_one_201_one_409", { skip }, () =>
   }),
 );
 
-test("ballots_and_registrations_are_type_not_accepted", { skip }, () =>
+test("ballots_and_registrations_are_refused", { skip }, () =>
   withServers(async ({ submit }) => {
     const chain = new TestChain();
     await submit(chain.add(chain.genesis()));
     const issue = chain.add(chain.issue());
     await submit(issue);
     const vote = chain.vote(issue.hash, 0, "2026-07-21T00:10:00.000Z");
-    const participant = chain.participant(testKey(0x07));
-    for (const e of [vote, participant]) {
+    const key = testKey(0x07);
+    // Neither is the operator's to send: 403 before the type check.
+    for (const e of [vote, chain.participant(key, { version: 2 })]) {
       const res = await submit(e);
-      assert.equal(res.status, 422, e.type);
-      assert.deepEqual(await res.json(), { error: "type_not_accepted" });
+      assert.equal(res.status, 403, e.type);
+      assert.deepEqual(await res.json(), { error: "caller_not_allowed" });
     }
+    // identity: an operator event at a stale seq is 403, not 409.
+    const stale = await submit(chain.issue({}, { seq: 1 }), "identity");
+    assert.equal(stale.status, 403);
+    // identity's v2 registration: not enabled yet (ADR-0043 decision 2).
+    const v2 = await submit(chain.participant(key, { version: 2 }), "identity");
+    assert.equal(v2.status, 422);
+    assert.deepEqual(await v2.json(), { error: "type_not_accepted" });
   }),
 );
 
@@ -118,10 +127,9 @@ test("an_event_type_rule_breach_is_422_rejected", { skip }, () =>
     const body = (await res.json()) as { error: string; reason: string };
     assert.equal(body.error, "rejected");
     assert.match(body.reason, /^ET-14a:/);
-    // An unregistered type is refused the same way (EV-26).
+    // An unregistered type is not the operator's to send (ADR-0053): 403.
     const odd = await submit(chain.make("tally_note", { n: 1 }));
-    assert.equal(odd.status, 422);
-    assert.equal(((await odd.json()) as { error: string }).error, "rejected");
+    assert.equal(odd.status, 403);
   }),
 );
 
@@ -216,7 +224,7 @@ test("malformed_bodies_are_400_bad_request", { skip }, () =>
       assert.equal(res.status, 400, JSON.stringify(body));
       assert.deepEqual(await res.json(), { error: "bad_request" });
     }
-    const xml = await fetch(`${internal}/appends`, {
+    const xml = await call(`${internal}/appends`, {
       method: "POST",
       headers: { "content-type": "application/xml" },
       body: "<event/>",

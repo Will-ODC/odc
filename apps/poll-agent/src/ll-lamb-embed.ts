@@ -19,12 +19,35 @@ export interface EmbedService {
   mintBridgeToken(input: {
     voterId: string;
     allowedOrigin: string;
+    forceRefresh?: boolean;
   }): Promise<EmbedTokenResult>;
+}
+
+const DEFAULT_EMBED_MODEL = "carbon";
+const TOKEN_CACHE_REFRESH_BUFFER_MS = 5 * 60_000;
+const FORCE_REFRESH_WINDOW_MS = 5 * 60_000;
+const MAX_FORCE_REFRESHES_PER_WINDOW = 5;
+
+export class EmbedRefreshRateLimitError extends Error {
+  constructor() {
+    super("Too many embed token refresh requests");
+    this.name = "EmbedRefreshRateLimitError";
+  }
 }
 
 export class LlLambEmbedService implements EmbedService {
   // Maps voterId -> in-flight or settled child_id promise so concurrent requests never create duplicate children.
   private readonly childPromises = new Map<string, Promise<string>>();
+  // Caches minted 24h bridge tokens per (voterId, allowedOrigin) to avoid slow upstream re-mints on page reload.
+  private readonly tokenCache = new Map<
+    string,
+    { result: EmbedTokenResult; expiresAtMs: number }
+  >();
+  private readonly tokenPromises = new Map<
+    string,
+    { promise: Promise<EmbedTokenResult>; forceRefresh: boolean }
+  >();
+  private readonly refreshTimestamps = new Map<string, number[]>();
 
   constructor(private readonly config: EmbedServiceConfig) {}
 
@@ -72,6 +95,66 @@ export class LlLambEmbedService implements EmbedService {
   async mintBridgeToken(input: {
     voterId: string;
     allowedOrigin: string;
+    forceRefresh?: boolean;
+  }): Promise<EmbedTokenResult> {
+    const cacheKey = `${input.voterId}\0${input.allowedOrigin}`;
+    if (input.forceRefresh) {
+      const inFlight = this.tokenPromises.get(cacheKey);
+      if (inFlight?.forceRefresh) return inFlight.promise;
+      const now = Date.now();
+      const recent = (this.refreshTimestamps.get(input.voterId) ?? []).filter(
+        (ts) => now - ts < FORCE_REFRESH_WINDOW_MS,
+      );
+      if (recent.length >= MAX_FORCE_REFRESHES_PER_WINDOW) {
+        this.refreshTimestamps.set(input.voterId, recent);
+        throw new EmbedRefreshRateLimitError();
+      }
+      recent.push(now);
+      this.refreshTimestamps.set(input.voterId, recent);
+      this.tokenCache.delete(cacheKey);
+    } else {
+      const cached = this.tokenCache.get(cacheKey);
+      if (cached) {
+        if (cached.expiresAtMs - Date.now() > TOKEN_CACHE_REFRESH_BUFFER_MS) {
+          return cached.result;
+        }
+        this.tokenCache.delete(cacheKey);
+      }
+
+      const inFlight = this.tokenPromises.get(cacheKey);
+      if (inFlight) return inFlight.promise;
+    }
+
+    const entry = {
+      promise: null as unknown as Promise<EmbedTokenResult>,
+      forceRefresh: Boolean(input.forceRefresh),
+    };
+    const pending = this.fetchBridgeToken(input)
+      .then((result) => {
+        const expiresAtMs = Date.parse(result.expiresAt);
+        if (
+          Number.isFinite(expiresAtMs) &&
+          expiresAtMs - Date.now() > TOKEN_CACHE_REFRESH_BUFFER_MS &&
+          this.tokenPromises.get(cacheKey) === entry
+        ) {
+          this.tokenCache.set(cacheKey, { result, expiresAtMs });
+        }
+        return result;
+      })
+      .finally(() => {
+        if (this.tokenPromises.get(cacheKey) === entry) {
+          this.tokenPromises.delete(cacheKey);
+        }
+      });
+
+    entry.promise = pending;
+    this.tokenPromises.set(cacheKey, entry);
+    return pending;
+  }
+
+  private async fetchBridgeToken(input: {
+    voterId: string;
+    allowedOrigin: string;
   }): Promise<EmbedTokenResult> {
     const childId = await this.getOrCreateChildId(input.voterId);
     const base = this.config.baseUrl.replace(/\/$/, "");
@@ -82,8 +165,13 @@ export class LlLambEmbedService implements EmbedService {
       allowed_origins: [input.allowedOrigin],
       ui: {
         ...(pinnedModel ? { model_picker: false } : {}),
+        file_upload: false,
         voice: false,
         session_history: false,
+        welcome: {
+          tagline: "",
+          suggestions: [],
+        },
       },
       ...(pinnedModel ? { allowed_models: [pinnedModel] } : {}),
     };
@@ -129,11 +217,16 @@ export function createDefaultEmbedService(
   const rawAllowance = Number(env.ON_STEP_CHILD_ALLOWANCE ?? 1.0);
   const childAllowance =
     Number.isFinite(rawAllowance) && rawAllowance >= 0 ? rawAllowance : 1.0;
+  const rawPinnedModel = env.ON_STEP_EMBED_MODEL?.trim();
+  const pinnedModel =
+    rawPinnedModel && rawPinnedModel.toLowerCase() === "none"
+      ? undefined
+      : rawPinnedModel || DEFAULT_EMBED_MODEL;
   return new LlLambEmbedService({
     apiKey,
     baseUrl: env.ON_STEP_BASE_URL?.trim() || "https://ll.lambapi.com",
     appOrigin: env.ON_STEP_APP_ORIGIN?.trim() || "https://ll-lamb.com",
     childAllowance,
-    pinnedModel: env.ON_STEP_EMBED_MODEL?.trim() || undefined,
+    pinnedModel,
   });
 }

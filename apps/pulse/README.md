@@ -214,10 +214,10 @@ pulse limit it is held in memory, so each API instance counts separately.
 Keep the API port private. The API trusts the client IP only when it comes
 from a private address, such as nginx's.
 
-**Upgrading:** stop every old API instance before starting the new one.
-Migrations run on start. An old instance left running can break sign-in and
-sign-out, fail on new community labels, or record votes without confirmation.
-Migration 018 (ADR-0048) also refuses to run while any member profile is
+**Upgrading:** migrations run on API startup. If applying any migration
+through 021, stop every old API instance before starting the new one. An old
+instance left running can break sign-in and sign-out, fail on new community
+labels, or record votes without confirmation. Migration 018 (ADR-0048) also refuses to run while any member profile is
 named "Verified voter", in any case or spacing; rename or delete those
 profiles by hand, then start again. After it, an old instance fails on every
 poll it creates. Migration 019 widens the reserved name to any spelling
@@ -226,6 +226,56 @@ characters and blank fillers (for example "Verified voter" with a
 zero-width joiner, or "verified-voter"). It refuses to run while any
 profile uses such a spelling; rename or delete those rows by hand, then
 start again.
+
+### Migration 022 upgrades
+
+Migration 022 enforces that every stored ballot choice belongs to that
+ballot's poll. Before the upgrade, run this read-only preflight in the Pulse
+schema. Expect zero.
+
+```sql
+select count(*) as cross_poll_choices
+from vote_choice vc
+join vote v on v.id = vc.vote_id
+join poll_choice c on c.id = vc.choice_id
+where v.poll_id <> c.poll_id;
+```
+
+If the count is positive, stop and investigate the affected ballots using a
+trusted source. The migration checks again under lock and rolls back if it
+finds a mismatch, leaving every ballot untouched.
+
+Take a backup before upgrading. Migration 022 holds exclusive locks on
+`vote`, `poll_choice`, and `vote_choice` while it scans, backfills and
+validates rows and builds indexes. Voting queries can wait during that work.
+Rehearse against a representative copy for larger databases and set a
+maintenance window if the lock time would disrupt traffic.
+
+When 022 is the only pending migration, start one new API instance to apply
+it before routing traffic to new instances. Older API instances can still
+cast votes after 022 commits. PostgreSQL fills the omitted poll ID from the
+vote and checks both parents. Verify voting and the public vote list, then
+roll out the other instances.
+
+If the API rollout needs to be rolled back, the previous API version can run
+against migration 022. Keep the migration in place so it can enforce the
+invariant and preserve writes accepted after the upgrade.
+
+### Migration 023 upgrades
+
+Migration 023 requires each public ballot and its account link to commit in
+the same transaction. Existing API writers already do this. Follow the
+[count-only preflight and rehearsal](./DEPLOY.md#migration-023-preflight)
+before upgrading. Schedule a maintenance window because the migration holds
+access-exclusive locks on `vote` and `public_vote`, blocking both reads and
+writes to those tables until it commits.
+
+If either count is positive, stop the upgrade and investigate. The migration
+checks again under lock and aborts on a mismatch. Any data repair requires an
+operator decision. The previous API code can still write against this
+schema. To revert application code on Railway, use the
+[fix-forward deploy procedure](./DEPLOY.md#deploying-a-release) to deploy
+a new commit that restores that code and keeps migration 023 applied.
 
 ## MCP
 
@@ -251,7 +301,10 @@ and independent verification are future work.
 The API is documented in [API.md](./API.md#contributions-246-247-252).
 Picture removal can name the upload the organizer confirmed. If the
 attachment changed before the removal runs, the request leaves it intact.
-Migration 013 adds contribution records and durable retries. Migration 014 adds private messages and stores retry revisions. Production
-uses Postgres. Development follows its existing storage selection, so the default
-in-memory demonstration loses records on restart. User text and public names
-are visible to everyone. Account IDs, email and session data stay private.
+Migration 013 adds contribution records and durable retries. Migration 014 adds
+the private inbox and stores retry revisions. The API reads and writes the inbox
+separately from the public record, and checks organizer ownership before reading
+messages for display. Production uses Postgres. Development follows its existing
+storage selection, so the default in-memory demonstration loses records on
+restart. Text posted to the public record and public names are visible to
+everyone. Account IDs, email and session data stay private.
