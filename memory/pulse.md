@@ -56,31 +56,31 @@ while the memory store stages inbox changes separately until commit. The
 tests cover column isolation, retries, caps, rollback and account-before-
 contribution lock order.
 
+**Merged — public ballots require their account record.**
+[PR #871](https://github.com/Will-ODC/odc/pull/871) landed as `b4660db`.
+Migration 023 and ADR-0055 add a nullable helper column on `vote` with an
+exact check and a deferred reverse foreign key, so PostgreSQL rejects a public
+ballot committed without its `public_vote` row and a deletion of that row on
+its own. Anonymous ballots stay unlinked. All six CI checks passed,
+independent GPT-6.2 Sol review approved `ba6ed68`, and a fresh Claude
+`odc-ui-reviewer` approved the same head in the browser against PostgreSQL
+with 023 applied (vote, recast, anonymous votes, My votes, phone width). The
+proxy smoke fixture now seeds inside one transaction. **Operator rollout
+pending:** run the README counts-only preflight on a copy, back up, and
+schedule a window; 023 locks the voting tables (see `apps/pulse/README.md`).
+
 **Next backend steps.**
 
-1. **Require a matching account record for every public ballot.** A
-   PostgreSQL 16 reproduction showed that a public ballot can be counted
-   without a matching account record if a writer commits the ballot alone
-   or deletes just its link. The current server already writes both in one
-   transaction. Prototype validation supports a deferred foreign key with
-   a nullable helper column and a public-only backfill. Draft the ADR and
-   verify that PostgreSQL rejects a public ballot committed without its
-   account record and a deletion of that record on its own. Keep anonymous
-   ballots unlinked and preserve valid vote and poll deletion cascades.
-   Exercise the upgrade, current writers and fixtures.
-   Use a counts-only preflight and stop for operator investigation if the
-   database has unpaired records. Measure lock duration on representative
-   data before production scheduling.
-2. **Share PostgreSQL store setup between development and production.**
+1. **Share PostgreSQL store setup between development and production.**
    Use one factory for the existing adapters and keep each startup path's
    configuration, migrations, seeding, cleanup and security settings.
-3. **Consolidate sign-in completion after the password web and audit
+2. **Consolidate sign-in completion after the password web and audit
    gate.** Email-link and password sign-in repeat vote confirmation and
    session setup. Share that sequence before adding more providers. Keep
    the current session and anonymous ballot boundaries. Consider sharing
    the database account-generation check where callers already use the
    same semantics.
-4. **Revisit picture ownership when another owner kind requires it.**
+3. **Revisit picture ownership when another owner kind requires it.**
    Existing code has a shared visibility check. The next relevant picture
    feature can make shared storage dependencies explicit and verify poll
    and contribution parity.
