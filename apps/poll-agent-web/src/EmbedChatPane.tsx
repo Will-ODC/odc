@@ -10,6 +10,7 @@ import type {
 import { getPollReference } from "./pollReferences.js";
 
 const EMBED_SDK_VERSION = "1.7.0";
+const EMBED_SDK_SELECTOR = `script[data-onstep-embed="${EMBED_SDK_VERSION}"]`;
 const EMBED_SDK_SRI =
   "sha384-b4flDQNO9eT1B9E1tS4caq2lQ5BUaXgFUpi95xK5fxtYJMr13MdsjUPC2FPrPGId";
 const PRELOADED_KEYS_STORAGE = "odc_poll_agent_preloaded_keys_v1";
@@ -59,9 +60,7 @@ declare global {
 function loadOnStepSdk(appOrigin: string): Promise<OnStepGlobal> {
   if (window.OnStep) return Promise.resolve(window.OnStep);
   return new Promise((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>(
-      `script[data-onstep-embed="${EMBED_SDK_VERSION}"]`,
-    );
+    const existing = document.head.querySelector(EMBED_SDK_SELECTOR);
     if (existing) {
       existing.addEventListener("load", () =>
         window.OnStep
@@ -88,6 +87,10 @@ function loadOnStepSdk(appOrigin: string): Promise<OnStepGlobal> {
     };
     document.head.appendChild(script);
   });
+}
+
+function removeUnloadedOnStepSdk(): void {
+  if (!window.OnStep) document.head.querySelector(EMBED_SDK_SELECTOR)?.remove();
 }
 
 export function preloadOnStepSdk(appOrigin: string): void {
@@ -217,8 +220,10 @@ export interface EmbedChatPaneProps {
   comments?: PollComment[];
   cards?: PollCards | null;
   isFirstVisit?: boolean;
+  readyTimeoutMs?: number;
   onReady?: (embedToken: string) => void;
   onAuthError?: (embedToken: string) => void;
+  onTimeoutRetry?: () => void;
   onSelectOption: (optionId: string) => Promise<BridgeActionResult>;
   onProposeBallot?: (pairs: VotePair[]) => BridgeActionResult;
   onGetResults?: () => Promise<PollResults | null>;
@@ -233,6 +238,30 @@ export interface EmbedChatPaneProps {
   ) => Promise<BridgeActionResult>;
 }
 
+export function PollChatSummary({
+  poll,
+  isFirstVisit,
+}: {
+  poll: PollSummary;
+  isFirstVisit: boolean;
+}) {
+  const question =
+    poll.prompt.trim().split(/(?<=[.!?])\s+/, 1)[0] || poll.title;
+
+  return (
+    <div className="poll-chat-summary">
+      {isFirstVisit && (
+        <p>
+          Welcome to Online Democracy Commons, where neighbors discuss local
+          ideas and vote together.
+        </p>
+      )}
+      <p className="poll-chat-question">{question}</p>
+      <p>Ask about trade-offs or what neighbors think.</p>
+    </div>
+  );
+}
+
 export function EmbedChatPane({
   poll,
   embedToken,
@@ -241,8 +270,10 @@ export function EmbedChatPane({
   comments = [],
   cards = null,
   isFirstVisit = false,
+  readyTimeoutMs = 8000,
   onReady,
   onAuthError,
+  onTimeoutRetry,
   onSelectOption,
   onProposeBallot,
   onGetResults,
@@ -286,6 +317,7 @@ export function EmbedChatPane({
   const [preloadedKeys] = useState(readPreloadedKeys);
   const [embedError, setEmbedError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [timedOut, setTimedOut] = useState(false);
   const sessionKey = sessionKeyFor(poll.id, isFirstVisit);
 
   function clearKickoffTimer() {
@@ -337,6 +369,11 @@ export function EmbedChatPane({
     let instance: OnStepBridgeInstance | null = null;
     setEmbedError(null);
     setReady(false);
+    setTimedOut(false);
+    const readyTimer = setTimeout(() => {
+      removeUnloadedOnStepSdk();
+      setTimedOut(true);
+    }, readyTimeoutMs);
 
     void loadOnStepSdk(appOrigin)
       .then((OnStep) => {
@@ -641,6 +678,8 @@ export function EmbedChatPane({
           })
           .on("ready", () => {
             if (!cancelled) {
+              clearTimeout(readyTimer);
+              setTimedOut(false);
               readyRef.current = true;
               setReady(true);
               embedded.setAppearance?.({ mode: "light" });
@@ -674,6 +713,8 @@ export function EmbedChatPane({
           })
           .on("error", (err) => {
             if (!cancelled) {
+              clearTimeout(readyTimer);
+              setTimedOut(false);
               const msg =
                 err && typeof err === "object" && "message" in err
                   ? String((err as { message: unknown }).message)
@@ -689,6 +730,8 @@ export function EmbedChatPane({
       })
       .catch((err) => {
         if (!cancelled) {
+          clearTimeout(readyTimer);
+          setTimedOut(false);
           setEmbedError(
             err instanceof Error
               ? err.message
@@ -699,12 +742,13 @@ export function EmbedChatPane({
 
     return () => {
       cancelled = true;
+      clearTimeout(readyTimer);
       clearKickoffTimer();
       readyRef.current = false;
       instanceRef.current = null;
       instance?.destroy?.();
     };
-  }, [appOrigin, embedToken]);
+  }, [appOrigin, embedToken, readyTimeoutMs]);
 
   // Switch poll sessions inside the existing mounted iframe without reloading it.
   useEffect(() => {
@@ -726,21 +770,40 @@ export function EmbedChatPane({
     if (readyRef.current) scheduleFallbackKickoff(embedded, sessionKey);
   }, [poll, isFirstVisit, sessionKey]);
 
+  const alertMessage =
+    embedError ??
+    (timedOut
+      ? "AI chat took too long to connect. You can still vote on the poll, or try again."
+      : null);
+
   return (
     <div
       className="embed-shell"
       role="region"
       aria-label="LL-Lamb embedded poll chat"
     >
-      {embedError && (
+      <PollChatSummary poll={poll} isFirstVisit={isFirstVisit} />
+      {alertMessage !== null && (
         <div className="error-banner" role="alert">
-          <span>{embedError}</span>
+          <span>{alertMessage}</span>
+          {onTimeoutRetry && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                removeUnloadedOnStepSdk();
+                onTimeoutRetry();
+              }}
+            >
+              Retry
+            </button>
+          )}
         </div>
       )}
-      {!ready && !embedError && (
+      {!ready && alertMessage === null && (
         <p className="embed-loading">Opening poll chat…</p>
       )}
-      <div className="embed-frame-clip">
+      <div className="embed-frame-clip" hidden={alertMessage !== null}>
         <div ref={containerRef} className="embed-frame-host" />
       </div>
     </div>
