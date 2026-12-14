@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PollComment, PollResults, PollSummary } from "../src/api.js";
@@ -50,7 +52,7 @@ afterEach(() => {
   delete window.OnStep;
 });
 
-function installMockOnStep() {
+function installMockOnStep(wrapIframe = false) {
   const handlers: Record<string, Array<(...args: unknown[]) => void>> = {};
   type Agent = { system_prompt: string; tools: { name: string }[] };
   const defineAgentCalls: Agent[] = [];
@@ -59,7 +61,22 @@ function installMockOnStep() {
   const destroyMock = vi.fn();
   let contextGetter: (() => Record<string, unknown>) | null = null;
 
-  const embedMock = vi.fn(() => {
+  const embedMock = vi.fn(({ el }: { el: HTMLElement }) => {
+    const iframe = document.createElement("iframe");
+    iframe.width = "200";
+    iframe.height = "300";
+    iframe.style.width = "200px";
+    iframe.style.height = "300px";
+    if (wrapIframe) {
+      const wrapper = document.createElement("div");
+      wrapper.style.width = iframe.style.width;
+      wrapper.style.height = iframe.style.height;
+      wrapper.append(iframe);
+      el.append(wrapper);
+    } else {
+      el.append(iframe);
+    }
+
     const ctrl = {
       setContext: vi.fn((fn: () => Record<string, unknown>) => {
         contextGetter = fn;
@@ -251,6 +268,61 @@ describe("EmbedChatPane & pollReferences", () => {
       onSelectOption={async () => ({ ok: true })}
       onAddAndSelectOption={async () => ({ ok: true })}
     />
+  );
+
+  it.each([
+    { mount: "direct", wrapped: false },
+    { mount: "wrapped", wrapped: true },
+  ])(
+    "forces full drawer sizing for a $mount SDK iframe",
+    async ({ wrapped }) => {
+      const sdk = installMockOnStep(wrapped);
+      const styles = readFileSync(
+        join(import.meta.dirname, "../src/styles.css"),
+        "utf8",
+      );
+      const { container } = render(
+        <>
+          <style>{styles}</style>
+          <div id="ai-drawer">{pane(POLL_A)}</div>
+        </>,
+      );
+      await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
+
+      const host = container.querySelector(
+        "#ai-drawer .embed-frame-clip > .embed-frame-host",
+      );
+      expect(host).toBe(sdk.embedMock.mock.calls[0]?.[0].el);
+      const iframe = host?.querySelector("iframe");
+      expect(iframe?.parentElement).toBe(
+        wrapped ? host?.firstElementChild : host,
+      );
+
+      // jsdom has no layout engine. Inspect the matching stylesheet declarations.
+      const sheet = container.querySelector("style")!.sheet!;
+      const sizingRules = Array.from(sheet.cssRules).filter(
+        (rule): rule is CSSStyleRule => rule instanceof CSSStyleRule,
+      );
+      for (const element of wrapped
+        ? [host?.firstElementChild, iframe]
+        : [iframe]) {
+        const sizingRule = sizingRules.find(
+          (rule) =>
+            element?.matches(rule.selectorText) && rule.style.width === "100%",
+        );
+        expect(sizingRule?.style.height).toBe("100%");
+        expect(sizingRule?.style.getPropertyPriority("width")).toBe(
+          "important",
+        );
+        expect(sizingRule?.style.getPropertyPriority("height")).toBe(
+          "important",
+        );
+        expect(sizingRule?.style.getPropertyValue("min-width")).toBe("100%");
+        expect(sizingRule?.style.getPropertyValue("min-height")).toBe("100%");
+        expect(sizingRule?.style.border).toBe("0");
+        expect(sizingRule?.style.display).toBe("block");
+      }
+    },
   );
 
   it("skips a preloaded welcome key but preloads the returning session for that poll", async () => {

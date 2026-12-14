@@ -438,7 +438,7 @@ body {
     transform var(--ease);
 }
 
-.poll-card:hover {
+.poll-card:enabled:hover {
   border-color: var(--accent-border);
   box-shadow: var(--shadow-card);
   transform: translateY(-1px);
@@ -1137,10 +1137,14 @@ body {
   height: calc(100% + var(--embed-chrome-offset));
 }
 
-.embed-frame-host iframe {
+/* The SDK can set inline dimensions on the iframe and its wrapper. */
+#ai-drawer .embed-frame-host > div,
+#ai-drawer .embed-frame-host iframe {
   display: block;
-  width: 100%;
-  height: 100%;
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 100%;
+  min-height: 100%;
   border: 0;
 }
 
@@ -1922,6 +1926,21 @@ svg.line .dot {
   cursor: pointer;
 }
 
+.path-header a[aria-disabled="true"],
+.folded-poll:disabled,
+.path-next:disabled,
+.poll-card:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.fieldset-contents {
+  display: contents;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
 .path-progress {
   width: 5rem;
   accent-color: var(--accent-hover);
@@ -2044,7 +2063,7 @@ svg.line .dot {
   color: var(--text-muted);
 }
 
-.folded-poll:is(:hover, :focus-visible) .folded-change {
+.folded-poll:enabled:is(:hover, :focus-visible) .folded-change {
   color: var(--accent-hover);
 }
 
