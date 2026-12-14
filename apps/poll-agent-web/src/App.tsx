@@ -1223,6 +1223,24 @@ export function App() {
           </div>
         )}
 
+        <fieldset disabled={savingVote} className="fieldset-contents">
+          {polls.map((poll) => {
+            const answer = answers.get(poll.id);
+            if (!answer || poll.id === activePollId) return null;
+            return (
+              <FoldedPoll
+                key={poll.id}
+                title={poll.title}
+                answer={foldedAnswer(
+                  poll,
+                  answer,
+                  resultsCacheRef.current.get(poll.id),
+                )}
+                onOpen={() => goToPoll(poll.id, true)}
+              />
+            );
+          })}
+        </fieldset>
         {activePoll && (
           <>
             <PollCard
@@ -1270,24 +1288,6 @@ export function App() {
             />
           </>
         )}
-        <fieldset disabled={savingVote} className="fieldset-contents">
-          {polls.map((poll) => {
-            const answer = answers.get(poll.id);
-            if (!answer || poll.id === activePollId) return null;
-            return (
-              <FoldedPoll
-                key={poll.id}
-                title={poll.title}
-                answer={foldedAnswer(
-                  poll,
-                  answer,
-                  resultsCacheRef.current.get(poll.id),
-                )}
-                onOpen={() => goToPoll(poll.id, true)}
-              />
-            );
-          })}
-        </fieldset>
         {activePoll && (
           <Drawer
             id="ai-drawer"

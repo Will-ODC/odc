@@ -762,6 +762,7 @@ body {
 
 .conversation-section {
   min-width: 0;
+  overflow: clip;
   padding: 16px 16px 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -878,7 +879,6 @@ body {
   gap: 8px;
   padding: 12px 0;
   border-top: 1px solid var(--border);
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   background: var(--surface);
 }
 

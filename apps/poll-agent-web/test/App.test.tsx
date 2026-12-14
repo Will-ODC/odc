@@ -538,10 +538,14 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       await screen.findByRole("button", { name: /^Next poll · 3 of 3/ }),
     );
-    expect(screen.getByRole("region", { name: next.prompt })).toBeTruthy();
+    const activeCard = screen.getByRole("region", { name: next.prompt });
     const folded = screen.getByRole("button", {
       name: /Riverside Park Upgrade.*You picked Pickleball courts · 100% agree.*Change$/,
     });
+    expect(
+      folded.compareDocumentPosition(activeCard) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(within(folded).getByText("Change")).toBeTruthy();
     const approval =
       /You picked Night trail lighting, Fenced dog park, Change$/;
