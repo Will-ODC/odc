@@ -318,6 +318,7 @@ export function EmbedChatPane({
   const toolsRef = useRef<OnStepToolDef[]>([]);
   const sessionRef = useRef<KickoffSession | null>(null);
   const keysWithHistoryRef = useRef(new Set<string>());
+  const inFlightKickoffKeysRef = useRef(new Set<string>());
   const readyRef = useRef(false);
   const kickoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [preloadedKeys] = useState(readPreloadedKeys);
@@ -350,7 +351,12 @@ export function EmbedChatPane({
       sessionRef.current === session &&
       instanceRef.current === embedded &&
       key === sessionKeyFor(pollRef.current.id, firstVisitRef.current);
-    if (!isCurrent() || session.started || keysWithHistoryRef.current.has(key))
+    if (
+      !isCurrent() ||
+      session.started ||
+      keysWithHistoryRef.current.has(key) ||
+      inFlightKickoffKeysRef.current.has(key)
+    )
       return;
     if (!empty && preloadedKeys.has(key)) return;
 
@@ -359,6 +365,8 @@ export function EmbedChatPane({
     if (empty && preloadedKeys.delete(key)) writePreloadedKeys(preloadedKeys);
     const message = buildKickoffMessage(currentPoll, firstVisit);
     const send = async (retry: boolean) => {
+      const inFlightKickoffKeys = inFlightKickoffKeysRef.current;
+      inFlightKickoffKeys.add(key);
       try {
         if (embedded.send) {
           await embedded.send(message);
@@ -387,6 +395,8 @@ export function EmbedChatPane({
             if (isCurrent()) void send(false);
           }, 1000);
         }
+      } finally {
+        inFlightKickoffKeys.delete(key);
       }
     };
     void send(true);
@@ -399,6 +409,7 @@ export function EmbedChatPane({
     if (
       session.started ||
       keysWithHistoryRef.current.has(session.key) ||
+      inFlightKickoffKeysRef.current.has(session.key) ||
       preloadedKeys.has(session.key)
     )
       return;
@@ -790,6 +801,8 @@ export function EmbedChatPane({
       cancelled = true;
       clearTimeout(readyTimer);
       clearKickoffTimer();
+      // Pending sends retain the old set so they cannot clear a new embed's keys.
+      inFlightKickoffKeysRef.current = new Set<string>();
       readyRef.current = false;
       instanceRef.current = null;
       sessionRef.current = null;

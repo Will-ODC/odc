@@ -553,6 +553,33 @@ describe("EmbedChatPane & pollReferences", () => {
     );
   });
 
+  it("sends only one kickoff when returning to a poll with delivery still pending", async () => {
+    let confirmDelivery!: () => void;
+    const delivery = new Promise<void>((resolve) => {
+      confirmDelivery = resolve;
+    });
+    const send = vi.fn(() => delivery);
+    const sdk = installMockOnStep(false, send);
+    const { rerender } = render(pane(POLL_A));
+    await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
+
+    act(() => sdk.emit("sessionOpened", { message_count: 0 }));
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining(POLL_A.title),
+    );
+
+    rerender(pane(POLL_B));
+    rerender(pane(POLL_A));
+    expect(sdk.openSessions.slice(-2)).toEqual([
+      { key: `poll:${POLL_B.id}` },
+      { key: `poll:${POLL_A.id}` },
+    ]);
+    act(() => sdk.emit("sessionOpened", { message_count: 0 }));
+    expect(send).toHaveBeenCalledTimes(1);
+
+    await act(async () => confirmDelivery());
+  });
+
   it.each([true, false])(
     "handles a kickoff settling after switching polls (delivered: %s)",
     async (delivered) => {
