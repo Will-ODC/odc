@@ -1,87 +1,117 @@
 ---
 name: odc-code-review
-description: Code review procedure and checklist for ODC. Use this skill whenever reviewing a PR, diff, branch, or any code in the ODC monorepo, whenever the user asks "review this", and as the required pre-merge step for every change. Review runs in a FRESH context that did not write the code.
+description: Code review procedure for ODC — who reviews, what they read, how to verify findings, the verdict format, and re-reviews after new commits. Use this skill whenever reviewing a PR, diff, branch, or any code in the ODC monorepo, whenever the user asks "review this", and as the required pre-merge step for every change. Review runs in a FRESH context that did not write the code. What to flag lives in the root REVIEW.md.
 ---
 
 # ODC Code Review
 
+Two files, two jobs:
+
+- **Root `REVIEW.md`** says **what to flag**: severity, which paths are
+  charter-governed or charter-exempt, the charter red flags, boundaries, what to
+  always check, what CI already enforces and must not be reported, and the
+  evidence rule. It is the one home for those rules, and Claude Code's built-in
+  `/code-review` reads it too.
+- **This skill** says **how to run a review**: who reviews, what they read,
+  the steps, the verdict format and re-reviews. When a PR is properly reviewed
+  and who merges it is in `odc-orchestration`, "Merging".
+
+## Who reviews
+
+A fresh session that did not write or orchestrate the change: Opus
+(`odc-reviewer`) when Claude orchestrates, a fresh Codex process when Codex
+orchestrates (`odc-orchestration`, "Merging"). Two contexts that saw the same
+implementation conversation are one context, whatever their model. A UI PR (as
+"Merging" defines it) also gets a separate fresh `odc-ui-reviewer`, which checks
+the screens in the real browser; both verdicts are needed before merge.
+
+`codex review` and the built-in `/code-review` may add a second opinion. They
+never replace the required review, and their findings are checked like any
+other before anyone acts on them.
+
+## Inputs
+
+The review worktree at the PR head, with the diff at its root as `REVIEW.diff`.
+A Codex reviewer has no network, so the PR body is beside it as `PR.json` and
+the ticket as `TICKET.md`; a Claude reviewer may use `gh pr view N` and
+`gh issue view M` instead. Also: root `REVIEW.md`, the changed package's
+`CLAUDE.md` and `API.md`, and `contracts/` when the change depends on them.
+Never the implementation conversation.
+
+A verifier PR is reviewed in a sparse worktree (`odc-orchestration`, "Review
+every PR you recommend"). Read nothing outside it, and do not use git to read
+other paths.
+
 ## Procedure
 
-1. Reviews run in a fresh session that did not write or orchestrate the
-   change: Opus when Claude orchestrates, a fresh Codex process when Codex
-   orchestrates (`odc-orchestration`, "Merging"). Input: the diff, the PR
-   description, the service's `API.md`, and `contracts/`. Not the
-   implementation conversation.
-2. Read the PR description first; if you can't tell what/why/how-tested,
-   that alone is a blocking finding. Then read **the ticket it names**
-   (`gh issue view N`; a Codex reviewer, which has no network, reads
-   `PR.json` and `TICKET.md` beside `REVIEW.diff` instead) and check the
-   diff's scope against it: work the ticket gives to another ticket, or a PR that names no ticket, is a `[SHOULD]`.
-   A planned step has no ticket by design (`odc-pipeline`, "Planned steps get
-   no ticket"): check its scope against the plan or ADR step it names instead,
-   and flag it only if it names neither.
-3. Walk the checklist below, then read the diff once more top-to-bottom for
-   anything the checklist missed.
-4. A UI PR (as `odc-orchestration`, "Merging", defines it) also gets a
-   separate fresh `odc-ui-reviewer`, which checks the screens in the real
-   browser. Both verdicts are needed before merge.
+1. **Read the PR description.** If you cannot tell what changed, why, and how
+   it was tested, that alone is `[BLOCKING]`.
+2. **Check scope against the ticket it names.** Work the ticket gives to another
+   ticket, or a PR that names no ticket, is `[SHOULD]`. A planned step has no
+   ticket by design (`odc-pipeline`, "Planned steps get no ticket"): check it
+   against the plan or ADR step it names, and flag it only if it names neither.
+3. **Classify every changed path** with `REVIEW.md`, "Which rules apply". A
+   `[BLOCKING]` charter finding on a charter-exempt app is a misread of the
+   repo, not a finding.
+4. **Load the area skill for what the diff touches,** and check against it:
+
+   | The diff touches                     | Also check against        |
+   | ------------------------------------ | ------------------------- |
+   | a migration, schema or grant         | `odc-storage`             |
+   | `contracts/`                         | `odc-contracts`           |
+   | an endpoint or cross-package client  | `odc-service-boundaries`  |
+   | any code (tests owed for the change) | `odc-testing`             |
+   | UI code or copy                      | `odc-ui` (code side only) |
+   | CI, hooks, `.github/`                | `odc-pipeline`            |
+
+5. **Walk `REVIEW.md`**, then read the diff once more top to bottom for anything
+   it missed.
+6. **Verify before you report.** For each `[BLOCKING]` and `[SHOULD]` candidate,
+   read the code around the cited line and try to prove it wrong. Run the
+   package's tests when a claim depends on behavior you can run. Drop what you
+   cannot confirm, or label it unconfirmed in one plain sentence. Never report
+   what `REVIEW.md`, "Do not report", lists.
 
 ## Output format
 
-Verdict first, with its handles: **PR #N @ <head sha> (ticket #M, or the
-planned step) — APPROVE** /
+Verdict first, with its handles:
+**PR #N @ <head sha> (ticket #M, or the planned step) — APPROVE** /
 **APPROVE WITH NITS** / **REQUEST CHANGES**.
-Then findings, each tagged:
 
-- `[BLOCKING]` correctness, security, charter, or boundary violation
-- `[SHOULD]` worth fixing now, wouldn't block alone
-- `[NIT]` style/preference — author may ignore
-  Every `[BLOCKING]` cites file:line and says concretely what to change.
-  Max ~10 findings; prioritize. A wall of nits is a failed review.
+- APPROVE: no findings, or only `[PRE-EXISTING]` ones.
+- APPROVE WITH NITS: only `[NIT]` and `[PRE-EXISTING]` findings.
+- REQUEST CHANGES: any `[BLOCKING]` or `[SHOULD]`.
+
+Then findings, most severe first, each tagged `[BLOCKING]`, `[SHOULD]`,
+`[NIT]` or `[PRE-EXISTING]` (defined in `REVIEW.md`, "Severity"). Each one
+cites `file:line`, names the rule, contract clause or charter principle it
+breaks, and says concretely what to change. At most about ten findings, and at
+most five nits; prioritize.
 
 Findings about this PR are fixed on its branch before merge, not filed as
-issues (`create-issue`, "What gets an issue").
+issues (`create-issue`, "What gets an issue"). A `[PRE-EXISTING]` finding is
+reported to the orchestrator, which decides whether it earns an issue; it never
+holds the merge.
 
-## Scope: which checklist applies
+## Re-reviews
 
-Check first whether the diff is charter-governed.
+Any commit after an approval needs a fresh review on the new head
+(`odc-orchestration`, "Merging"). A re-review:
 
-- **`contracts/`, `services/`, `tools/`** — everything below applies.
-- **`apps/pulse`, `apps/pulse-web`** — **charter-EXEMPT** (`apps/pulse/CLAUDE.md`,
-  `memory/pulse.md`). The "Charter red flags" block does **not** apply: pulse
-  votes are deliberately a plain, mutable record with no keys, no signatures and
-  no hash chain. **Do not raise them as findings there** — a reviewer who blocks
-  a pulse PR for a mutable vote has misread the repo. Boundaries, Security and
-  Quality still apply, plus one pulse-specific blocking rule: **any read or write
-  from `apps/**` into `services/**` or `contracts/**` is a boundary violation.**
+- reads `git diff <approved-sha> <head>` first, then the whole PR diff only as
+  far as the change needs;
+- checks each earlier `[BLOCKING]` and `[SHOULD]` and says, per finding,
+  whether the fix resolves it;
+- raises new nits only on lines that changed since the last review;
+- names the new head sha in its verdict.
 
-## Checklist
+When the only new commit is a `master` merge whose conflict resolution changed
+no code or tests, a short review of `git diff <approved-sha> <head>` is enough.
 
-**Boundaries & contracts**
+## When a finding keeps coming back
 
-- No reads of another service's tables or private modules.
-- No event schema drift: fields, types, hashing untouched, or a legal
-  additive contracts change is included with version bump.
-- New/changed endpoints are reflected in the service's `API.md`.
-
-**Charter red flags (always blocking)**
-
-- Any UPDATE/DELETE on event tables, or code paths that could produce one.
-- Linkage-map data in any response, log line, metric, or error message.
-- Ballot and sentiment data touching the same store, queue, or endpoint.
-- Any way for a voter to PROVE a ballot's contents to a third party.
-- Free-text user content written into the log (MVP).
-
-**Security**
-
-- Every mutating endpoint authenticates; signatures verified before append.
-- Parameterized queries only; no string-built SQL.
-- Keys and secrets never logged, never in fixtures, never in error output.
-
-**Quality**
-
-- Tests required by `odc-testing` are present and meaningful (assert
-  behavior, not implementation details).
-- Errors handled at boundaries; no swallowed exceptions; failure messages
-  actionable.
-- Diff size within `odc-pipeline` limits; unrelated changes split out.
+If reviewers raise the same wrong finding twice, or miss the same class of bug
+twice, fix `REVIEW.md` (add it to "Do not report", "Always check", or the
+Important list) in its own small PR, rather than repeating it in briefs.
+`REVIEW.md` and this skill are on the operator-merges list (`odc-orchestration`,
+"Merging").

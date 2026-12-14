@@ -6,7 +6,7 @@ description: CI/CD, git hooks, and branch discipline for the ODC monorepo. Use t
 # ODC Pipeline & Branch Discipline
 
 Free, simple equivalents of the commercial tools: GitHub Actions replaces
-Buildkite; a scripted fresh-context Claude review (see `odc-code-review`)
+Buildkite; a scripted fresh-context Claude review (`odc-code-review`, rules in root `REVIEW.md`)
 replaces CodeRabbit; lefthook provides local hooks.
 
 ## CI (GitHub Actions)
