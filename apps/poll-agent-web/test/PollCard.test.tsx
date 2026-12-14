@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   MethodParams,
-  PollSession,
   PollResults,
   VotePair,
   VotingMethodName,
@@ -24,17 +23,6 @@ const COPY = {
   next: "Ready for the next poll?",
 };
 
-const SESSION: PollSession = {
-  id: "sess-1",
-  pollId: "poll",
-  state: "conversing",
-  turnCount: 0,
-  maxTurns: 6,
-  messages: [],
-  proposal: null,
-  recordedOptionId: null,
-};
-
 function renderCard(
   method: VotingMethodName,
   opts: {
@@ -43,7 +31,8 @@ function renderCard(
     draftPairs?: VotePair[];
     savedBallot?: VotePair[];
     results?: PollResults | null;
-    noSession?: boolean;
+    startEditing?: boolean;
+    busy?: boolean;
   } = {},
 ) {
   const onSaveVote =
@@ -53,7 +42,7 @@ function renderCard(
     ok: true as const,
     optionId: "benches",
   }));
-  render(
+  const card = (savedBallot = opts.savedBallot ?? null) => (
     <PollCard
       poll={{
         id: `poll-${method}`,
@@ -64,20 +53,26 @@ function renderCard(
         optionCount: THEMES.length,
         themes: THEMES,
       }}
-      session={opts.noSession ? null : SESSION}
-      savedBallot={opts.savedBallot ?? null}
+      savedBallot={savedBallot}
       results={opts.results ?? null}
       copy={COPY}
       draftPairs={opts.draftPairs ?? null}
       suggestedOption={null}
       focusRequest={0}
-      busy={false}
+      startEditing={opts.startEditing ?? false}
+      busy={opts.busy ?? false}
       onSaveVote={onSaveVote}
       onClearDraft={onClearDraft}
       onAddOption={onAddOption}
-    />,
+    />
   );
-  return { onSaveVote, onAddOption, onClearDraft };
+  const { rerender } = render(card());
+  return {
+    onSaveVote,
+    onAddOption,
+    onClearDraft,
+    updateVote: (ballot: VotePair[]) => rerender(card(ballot)),
+  };
 }
 
 const confirmVote = () => screen.getByRole("button", { name: /Confirm/ });
@@ -384,11 +379,57 @@ describe("Poll card answers", () => {
     expect(checked(added)).toBe("true");
   });
 
-  it("says the question, then the results, are loading", () => {
-    renderCard("single", { noSession: true });
-    const tile = screen.getByRole("button", { name: /Fenced dog park/ });
-    expect(tile).toHaveProperty("disabled", true);
+  it("starts editing a saved single pick and saves the replacement on tap", async () => {
+    const user = userEvent.setup();
+    const { onSaveVote } = renderCard("single", {
+      savedBallot: [{ optionId: "lighting", value: 1 }],
+      startEditing: true,
+    });
+    expect(
+      screen.getByRole("button", { name: /Night trail/, pressed: true }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Change my vote" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /Fenced dog park/ }));
+    expect(onSaveVote).toHaveBeenCalledWith([
+      { optionId: "dog-park", value: 1 },
+    ]);
+  });
+
+  it.each([true, false])(
+    "keeps approval changes when the saved ballot arrives late (opened directly: %s)",
+    async (startEditing) => {
+      const user = userEvent.setup();
+      const { onSaveVote, updateVote } = renderCard("approval", {
+        startEditing,
+        ...(startEditing
+          ? {}
+          : { savedBallot: [{ optionId: "lighting", value: 1 }] }),
+      });
+      if (!startEditing) {
+        await user.click(
+          screen.getByRole("button", { name: "Change my vote" }),
+        );
+        await user.click(screen.getByRole("checkbox", { name: /Night trail/ }));
+      }
+      const lighting = screen.getByRole("checkbox", { name: /Night trail/ });
+      const dogPark = screen.getByRole("checkbox", { name: /Fenced dog park/ });
+      await user.click(dogPark);
+      updateVote([{ optionId: "benches", value: 1 }]);
+      expect(checked(lighting)).toBe("false");
+      expect(checked(dogPark)).toBe("true");
+      await user.click(confirmVote());
+      expect(onSaveVote).toHaveBeenCalledWith([
+        { optionId: "dog-park", value: 1 },
+      ]);
+    },
+  );
+
+  it("shows a loading message while busy and for pending results", () => {
+    renderCard("single", { busy: true });
     expect(status().textContent).toBe("Getting the question ready…");
+    expect(
+      screen.getByRole("button", { name: /Fenced dog park/ }),
+    ).toHaveProperty("disabled", true);
     cleanup();
     renderCard("single", { savedBallot: [{ optionId: "other", value: 1 }] });
     expect(screen.getByText("Thanks for voting.")).toBeTruthy();

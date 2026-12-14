@@ -169,10 +169,184 @@ describe("Poll Agent Web UI", () => {
     expect(screen.getByLabelText("Search open polls")).toBeTruthy();
   });
 
-  it("reveals the vote, skips answered polls on Next, and reopens a folded answer", async () => {
+  it.each([
+    [true, "No active polls right now."],
+    [
+      false,
+      "Could not reach the poll server. Check your connection and try again.",
+    ],
+  ] as const)(
+    "retries a failed poll list GET once (server recovers: %s)",
+    async (recovers, message) => {
+      const fetchPollList = vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockImplementation(async () => {
+          if (!recovers) throw new TypeError("Failed to fetch");
+          return jsonResponse({ polls: [] });
+        });
+      vi.stubGlobal("fetch", (input: RequestInfo | URL) =>
+        String(input) === "/api/polls"
+          ? fetchPollList()
+          : Promise.resolve(jsonResponse({ enabled: false })),
+      );
+
+      render(<App />);
+      expect(await screen.findByText(message)).toBeTruthy();
+      expect(fetchPollList).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("starts a new session on the first vote after the initial session request fails", async () => {
+    const start = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(jsonResponse({ session: makeSession() }, 201));
+    const ballot = [{ optionId: "lighting", value: 1 }];
+    const save = vi.fn<(body: RequestInit["body"]) => Response>(() =>
+      jsonResponse({
+        session: makeSession({ state: "recorded", recordedBallot: ballot }),
+        results: { pollId: SAMPLE_POLL.id, totalVotes: 1, counts: [] },
+      }),
+    );
+    vi.stubGlobal(
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/polls") {
+          return jsonResponse({
+            polls: [{ ...SAMPLE_POLL, method: "approval" }],
+          });
+        }
+        if (url.endsWith("/sessions")) return start();
+        if (url.endsWith("/my-vote")) return jsonResponse({ ballot: null });
+        if (url === "/api/sessions/sess-1/ballot") return save(init?.body);
+        return jsonResponse({ error: "Not found" }, 404);
+      },
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("alert");
+    expect(start).toHaveBeenCalledTimes(1);
+    const card = within(questionCard());
+    await user.click(
+      card.getByRole("checkbox", { name: /^Night trail lighting/ }),
+    );
+    await user.click(card.getByRole("button", { name: "Confirm" }));
+    expect(
+      await card.findByRole("button", { name: "Change my vote" }),
+    ).toBeTruthy();
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      JSON.stringify({ pairs: ballot }),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each(["first lookup", "retry"])(
+    "loads the returning voter's approval ballot before enabling edits after a session failure (%s)",
+    async (lookupAttempt) => {
+      const saved = [
+        { optionId: "lighting", value: 1 },
+        { optionId: "dog-park", value: 1 },
+      ];
+      let resolveLookup!: (response: Response) => void;
+      const pendingLookup = new Promise<Response>((resolve) => {
+        resolveLookup = resolve;
+      });
+      const lookup = vi.fn(() => pendingLookup);
+      if (lookupAttempt === "retry") {
+        lookup.mockResolvedValueOnce(
+          jsonResponse({ error: "Lookup unavailable" }, 503),
+        );
+      }
+      const start = vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse({ error: "Chat unavailable" }, 503))
+        .mockResolvedValueOnce(jsonResponse({ session: makeSession() }, 201));
+      const save = vi.fn<(body: RequestInit["body"]) => Response>(() =>
+        jsonResponse({
+          session: makeSession({
+            state: "recorded",
+            recordedBallot: [saved[0]],
+          }),
+          results: { pollId: SAMPLE_POLL.id, totalVotes: 1, counts: [] },
+        }),
+      );
+      const fetchMock = vi.fn(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url === "/api/polls")
+            return jsonResponse({
+              polls: [{ ...SAMPLE_POLL, method: "approval" }],
+            });
+          if (url.endsWith("/sessions")) return start();
+          if (url.endsWith("/my-vote")) return lookup();
+          if (url === "/api/sessions/sess-1/ballot") return save(init?.body);
+          return jsonResponse({ error: "Not found" }, 404);
+        },
+      );
+      vi.stubGlobal("fetch", fetchMock);
+
+      const user = userEvent.setup();
+      render(<App />);
+      const card = within(
+        await screen.findByRole("region", { name: SAMPLE_POLL.prompt }),
+      );
+      const lighting = card.getByRole("checkbox", {
+        name: /^Night trail lighting/,
+      });
+      if (lookupAttempt === "retry") {
+        const alert = await screen.findByRole("alert");
+        expect(alert.textContent).toContain("Could not check your saved vote");
+        expect(lighting).toHaveProperty("disabled", true);
+        await user.click(within(alert).getByRole("button", { name: "Retry" }));
+      }
+      const expectedAttempts = lookupAttempt === "retry" ? 2 : 1;
+      await waitFor(() =>
+        expect(lookup).toHaveBeenCalledTimes(expectedAttempts),
+      );
+      expect(fetchMock.mock.calls.map(([url]) => url)).toContain(
+        "/api/polls/park-upgrade/my-vote",
+      );
+      expect(lighting).toHaveProperty("disabled", true);
+      await user.click(lighting);
+      expect(card.getByRole("button", { name: "Confirm" })).toHaveProperty(
+        "disabled",
+        true,
+      );
+      expect(start).toHaveBeenCalledTimes(expectedAttempts);
+      expect(save).not.toHaveBeenCalled();
+
+      await act(async () => resolveLookup(jsonResponse({ ballot: saved })));
+      await user.click(
+        await card.findByRole("button", { name: "Change my vote" }),
+      );
+      expect(card.getAllByRole("checkbox", { checked: true })).toHaveLength(2);
+      await user.click(
+        card.getByRole("checkbox", { name: /^Fenced dog park/ }),
+      );
+      await user.click(card.getByRole("button", { name: "Confirm" }));
+      expect(
+        await card.findByRole("button", { name: "Change my vote" }),
+      ).toBeTruthy();
+      expect(start).toHaveBeenCalledTimes(2);
+      expect(save).toHaveBeenCalledExactlyOnceWith(
+        JSON.stringify({ pairs: [saved[0]] }),
+      );
+    },
+  );
+
+  it("reveals the vote, skips answered polls on Next, and edits a folded answer directly even if reopening its session fails", async () => {
     const next = { ...SAMPLE_POLL, id: "next", prompt: "Next question?" };
     const multi = { ...next, id: "answered", method: "approval" as const };
-    const ballots: unknown[] = [];
+    const ballots: { pairs: VotePair[] }[] = [];
+    let parkSessions = 0;
+    let resolveRecovery!: (response: Response) => void;
+    const pendingRecovery = new Promise<Response>((resolve) => {
+      resolveRecovery = resolve;
+    });
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -183,6 +357,9 @@ describe("Poll Agent Web UI", () => {
         if (url === "/api/polls/answered/my-vote") {
           const p = (optionId: string) => ({ optionId, value: 1 });
           return jsonResponse({ ballot: [p("lighting"), p("dog-park")] });
+        }
+        if (url === "/api/polls/park-upgrade/my-vote") {
+          return jsonResponse({ ballot: ballots.at(-1)?.pairs ?? null });
         }
         if (url === "/api/polls/answered/results") {
           const c = [{ optionId: "lighting", label: "L", count: 3 }];
@@ -197,6 +374,9 @@ describe("Poll Agent Web UI", () => {
           url === "/api/polls/park-upgrade/sessions" &&
           init?.method === "POST"
         ) {
+          parkSessions += 1;
+          if (parkSessions === 2) throw new TypeError("Failed to fetch");
+          if (parkSessions === 3) return pendingRecovery;
           return jsonResponse({ session: makeSession() }, 201);
         }
         if (
@@ -361,21 +541,38 @@ describe("Poll Agent Web UI", () => {
       /You picked Night trail lighting, Fenced dog park, Change$/;
     expect(screen.getByRole("button", { name: approval })).toBeTruthy();
     await user.click(folded);
-    expect(
-      within(questionCard()).getByRole("region", { name: "Poll results" }),
-    ).toBeTruthy();
-
+    await screen.findByRole("alert");
+    expect(parkSessions).toBe(2);
     const reopened = within(questionCard());
-    const change = reopened.getByRole("button", { name: "Change my vote" });
-    await waitFor(() => expect(change).toHaveProperty("disabled", false));
-    await user.click(change);
+    expect(reopened.queryByRole("region", { name: "Poll results" })).toBeNull();
     await user.click(
       reopened.getByRole("button", { name: /^Night trail lighting/ }),
+    );
+    expect(parkSessions).toBe(3);
+    expect(reopened.getByText("Saving your vote…")).toBeTruthy();
+    const nextButton = screen.getByRole("button", {
+      name: /^Next poll · 3 of 3/,
+    });
+    const foldedButton = screen.getByRole("button", { name: approval });
+    const browseWhileSaving = screen.getByRole("link", { name: "Browse all" });
+    expect(nextButton.matches(":disabled")).toBe(true);
+    expect(foldedButton.matches(":disabled")).toBe(true);
+    expect(browseWhileSaving.getAttribute("aria-disabled")).toBe("true");
+    await user.click(nextButton);
+    await user.click(foldedButton);
+    await user.click(browseWhileSaving);
+    expect(
+      screen.getByRole("region", { name: SAMPLE_POLL.prompt }),
+    ).toBeTruthy();
+    expect(ballots).toHaveLength(1);
+    await act(async () =>
+      resolveRecovery(jsonResponse({ session: makeSession() }, 201)),
     );
     expect(
       await reopened.findByText("Night trail lighting · your pick"),
     ).toBeTruthy();
     expect(ballots).toHaveLength(2);
+    expect(parkSessions).toBe(3);
     expect(ballots[1]).toEqual({ pairs: [{ optionId: "lighting", value: 1 }] });
 
     // Browse all focuses the list heading; Back to poll returns focus.
@@ -1480,7 +1677,7 @@ describe("Poll Agent Web UI", () => {
     expect(pick(/^Fenced dog park/).getAttribute("aria-checked")).toBe("true");
   });
 
-  it("keeps the new poll's card and session when a previous poll's save finishes late", async () => {
+  it("keeps Next poll disabled until the ballot request finishes", async () => {
     const secondPoll = {
       ...SAMPLE_POLL,
       id: "transit-priority",
@@ -1557,25 +1754,33 @@ describe("Poll Agent Web UI", () => {
     expect(parkSaves).toBe(2);
 
     await user.click(screen.getByRole("button", { name: /Next poll/ }));
+    expect(parkCard.getByText("Saving your vote…")).toBeTruthy();
+    expect(
+      screen.queryByRole("region", { name: secondPoll.prompt }),
+    ).toBeNull();
+    await act(async () => {
+      resolveParkSave(savedVote(parkSession, "dog-park"));
+    });
+    expect(
+      await parkCard.findByRole("button", { name: "Change my vote" }),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Next poll/ }));
     const transitCard = within(
       screen.getByRole("region", { name: secondPoll.prompt }),
     );
-    expect(transitCard.getByText("Getting the question ready…")).toBeTruthy();
     expect(
       transitCard.queryByRole("button", { name: "Change my vote" }),
     ).toBeNull();
     const transitOption = transitCard.getByRole("button", {
       name: /^Night trail lighting/,
     });
+    expect(transitOption).toHaveProperty("disabled", true);
     expect(transitOption.getAttribute("aria-pressed")).toBe("false");
 
     await act(async () => {
       resolveTransitSession(jsonResponse({ session: transitSession }, 201));
     });
     expect(transitCard.queryByText("Saving your vote…")).toBeNull();
-    await act(async () => {
-      resolveParkSave(savedVote(parkSession, "dog-park"));
-    });
     expect(
       transitCard.queryByRole("region", { name: "Poll results" }),
     ).toBeNull();

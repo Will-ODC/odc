@@ -173,8 +173,20 @@ describe("EmbedChatPane & pollReferences", () => {
     opened("welcome:park-upgrade", { has_messages: false });
     opened("welcome:park-upgrade", { has_messages: false });
     expect(sdk.sentMessages).toEqual([expect.stringContaining(POLL_A.title)]);
-    expect(prompt).toContain("two short sentences");
-    expect(prompt).toContain("poll card to the left");
+    expect(prompt).toContain("at most three short sentences");
+    expect(prompt).toContain("everyday words");
+    expect(prompt).toContain(
+      "Do not repeat the list of options or give vote results",
+    );
+    expect(prompt).toContain("Do not call get_results for the opening remark");
+    expect(prompt).toContain(
+      "Share tallies, neighbor comments, trade-offs, or links only when the voter asks",
+    );
+    for (const firstVisit of [prompt, sdk.sentMessages[0]]) {
+      expect(firstVisit).toContain("how Online Democracy Commons works");
+      expect(firstVisit).toContain("how to vote");
+      expect(firstVisit).toContain("suggest one concrete next action");
+    }
 
     // Switch to POLL_B while stale POLL_A results/comments are still passed:
     // iframe is NOT destroyed/re-embedded, and POLL_A results/comments must NOT leak into POLL_B.
@@ -213,7 +225,15 @@ describe("EmbedChatPane & pollReferences", () => {
       expect.stringContaining(POLL_A.title),
       expect.stringContaining(POLL_B.title),
     ]);
-    expect(promptB).not.toContain("two short sentences");
+    expect(promptB).not.toContain("how Online Democracy Commons works");
+    expect(sdk.sentMessages[1]).not.toContain("Online Democracy Commons");
+    for (const kickoff of sdk.sentMessages) {
+      expect(kickoff).toContain("in plain words");
+      expect(kickoff).toContain("two or three short sentences");
+      expect(kickoff).not.toMatch(
+        /voting so far|breakdown|tallies|percentages|counts|get_results/i,
+      );
+    }
 
     // Non-auth error does NOT trigger onAuthError; auth/token error DOES.
     act(() => sdk.emit("error", { message: "Temporary network hiccup" }));
