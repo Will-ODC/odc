@@ -2,11 +2,6 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { PollComment, PollSummary } from "./api.js";
 import { getArticlesForPoll, type FeedArticle } from "./feedArticles.js";
 
-const DEFAULT_FRAMING =
-  "Goal: collective action — we can agree to disagree and try multiple ideas in parallel, not either/or.";
-
-export type FeedFilter = "all" | "polls" | "comments" | "articles";
-
 type InterleavedItem =
   | { kind: "comment"; comment: PollComment }
   | { kind: "article"; article: FeedArticle }
@@ -16,6 +11,7 @@ export interface ConversationFeedProps {
   poll: PollSummary;
   polls?: PollSummary[] | undefined;
   comments: PollComment[];
+  /** Legacy metadata passed by App. */
   framing?: string | undefined;
   loading: boolean;
   error?: string | null | undefined;
@@ -49,7 +45,6 @@ export function ConversationFeed({
   poll,
   polls = [],
   comments,
-  framing,
   loading,
   error,
   endorsedIds,
@@ -61,7 +56,6 @@ export function ConversationFeed({
   draftFromAgent,
   onPostComment,
 }: ConversationFeedProps) {
-  const [filter, setFilter] = useState<FeedFilter>("all");
   const [expandedArticleId, setExpandedArticleId] = useState<string | null>(
     null,
   );
@@ -101,24 +95,27 @@ export function ConversationFeed({
 
   const interleaved = useMemo<InterleavedItem[]>(() => {
     const out: InterleavedItem[] = [];
+    const pollComments = comments.filter(
+      (comment) => comment.pollId === poll.id,
+    );
     let ci = 0;
     let ai = 0;
     let pi = 0;
     while (
-      ci < comments.length ||
+      ci < pollComments.length ||
       ai < articles.length ||
       pi < otherPolls.length
     ) {
-      if (ci < comments.length) {
-        out.push({ kind: "comment", comment: comments[ci]! });
+      if (ci < pollComments.length) {
+        out.push({ kind: "comment", comment: pollComments[ci]! });
         ci += 1;
       }
       if (ai < articles.length) {
         out.push({ kind: "article", article: articles[ai]! });
         ai += 1;
       }
-      if (ci < comments.length) {
-        out.push({ kind: "comment", comment: comments[ci]! });
+      if (ci < pollComments.length) {
+        out.push({ kind: "comment", comment: pollComments[ci]! });
         ci += 1;
       }
       if (pi < otherPolls.length) {
@@ -127,7 +124,7 @@ export function ConversationFeed({
       }
     }
     return out;
-  }, [comments, articles, otherPolls]);
+  }, [comments, articles, otherPolls, poll.id]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -275,158 +272,93 @@ export function ConversationFeed({
     );
   }
 
-  const showComments = filter === "all" || filter === "comments";
-
   return (
     <section
       className="conversation-section"
       aria-label="Community conversation"
     >
-      <div className="feed-filter-row" role="group" aria-label="Filter feed">
-        {(
-          [
-            { id: "all", label: "All" },
-            { id: "polls", label: "Polls" },
-            { id: "comments", label: "Comments" },
-            { id: "articles", label: "Articles" },
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            className={`sort-pill${filter === tab.id ? " active" : ""}`}
-            aria-pressed={filter === tab.id}
-            onClick={() => setFilter(tab.id)}
-          >
-            {tab.label}
-          </button>
-        ))}
+      <div className="conversation-stream">
+        {renderActivePollCard()}
+        {loading ? (
+          <p className="card-summary">Loading conversation…</p>
+        ) : error ? (
+          <div className="error-banner" role="alert">
+            <span>{error}</span>
+            {onRetry && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={onRetry}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        ) : !interleaved.some((item) => item.kind === "comment") ? (
+          <p className="card-summary">
+            No perspectives shared yet — start the conversation below.
+          </p>
+        ) : null}
+        {interleaved.length > 0 && (
+          <ul className="comment-list">
+            {interleaved.map((item) =>
+              item.kind === "comment"
+                ? renderCommentCard(item.comment)
+                : item.kind === "article"
+                  ? renderArticleCard(item.article)
+                  : renderOtherPollCard(item.poll),
+            )}
+          </ul>
+        )}
       </div>
 
-      {showComments && (
-        <div className="conversation-head">
-          <span className="card-eyebrow">
-            {filter === "all" ? "Community feed" : "Comments"}
-          </span>
-        </div>
-      )}
-
-      {(filter === "all" || filter === "polls") && renderActivePollCard()}
-
-      {filter === "polls" && (
-        <ul className="comment-list">
-          {otherPolls.length > 0 ? (
-            otherPolls.map((p) => renderOtherPollCard(p))
-          ) : (
-            <li className="card-summary">No other active polls yet.</li>
-          )}
-        </ul>
-      )}
-
-      {filter === "articles" && (
-        <ul className="comment-list">
-          {articles.map((a) => renderArticleCard(a))}
-        </ul>
-      )}
-
-      {showComments && (
-        <>
-          <p className="framing-note">{framing || DEFAULT_FRAMING}</p>
-          {loading ? (
-            <p className="card-summary">Loading conversation…</p>
-          ) : error ? (
-            <div className="error-banner" role="alert">
-              <span>{error}</span>
-              {onRetry && (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={onRetry}
-                >
-                  Retry
-                </button>
-              )}
-            </div>
-          ) : filter === "comments" ? (
-            comments.length === 0 ? (
-              <p className="card-summary">
-                No perspectives shared yet — start the conversation below.
-              </p>
-            ) : (
-              <ul className="comment-list">
-                {comments.map((c) => renderCommentCard(c))}
-              </ul>
-            )
-          ) : (
-            <>
-              {comments.length === 0 && (
-                <p className="card-summary">
-                  No perspectives shared yet — start the conversation below.
-                </p>
-              )}
-              {interleaved.length > 0 && (
-                <ul className="comment-list">
-                  {interleaved.map((item) =>
-                    item.kind === "comment"
-                      ? renderCommentCard(item.comment)
-                      : item.kind === "article"
-                        ? renderArticleCard(item.article)
-                        : renderOtherPollCard(item.poll),
-                  )}
-                </ul>
-              )}
-            </>
-          )}
-
-          <form className="comment-form" onSubmit={(e) => void handleSubmit(e)}>
-            <textarea
-              className="comment-input"
-              aria-label="Add your perspective"
-              placeholder="Add your perspective (screened for abuse/harm before posting)…"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              maxLength={600}
-              rows={2}
+      <form className="comment-form" onSubmit={(e) => void handleSubmit(e)}>
+        <textarea
+          className="comment-input"
+          aria-label="Add your perspective"
+          placeholder="Add your perspective…"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          maxLength={600}
+          rows={2}
+          disabled={submitting}
+        />
+        {feedback && (
+          <p className="comment-error" role="alert">
+            {feedback}
+          </p>
+        )}
+        <div className="comment-controls">
+          <label className="anon-toggle">
+            <input
+              type="checkbox"
+              checked={anonymous}
+              onChange={(e) => setAnonymous(e.target.checked)}
               disabled={submitting}
             />
-            {feedback && (
-              <p className="comment-error" role="alert">
-                {feedback}
-              </p>
-            )}
-            <div className="comment-controls">
-              <label className="anon-toggle">
-                <input
-                  type="checkbox"
-                  checked={anonymous}
-                  onChange={(e) => setAnonymous(e.target.checked)}
-                  disabled={submitting}
-                />
-                <span>Post anonymously</span>
-              </label>
-              {!anonymous && (
-                <input
-                  type="text"
-                  className="author-input"
-                  aria-label="Display name (optional)"
-                  placeholder="Name (optional)"
-                  value={authorLabel}
-                  onChange={(e) => setAuthorLabel(e.target.value)}
-                  maxLength={40}
-                  disabled={submitting}
-                />
-              )}
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={submitting || text.trim().length < 3}
-              >
-                {submitting ? "Posting…" : "Post"}
-              </button>
-            </div>
-          </form>
-        </>
-      )}
+            <span>Post anonymously</span>
+          </label>
+          {!anonymous && (
+            <input
+              type="text"
+              className="author-input"
+              aria-label="Display name (optional)"
+              placeholder="Name (optional)"
+              value={authorLabel}
+              onChange={(e) => setAuthorLabel(e.target.value)}
+              maxLength={40}
+              disabled={submitting}
+            />
+          )}
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={submitting || text.trim().length < 3}
+          >
+            {submitting ? "Posting…" : "Post"}
+          </button>
+        </div>
+      </form>
     </section>
   );
 }

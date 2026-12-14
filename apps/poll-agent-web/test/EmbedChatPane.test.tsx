@@ -408,4 +408,31 @@ describe("EmbedChatPane & pollReferences", () => {
     expect(sdk.sentMessages).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it.each([false, true])(
+    "uses the fallback for a reused session without history metadata (reported before ready: %s)",
+    async (beforeReady) => {
+      const sdk = installMockOnStep();
+      render(pane(POLL_A));
+      await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
+      vi.useFakeTimers();
+      const opened = () =>
+        sdk.emit("sessionOpened", {
+          scope_key: "poll:park-upgrade",
+          created: false,
+        });
+
+      act(() => {
+        if (beforeReady) opened();
+        sdk.emit("ready");
+        if (!beforeReady) opened();
+        vi.advanceTimersByTime(2499);
+      });
+      expect(sdk.sentMessages).toEqual([]);
+      act(() => vi.advanceTimersByTime(1));
+      expect(sdk.sentMessages).toEqual([
+        expect.stringContaining("two or three short sentences"),
+      ]);
+    },
+  );
 });
