@@ -29,7 +29,7 @@ import {
   type VotePair,
 } from "./api.js";
 import { ConversationFeed } from "./ConversationFeed.js";
-import { Drawer } from "./Drawer.js";
+import { Drawer, PanelToggleIcon } from "./Drawer.js";
 import { LeftNav } from "./LeftNav.js";
 import {
   EmbedChatPane,
@@ -189,6 +189,26 @@ function useDrawerMedia(query: string): boolean {
     return () => mql.removeEventListener?.("change", onChange);
   }, [query]);
   return desktop;
+}
+
+function AiSparkleIcon() {
+  return (
+    <svg
+      className="drawer-title-icon"
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M8 1.75 9.35 5.65 13.25 7 9.35 8.35 8 12.25 6.65 8.35 2.75 7 6.65 5.65 8 1.75Z" />
+      <path d="M12.75 11.25v2M11.75 12.25h2" />
+    </svg>
+  );
 }
 
 export function App() {
@@ -1086,14 +1106,30 @@ export function App() {
     <button
       ref={navToggleRef}
       type="button"
-      className="left-nav-toggle"
+      className="panel-toggle left-nav-toggle"
       aria-label="Show navigation"
+      title="Show navigation"
       aria-expanded={navOpen}
       aria-controls="left-nav"
       aria-haspopup={isDesktop ? undefined : "dialog"}
       onClick={() => setNavigationOpen(true)}
     >
-      <span aria-hidden="true" />
+      <PanelToggleIcon side="left" open={false} />
+    </button>
+  );
+  const aiToggle = aiAvailable && !aiOpen && (
+    <button
+      ref={aiEdgeRef}
+      type="button"
+      className="panel-toggle ai-drawer-toggle"
+      aria-label="Ask AI"
+      title="Ask AI"
+      aria-expanded={false}
+      aria-controls="ai-drawer"
+      aria-haspopup={isDesktop ? undefined : "dialog"}
+      onClick={openAiDrawer}
+    >
+      <PanelToggleIcon side="right" open={false} />
     </button>
   );
   const nav = (
@@ -1126,8 +1162,8 @@ export function App() {
     >
       {!showHome && (
         <header className="path-header">
+          {navToggle}
           <div className="path-header-inner">
-            {navToggle}
             <span className="brand">Poll Agent</span>
             {polls.length <= 7 ? (
               <div
@@ -1160,6 +1196,7 @@ export function App() {
               ← All polls
             </a>
           </div>
+          {aiToggle}
         </header>
       )}
       <Drawer
@@ -1255,18 +1292,6 @@ export function App() {
         </main>
       )}
 
-      {aiAvailable && !aiOpen && (
-        <button
-          ref={aiEdgeRef}
-          type="button"
-          className="drawer-edge-toggle drawer-edge-right"
-          aria-expanded={false}
-          aria-controls="ai-drawer"
-          onClick={openAiDrawer}
-        >
-          Ask AI
-        </button>
-      )}
       <main className="poll-path" hidden={showHome}>
         {(error || ballotLookupFailed) && (
           <div className="error-banner" role="alert">
@@ -1380,10 +1405,15 @@ export function App() {
           closeLabel={isDesktop ? "Minimize AI drawer" : "Close"}
           side="right"
           title="Ask AI"
+          titleIcon={<AiSparkleIcon />}
           docked={isDesktop}
           className="ai-drawer"
         >
           <div className="ai-drawer-body">
+            <div className="ai-context-bar" title={activePoll.title}>
+              <span className="ai-context-label">Topic:</span>{" "}
+              <span className="ai-context-title">{activePoll.title}</span>
+            </div>
             {(!embedReady || embedAuthError) && (
               <PollChatSummary poll={activePoll} isFirstVisit={isFirstVisit} />
             )}
