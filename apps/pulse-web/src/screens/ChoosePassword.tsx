@@ -1,11 +1,13 @@
 import { useEffect, useRef } from "react";
 import type { AccountSession, PulseApi } from "../api/types.js";
-import { AuthHeading } from "../components/AuthHeading.js";
+import { AppShell } from "../components/AppShell.js";
 import { Button } from "../components/Button.js";
 import { NewPasswordForm } from "../components/NewPasswordForm.js";
 import { PasswordReauth } from "../components/PasswordReauth.js";
 import { ScreenFrame } from "../components/ScreenFrame.js";
+import { SiteBanner } from "../components/SiteBanner.js";
 import { ViewState } from "../components/ViewState.js";
+import { useMyVotes, useVotesFollowSession } from "../hooks/use-my-votes.js";
 import {
   OWNER_PASSWORD_NOTICE,
   usePasswordChange,
@@ -16,6 +18,7 @@ import {
   useSignInProviders,
 } from "../hooks/use-sign-in-providers.js";
 import type { ViewData } from "../hooks/view-data.js";
+import "../components/SignIn.css";
 import "./PasswordAuth.css";
 
 export function ChoosePassword({
@@ -27,10 +30,25 @@ export function ChoosePassword({
   onDone: (notice?: string) => void;
   onSignIn: () => void;
 }) {
-  const { session, recheck } = useSession(api, {
+  const mine = useMyVotes(api);
+  const votes = useVotesFollowSession(mine);
+  const { session, progress, signOut, dismiss, recheck } = useSession(api, {
+    onSignedOut: votes.cleared,
+    onForgotten: votes.cleared,
     recheckSignedIn: true,
     readAccount: true,
   });
+  const accountId = session.status === "signedIn" ? session.me.id : null;
+  useEffect(() => votes.signedInAs(accountId));
+
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
+  const signedOutHere =
+    session.status === "signedOut" && session.ended === "here";
+  useEffect(() => {
+    if (signedOutHere) heading.current?.focus();
+  }, [signedOutHere]);
+
   const providers = useSignInProviders(api);
   const owner = session.status === "signedIn" && session.me.owner === true;
   const disabled = providers.data.status === "ready" && !providers.data.value;
@@ -59,58 +77,75 @@ export function ChoosePassword({
   else data = { status: "loading" };
 
   return (
-    <ScreenFrame>
-      {data.status === "ready" ? (
-        <p className="auth__note auth__signed-in" role="status">
-          <svg
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M3.2 8.4l3 3 6.6-6.6" />
-          </svg>
-          <span>
-            Signed in as <b className="signin__address">{data.value.email}</b>.
-          </span>
-        </p>
-      ) : null}
-      <AuthHeading>Choose a password</AuthHeading>
-      <ViewState
-        data={data}
-        variant={data.status === "empty" ? "compact" : "default"}
-        onRetry={() => {
-          if (session.status === "unknown") void recheck(true);
-          if (providers.data.status === "error") providers.retry();
-        }}
-      >
-        {(me) => (
-          <Chooser
-            key={me.id}
-            me={me}
-            api={api}
-            onDone={onDone}
-            onSignIn={onSignIn}
-            onAccountChanged={() => {
-              void recheck(true);
-            }}
-          />
-        )}
-      </ViewState>
-      {data.status === "empty" ? (
-        <Button variant="primary" type="button" onClick={onSignIn}>
-          Sign in
-        </Button>
-      ) : null}
-      {data.status !== "ready" ? (
-        <Button variant="secondary" type="button" onClick={() => onDone()}>
-          Not now
-        </Button>
-      ) : null}
-    </ScreenFrame>
+    <AppShell
+      banner={
+        <SiteBanner
+          session={session}
+          progress={progress}
+          holdsVotes={mine.holdsVotes}
+          {...(mine.voteRead ? { voteRead: mine.voteRead } : {})}
+          onSignOut={signOut}
+          onCancel={dismiss}
+          signInHref=""
+        />
+      }
+    >
+      <ScreenFrame>
+        {data.status === "ready" ? (
+          <p className="auth__note auth__signed-in" role="status">
+            <svg
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3.2 8.4l3 3 6.6-6.6" />
+            </svg>
+            <span>
+              Signed in as <b className="signin__address">{data.value.email}</b>
+              .
+            </span>
+          </p>
+        ) : null}
+        <h1 ref={heading} className="signin__title" tabIndex={-1}>
+          Choose a password
+        </h1>
+        <ViewState
+          data={data}
+          variant={data.status === "empty" ? "compact" : "default"}
+          onRetry={() => {
+            if (session.status === "unknown") void recheck(true);
+            if (providers.data.status === "error") providers.retry();
+          }}
+        >
+          {(me) => (
+            <Chooser
+              key={me.id}
+              me={me}
+              api={api}
+              onDone={onDone}
+              onSignIn={onSignIn}
+              onAccountChanged={() => {
+                void recheck(true);
+              }}
+            />
+          )}
+        </ViewState>
+        {data.status === "empty" ? (
+          <Button variant="primary" type="button" onClick={onSignIn}>
+            Sign in
+          </Button>
+        ) : null}
+        {data.status !== "ready" ? (
+          <Button variant="secondary" type="button" onClick={() => onDone()}>
+            Not now
+          </Button>
+        ) : null}
+      </ScreenFrame>
+    </AppShell>
   );
 }
 

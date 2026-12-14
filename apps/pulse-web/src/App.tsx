@@ -261,13 +261,11 @@ export function App({
         );
       case "choosePassword":
         return (
-          <SignInPage api={api}>
-            <ChoosePassword
-              api={api}
-              onDone={leaveChoosePassword}
-              onSignIn={() => browser.replace({ kind: "signIn", returnTo: at })}
-            />
-          </SignInPage>
+          <ChoosePassword
+            api={api}
+            onDone={leaveChoosePassword}
+            onSignIn={() => browser.replace({ kind: "signIn", returnTo: at })}
+          />
         );
       case "conversation":
         return (

@@ -10,7 +10,11 @@
   follow-up 2026-12-09 (step 4d, carried from the #777 review): the
   existing-account email names "the device and browser you signed up on"
   (decision 5) and the removal notice gives advice that fits a removal
-  (decision 7), no decision changed
+  (decision 7), no decision changed; wording follow-up 2026-12-13 (step 7,
+  carried from the #820 review): decision 1's 409 `email_required` text
+  matches the server since #810, "This account has no email address, so it
+  cannot have a password." instead of "Add an email address first.", because
+  there is no way to add an email address yet; no decision changed
 - **Date:** 2026-11-30
 - **Phase:** 0 (pulse workstream, charter-exempt; no ticket, a planned step)
 - **Builds on:** ADR-0051 (credential kinds, levels, recent sign-in, Disconnect,
@@ -77,7 +81,8 @@ Facts that shape this ADR:
      transaction**, and the Disconnect notice says the password was removed.
    - An account with no `email` credential (Facebook-only, or Google on a
      non-authoritative address, ADR-0051 D7) cannot set a password: 409
-     `email_required`, "Add an email address first."
+     `email_required`, "This account has no email address, so it cannot have
+     a password."
 
    **How this builds on #757.** Password work uses, and does not duplicate:
    `byCredential` for the lookup; `credentials()` to decide `email_required`

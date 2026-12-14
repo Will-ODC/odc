@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { Button } from "./Button.js";
 
 export function PasswordReauth({
@@ -8,18 +8,19 @@ export function PasswordReauth({
   onSignIn: () => void;
   onCancel: () => void;
 }) {
+  const descriptionId = useId();
   const signIn = useRef<HTMLButtonElement>(null);
   useEffect(() => signIn.current?.focus(), []);
   return (
     <div className="signin__form">
-      <p className="signin__lede" id="password-reauth" role="status">
+      <p className="signin__lede" id={descriptionId} role="status">
         Sign in again to set, change or remove your password.
       </p>
       <Button
         ref={signIn}
         variant="primary"
         type="button"
-        aria-describedby="password-reauth"
+        aria-describedby={descriptionId}
         onClick={onSignIn}
       >
         Sign in again

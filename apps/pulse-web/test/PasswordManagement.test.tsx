@@ -173,6 +173,40 @@ describe("email fallback", () => {
 });
 
 describe("Choose a password", () => {
+  it("clears the form and email and focuses the heading after signing out from the account menu", async () => {
+    let account: AccountSession | null = me;
+    const signOut = vi.fn(async () => {
+      account = null;
+    });
+    visit("/choose-password", { me: async () => account, signOut });
+    const user = userEvent.setup();
+    await screen.findByLabelText("New password");
+    expect(within(screen.getByRole("main")).getByText(me.email)).toBeTruthy();
+
+    const banner = within(screen.getByRole("banner"));
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(
+      banner.getByRole("button", { name: "Account" }),
+    );
+    await user.keyboard("{Enter}{Tab}{Tab}{Tab}");
+    expect(document.activeElement).toBe(
+      banner.getByRole("button", { name: "Sign out" }),
+    );
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(
+      banner.getByRole("button", { name: "Sign out everywhere" }),
+    );
+    await user.keyboard("{Enter}");
+
+    await screen.findByText("Sign in to choose a password.");
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText("New password")).toBeNull();
+    expect(document.body.textContent).not.toContain(me.email);
+    expect(await heading("Choose a password")).toBe(document.activeElement);
+    await user.tab();
+    expect(button("Sign in")).toBe(document.activeElement);
+  });
+
   it("checks the link before signing in and Not now returns to the original destination", async () => {
     rememberReturn({ kind: "newPoll" }, localStorage);
     const redeem = vi.fn(async () => me);
