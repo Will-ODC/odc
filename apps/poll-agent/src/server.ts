@@ -308,98 +308,103 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           .send({ error: "Message content must be 1 to 1000 characters" });
       }
 
-      const poll = await store.getPoll(session.pollId);
-      if (!poll) {
-        return reply.code(404).send({ error: "Poll not found" });
-      }
-
-      const pendingUserMessage = {
-        role: "user" as const,
-        content: parsed.data.content,
-        createdAt: new Date().toISOString(),
-      };
-
       inFlightSessions.add(session.id);
-      let llmResult;
       try {
-        llmResult = await llm.categorizeTurn({
-          poll,
-          messages: [...session.messages, pendingUserMessage],
+        const poll = await store.getPoll(session.pollId);
+        if (!poll) {
+          return reply.code(404).send({ error: "Poll not found" });
+        }
+
+        const pendingUserMessage = {
+          role: "user" as const,
+          content: parsed.data.content,
+          createdAt: new Date().toISOString(),
+        };
+
+        let llmResult;
+        try {
+          llmResult = await llm.categorizeTurn({
+            poll,
+            messages: [...session.messages, pendingUserMessage],
+          });
+        } catch {
+          return reply.code(502).send({
+            error: "Poll assistant temporarily unavailable; please retry",
+          });
+        }
+
+        const afterAwait = await store.getSession(session.id);
+        if (!afterAwait || afterAwait.state === "recorded") {
+          return reply
+            .code(409)
+            .send({ error: "Vote already recorded for this session" });
+        }
+
+        // Server-side invariant: never trust an LLM-returned optionId without checking poll.options
+        // (or allowing explicit "__new__" with a valid newOptionLabel).
+        const isNewProposal =
+          llmResult.proposal?.optionId === "__new__" &&
+          typeof llmResult.proposal.newOptionLabel === "string" &&
+          llmResult.proposal.newOptionLabel.trim().length >= 2 &&
+          llmResult.proposal.newOptionLabel.trim().length <= 80;
+        const matchedOption =
+          !isNewProposal && llmResult.proposal
+            ? poll.options.find(
+                (opt) => opt.id === llmResult.proposal?.optionId,
+              )
+            : undefined;
+
+        const assistantReply =
+          llmResult.proposal && !matchedOption && !isNewProposal
+            ? "I couldn't match that to a valid poll option yet. Could you clarify your main priority?"
+            : llmResult.reply;
+
+        session.messages.push(pendingUserMessage, {
+          role: "assistant",
+          content: assistantReply,
+          createdAt: new Date().toISOString(),
+          ...(llmResult.attachments && llmResult.attachments.length > 0
+            ? { attachments: llmResult.attachments }
+            : {}),
         });
-      } catch {
-        return reply.code(502).send({
-          error: "Poll assistant temporarily unavailable; please retry",
-        });
+        session.turnCount += 1;
+
+        session.usage = {
+          inputTokens: session.usage.inputTokens + llmResult.usage.inputTokens,
+          outputTokens:
+            session.usage.outputTokens + llmResult.usage.outputTokens,
+          estimatedCostUsd: Number(
+            (
+              session.usage.estimatedCostUsd + llmResult.usage.estimatedCostUsd
+            ).toFixed(6),
+          ),
+          model: llmResult.usage.model,
+        };
+
+        if (isNewProposal && llmResult.proposal?.newOptionLabel) {
+          session.proposal = {
+            optionId: "__new__",
+            optionLabel: llmResult.proposal.newOptionLabel.trim(),
+            summary: llmResult.proposal.summary,
+            isNewOption: true,
+          };
+          session.state = "confirming";
+        } else if (matchedOption && llmResult.proposal) {
+          session.proposal = {
+            optionId: matchedOption.id,
+            optionLabel: matchedOption.label,
+            summary: llmResult.proposal.summary,
+          };
+          session.state = "confirming";
+        } else {
+          session.proposal = null;
+          session.state = "conversing";
+        }
+
+        return { session: toPublicSession(session) };
       } finally {
         inFlightSessions.delete(session.id);
       }
-
-      const afterAwait = await store.getSession(session.id);
-      if (!afterAwait || afterAwait.state === "recorded") {
-        return reply
-          .code(409)
-          .send({ error: "Vote already recorded for this session" });
-      }
-
-      // Server-side invariant: never trust an LLM-returned optionId without checking poll.options
-      // (or allowing explicit "__new__" with a valid newOptionLabel).
-      const isNewProposal =
-        llmResult.proposal?.optionId === "__new__" &&
-        typeof llmResult.proposal.newOptionLabel === "string" &&
-        llmResult.proposal.newOptionLabel.trim().length >= 2 &&
-        llmResult.proposal.newOptionLabel.trim().length <= 80;
-      const matchedOption =
-        !isNewProposal && llmResult.proposal
-          ? poll.options.find((opt) => opt.id === llmResult.proposal?.optionId)
-          : undefined;
-
-      const assistantReply =
-        llmResult.proposal && !matchedOption && !isNewProposal
-          ? "I couldn't match that to a valid poll option yet. Could you clarify your main priority?"
-          : llmResult.reply;
-
-      session.messages.push(pendingUserMessage, {
-        role: "assistant",
-        content: assistantReply,
-        createdAt: new Date().toISOString(),
-        ...(llmResult.attachments && llmResult.attachments.length > 0
-          ? { attachments: llmResult.attachments }
-          : {}),
-      });
-      session.turnCount += 1;
-
-      session.usage = {
-        inputTokens: session.usage.inputTokens + llmResult.usage.inputTokens,
-        outputTokens: session.usage.outputTokens + llmResult.usage.outputTokens,
-        estimatedCostUsd: Number(
-          (
-            session.usage.estimatedCostUsd + llmResult.usage.estimatedCostUsd
-          ).toFixed(6),
-        ),
-        model: llmResult.usage.model,
-      };
-
-      if (isNewProposal && llmResult.proposal?.newOptionLabel) {
-        session.proposal = {
-          optionId: "__new__",
-          optionLabel: llmResult.proposal.newOptionLabel.trim(),
-          summary: llmResult.proposal.summary,
-          isNewOption: true,
-        };
-        session.state = "confirming";
-      } else if (matchedOption && llmResult.proposal) {
-        session.proposal = {
-          optionId: matchedOption.id,
-          optionLabel: matchedOption.label,
-          summary: llmResult.proposal.summary,
-        };
-        session.state = "confirming";
-      } else {
-        session.proposal = null;
-        session.state = "conversing";
-      }
-
-      return { session: toPublicSession(session) };
     },
   );
 
@@ -444,32 +449,37 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         return { session: toPublicSession(session), results: null };
       }
 
-      let optionIdToRecord = session.proposal.optionId;
-      if (session.proposal.isNewOption) {
-        const added = await store.addOption(session.pollId, {
-          label: session.proposal.optionLabel,
-          description: session.proposal.summary,
-        });
-        if (!added) {
-          return reply.code(404).send({ error: "Poll not found" });
-        }
-        optionIdToRecord = added.option.id;
-      }
-
-      let updated;
+      inFlightSessions.add(session.id);
       try {
-        updated = await store.recordVote(session.id, optionIdToRecord);
-      } catch (err) {
-        const message = ballotErrorMessage(err);
-        return reply.code(400).send({ error: message });
+        let optionIdToRecord = session.proposal.optionId;
+        if (session.proposal.isNewOption) {
+          const added = await store.addOption(session.pollId, {
+            label: session.proposal.optionLabel,
+            description: session.proposal.summary,
+          });
+          if (!added) {
+            return reply.code(404).send({ error: "Poll not found" });
+          }
+          optionIdToRecord = added.option.id;
+        }
+
+        let updated;
+        try {
+          updated = await store.recordVote(session.id, optionIdToRecord);
+        } catch (err) {
+          const message = ballotErrorMessage(err);
+          return reply.code(400).send({ error: message });
+        }
+        const results = await store.getResults(session.pollId);
+        const trending = await store.getTrendingThemes(session.pollId);
+        return {
+          session: toPublicSession(updated),
+          results,
+          themes: trending?.themes ?? [],
+        };
+      } finally {
+        inFlightSessions.delete(session.id);
       }
-      const results = await store.getResults(session.pollId);
-      const trending = await store.getTrendingThemes(session.pollId);
-      return {
-        session: toPublicSession(updated),
-        results,
-        themes: trending?.themes ?? [],
-      };
     },
   );
 
@@ -492,42 +502,49 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!parsed.success) {
         return reply.code(400).send({ error: "Valid optionId is required" });
       }
-      const poll = await store.getPoll(session.pollId);
-      if (!poll) {
-        return reply.code(404).send({ error: "Poll not found" });
-      }
-      const option = poll.options.find(
-        (opt) => opt.id === parsed.data.optionId,
-      );
-      if (!option) {
-        return reply.code(400).send({ error: "Option not found on this poll" });
-      }
-
-      // Per Q-012 (Decided): once results are shown (recorded), picking another option switches the vote immediately.
-      if (session.state === "recorded") {
-        let updated;
-        try {
-          updated = await store.recordVote(session.id, option.id);
-        } catch (err) {
-          const message = ballotErrorMessage(err);
-          return reply.code(400).send({ error: message });
+      inFlightSessions.add(session.id);
+      try {
+        const poll = await store.getPoll(session.pollId);
+        if (!poll) {
+          return reply.code(404).send({ error: "Poll not found" });
         }
-        const results = await store.getResults(session.pollId);
-        const trending = await store.getTrendingThemes(session.pollId);
-        return {
-          session: toPublicSession(updated),
-          results,
-          themes: trending?.themes ?? [],
-        };
-      }
+        const option = poll.options.find(
+          (opt) => opt.id === parsed.data.optionId,
+        );
+        if (!option) {
+          return reply
+            .code(400)
+            .send({ error: "Option not found on this poll" });
+        }
 
-      session.proposal = {
-        optionId: option.id,
-        optionLabel: option.label,
-        summary: `Selected directly: ${option.description}`,
-      };
-      session.state = "confirming";
-      return { session: toPublicSession(session), results: null };
+        // Per Q-012 (Decided): once results are shown (recorded), picking another option switches the vote immediately.
+        if (session.state === "recorded") {
+          let updated;
+          try {
+            updated = await store.recordVote(session.id, option.id);
+          } catch (err) {
+            const message = ballotErrorMessage(err);
+            return reply.code(400).send({ error: message });
+          }
+          const results = await store.getResults(session.pollId);
+          const trending = await store.getTrendingThemes(session.pollId);
+          return {
+            session: toPublicSession(updated),
+            results,
+            themes: trending?.themes ?? [],
+          };
+        }
+
+        session.proposal = {
+          optionId: option.id,
+          optionLabel: option.label,
+          summary: `Selected directly: ${option.description}`,
+        };
+        session.state = "confirming";
+        return { session: toPublicSession(session), results: null };
+      } finally {
+        inFlightSessions.delete(session.id);
+      }
     },
   );
 
@@ -552,21 +569,29 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           error: "Ballot must include at least one { optionId, value } pair",
         });
       }
-      if (!(await store.getPoll(session.pollId))) {
-        return reply.code(404).send({ error: "Poll not found" });
-      }
+      inFlightSessions.add(session.id);
       try {
-        const updated = await store.recordBallot(session.id, parsed.data.pairs);
-        const results = await store.getResults(session.pollId);
-        const trending = await store.getTrendingThemes(session.pollId);
-        return {
-          session: toPublicSession(updated),
-          results,
-          themes: trending?.themes ?? [],
-        };
-      } catch (err) {
-        const message = ballotErrorMessage(err);
-        return reply.code(400).send({ error: message });
+        if (!(await store.getPoll(session.pollId))) {
+          return reply.code(404).send({ error: "Poll not found" });
+        }
+        try {
+          const updated = await store.recordBallot(
+            session.id,
+            parsed.data.pairs,
+          );
+          const results = await store.getResults(session.pollId);
+          const trending = await store.getTrendingThemes(session.pollId);
+          return {
+            session: toPublicSession(updated),
+            results,
+            themes: trending?.themes ?? [],
+          };
+        } catch (err) {
+          const message = ballotErrorMessage(err);
+          return reply.code(400).send({ error: message });
+        }
+      } finally {
+        inFlightSessions.delete(session.id);
       }
     },
   );

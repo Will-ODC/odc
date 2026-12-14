@@ -3,17 +3,23 @@ import { describe, it } from "node:test";
 import {
   buildServer,
   InMemoryPollStore,
+  MockLlmAdapter,
   type PollStore,
 } from "../src/index.js";
 
 /** Every PollStore method answers with a Promise, as a database store does. */
-function asyncStore(inner: InMemoryPollStore, failBallots: () => boolean) {
+function asyncStore(
+  inner: InMemoryPollStore,
+  failBallots: () => boolean,
+  beforeGetPoll?: () => Promise<void>,
+) {
   return new Proxy(inner, {
     get(target, prop, receiver) {
       const value = Reflect.get(target, prop, receiver) as unknown;
       if (typeof value !== "function") return value;
       return async (...args: unknown[]) => {
         await Promise.resolve();
+        if (prop === "getPoll") await beforeGetPoll?.();
         if (prop === "recordBallot" && failBallots()) {
           throw new Error("connection terminated");
         }
@@ -24,6 +30,68 @@ function asyncStore(inner: InMemoryPollStore, failBallots: () => boolean) {
 }
 
 describe("PollStore returning promises", () => {
+  it("rejects an overlapping message while getPoll is pending at a one-turn limit", async () => {
+    const inner = new InMemoryPollStore();
+    const voterId = "test-voter";
+    const session = inner.createSession("park-upgrade", voterId, 1);
+    assert.ok(session);
+
+    let signalReadStarted = () => {};
+    const readStarted = new Promise<void>((resolve) => {
+      signalReadStarted = resolve;
+    });
+    let releaseRead = () => {};
+    const heldRead = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    let firstRead = true;
+    const store = asyncStore(
+      inner,
+      () => false,
+      async () => {
+        if (!firstRead) return;
+        firstRead = false;
+        signalReadStarted();
+        await heldRead;
+      },
+    );
+    const app = buildServer({ store, llm: new MockLlmAdapter() });
+    const url = `/api/sessions/${session.id}`;
+    const headers = { cookie: `poll_voter_id=${voterId}` };
+    const sendMessage = (content: string) =>
+      app.inject({
+        method: "POST",
+        url: `${url}/messages`,
+        headers,
+        payload: { content },
+      });
+
+    const pending = sendMessage("I'd like better lighting");
+    try {
+      await Promise.race([
+        readStarted,
+        pending.then(() =>
+          assert.fail("Message finished before getPoll began"),
+        ),
+      ]);
+      const overlap = await sendMessage("I'd like a playground");
+      releaseRead();
+      assert.equal((await pending).statusCode, 200);
+      const current = await app.inject({ method: "GET", url, headers });
+      assert.equal(current.statusCode, 200);
+      assert.equal(overlap.statusCode, 409);
+      assert.equal(
+        current.json<{ session: { turnCount: number } }>().session.turnCount,
+        1,
+      );
+      assert.equal((await sendMessage("One more message")).statusCode, 429);
+    } finally {
+      releaseRead();
+      await pending;
+      await app.close();
+    }
+  });
+
   it("serves polls, MCP and ballots; storage failures are 500, invalid ballots 400", async () => {
     let failing = false;
     const app = buildServer({
