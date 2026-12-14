@@ -253,6 +253,9 @@ export function App() {
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [savingVote, setSavingVote] = useState(false);
+  const savingVoteRef = useRef(false);
+  const [ballotLookupFailed, setBallotLookupFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [embedInfo, setEmbedInfo] = useState<EmbedTokenResponse | null>(() =>
     readCachedEmbedToken(),
@@ -494,11 +497,17 @@ export function App() {
   const openPollSession = useCallback(
     async (
       pollId: string,
-      opts?: { firstVisit?: boolean; startEditing?: boolean },
+      opts?: {
+        firstVisit?: boolean;
+        startEditing?: boolean;
+        checkSavedBallot?: boolean;
+      },
     ) => {
+      if (savingVoteRef.current) return;
       const sessionReqId = (sessionReqRef.current += 1);
       const resultsReqId = (resultsReqRef.current += 1);
       setBusy(true);
+      setBallotLookupFailed(false);
       setError(null);
       setResults(resultsCacheRef.current.get(pollId) ?? null);
       setDraftBallot(null);
@@ -526,15 +535,28 @@ export function App() {
           // Results graphic is best-effort on load.
         });
       try {
-        const { session: created } = await startSession(pollId);
+        let created: PollSession | null = null;
+        let sessionError: string | null = null;
+        try {
+          ({ session: created } = await startSession(pollId));
+        } catch (err) {
+          sessionError =
+            err instanceof Error ? err.message : "Could not start poll chat.";
+        }
         if (sessionReqRef.current !== sessionReqId) return;
+        // Check the voter's cookie before enabling edits on the recovery path.
+        if (!created || opts?.checkSavedBallot) {
+          const { ballot } = await fetchMyVote(pollId);
+          if (sessionReqRef.current !== sessionReqId) return;
+          if (ballot?.length) {
+            setAnswers((prev) => new Map(prev).set(pollId, ballot));
+          }
+        }
         setSession(created);
-      } catch (err) {
+        setError(sessionError);
+      } catch {
         if (sessionReqRef.current !== sessionReqId) return;
-        setSession(null);
-        setError(
-          err instanceof Error ? err.message : "Could not start poll chat.",
-        );
+        setBallotLookupFailed(true);
       } finally {
         if (sessionReqRef.current === sessionReqId) {
           setBusy(false);
@@ -791,11 +813,13 @@ export function App() {
   const handleSubmitBallot = async (
     pairs: VotePair[],
   ): Promise<SaveOutcome> => {
-    if (!activePollId || busy) {
+    if (!activePollId || busy || savingVoteRef.current || ballotLookupFailed) {
       return { ok: false, error: "Please wait a moment" };
     }
     const pollId = activePollId;
     const sessionReqId = sessionReqRef.current;
+    savingVoteRef.current = true;
+    setSavingVote(true);
     setBusy(true);
     try {
       let votingSession = activeSession;
@@ -836,6 +860,8 @@ export function App() {
           err instanceof Error ? err.message : "Could not record your vote",
       };
     } finally {
+      savingVoteRef.current = false;
+      setSavingVote(false);
       if (sessionReqRef.current === sessionReqId) {
         setBusy(false);
       }
@@ -1026,6 +1052,7 @@ export function App() {
     return hasVoted ? "done" : "current";
   };
   const goToPoll = (id: string, edit = false) => {
+    if (savingVoteRef.current) return;
     void openPollSession(id, { startEditing: edit });
     focusQuestion();
   };
@@ -1112,6 +1139,7 @@ export function App() {
                   key={poll.id}
                   type="button"
                   className="poll-card"
+                  disabled={savingVote}
                   onClick={() => goToPoll(poll.id)}
                 >
                   <h2 className="poll-card-title">{poll.title}</h2>
@@ -1159,8 +1187,10 @@ export function App() {
           <a
             ref={browseLinkRef}
             href="#browse"
+            aria-disabled={savingVote || undefined}
             onClick={(event) => {
               event.preventDefault();
+              if (savingVoteRef.current) return;
               setView("home");
             }}
           >
@@ -1193,49 +1223,60 @@ export function App() {
         </button>
       )}
       <main className="poll-path" hidden={showHome}>
-        {error && (
+        {(error || ballotLookupFailed) && (
           <div className="error-banner" role="alert">
-            <span>{error}</span>
+            <span>
+              {ballotLookupFailed
+                ? "Could not check your saved vote. Try again."
+                : error}
+            </span>
             <div className="card-actions">
               {!activeSession && activePoll && (
                 <button
                   type="button"
                   className="btn btn-secondary"
                   onClick={() =>
-                    void openPollSession(activePoll.id, { startEditing })
+                    void openPollSession(activePoll.id, {
+                      startEditing,
+                      checkSavedBallot: ballotLookupFailed,
+                    })
                   }
                   disabled={busy}
                 >
                   Retry
                 </button>
               )}
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setError(null)}
-              >
-                Dismiss
-              </button>
+              {!ballotLookupFailed && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setError(null)}
+                >
+                  Dismiss
+                </button>
+              )}
             </div>
           </div>
         )}
 
-        {polls.map((poll) => {
-          const answer = answers.get(poll.id);
-          if (!answer || poll.id === activePollId) return null;
-          return (
-            <FoldedPoll
-              key={poll.id}
-              title={poll.title}
-              answer={foldedAnswer(
-                poll,
-                answer,
-                resultsCacheRef.current.get(poll.id),
-              )}
-              onOpen={() => goToPoll(poll.id, true)}
-            />
-          );
-        })}
+        <fieldset disabled={savingVote} style={{ display: "contents" }}>
+          {polls.map((poll) => {
+            const answer = answers.get(poll.id);
+            if (!answer || poll.id === activePollId) return null;
+            return (
+              <FoldedPoll
+                key={poll.id}
+                title={poll.title}
+                answer={foldedAnswer(
+                  poll,
+                  answer,
+                  resultsCacheRef.current.get(poll.id),
+                )}
+                onOpen={() => goToPoll(poll.id, true)}
+              />
+            );
+          })}
+        </fieldset>
         {activePoll && (
           <>
             <PollCard
@@ -1248,7 +1289,7 @@ export function App() {
               suggestedOption={suggestedOption}
               focusRequest={questionFocus}
               startEditing={startEditing}
-              busy={busy}
+              busy={busy || ballotLookupFailed}
               onSaveVote={handleSubmitBallot}
               onClearDraft={() => {
                 setDraftBallot(null);
@@ -1259,12 +1300,14 @@ export function App() {
             />
             {article && <ArticleCard key={article.id} article={article} />}
             {hasVoted && nextPoll && pathReady && (
-              <NextPollCard
-                title={nextPoll.title}
-                position={polls.indexOf(nextPoll) + 1}
-                total={polls.length}
-                onOpen={() => goToPoll(nextPoll.id)}
-              />
+              <fieldset disabled={savingVote} style={{ display: "contents" }}>
+                <NextPollCard
+                  title={nextPoll.title}
+                  position={polls.indexOf(nextPoll) + 1}
+                  total={polls.length}
+                  onOpen={() => goToPoll(nextPoll.id)}
+                />
+              </fieldset>
             )}
           </>
         )}

@@ -182,10 +182,11 @@ describe("EmbedChatPane & pollReferences", () => {
     expect(prompt).toContain(
       "Share tallies, neighbor comments, trade-offs, or links only when the voter asks",
     );
-    expect(prompt).toContain(
-      "at most one short sentence introducing Online Democracy Commons",
-    );
-    expect(sdk.sentMessages[0]).toContain("Online Democracy Commons");
+    for (const firstVisit of [prompt, sdk.sentMessages[0]]) {
+      expect(firstVisit).toContain("how Online Democracy Commons works");
+      expect(firstVisit).toContain("how to vote");
+      expect(firstVisit).toContain("suggest one concrete next action");
+    }
 
     // Switch to POLL_B while stale POLL_A results/comments are still passed:
     // iframe is NOT destroyed/re-embedded, and POLL_A results/comments must NOT leak into POLL_B.
@@ -224,10 +225,11 @@ describe("EmbedChatPane & pollReferences", () => {
       expect.stringContaining(POLL_A.title),
       expect.stringContaining(POLL_B.title),
     ]);
-    expect(promptB).not.toContain("introducing Online Democracy Commons");
+    expect(promptB).not.toContain("how Online Democracy Commons works");
     expect(sdk.sentMessages[1]).not.toContain("Online Democracy Commons");
     for (const kickoff of sdk.sentMessages) {
       expect(kickoff).toContain("in plain words");
+      expect(kickoff).toContain("two or three short sentences");
       expect(kickoff).not.toMatch(
         /voting so far|breakdown|tallies|percentages|counts|get_results/i,
       );

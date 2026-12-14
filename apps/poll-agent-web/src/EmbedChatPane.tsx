@@ -186,7 +186,7 @@ function buildSystemPrompt(
   ];
   if (isFirstVisit) {
     lines.push(
-      "On a first visit, add at most one short sentence introducing Online Democracy Commons before the poll summary. Keep the whole opening within the same three-sentence limit.",
+      "On a first visit, briefly explain how Online Democracy Commons works and how to vote in this poll. Use the final sentence to suggest one concrete next action, such as tapping an answer or asking about a trade-off. Keep the entire opening to two or three short sentences.",
     );
   }
   return lines.join("\n");
@@ -195,9 +195,9 @@ function buildSystemPrompt(
 function buildKickoffMessage(poll: PollSummary, isFirstVisit: boolean): string {
   const title = JSON.stringify(sanitizePromptData(poll.title, 120));
   const intro = isFirstVisit
-    ? "I'm new here. Please introduce Online Democracy Commons in one short sentence. "
-    : "";
-  return `${intro}Please say what ${title} is about in plain words and invite me to ask for more. Keep the whole reply to two or three short sentences.`;
+    ? "I'm new here. Briefly explain how Online Democracy Commons works and how to vote, then suggest one concrete next action."
+    : "Invite me to ask for more.";
+  return `Please say what ${title} is about in plain words. ${intro} Keep the whole reply to two or three short sentences.`;
 }
 
 function sessionKeyFor(pollId: string, isFirstVisit: boolean): string {
