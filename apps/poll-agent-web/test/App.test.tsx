@@ -594,7 +594,9 @@ describe("Poll Agent Web UI", () => {
     expect(screen.getByRole("region", { name: "Open polls" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "← Back to poll" }));
     expect(screen.queryByRole("region", { name: "Open polls" })).toBeNull();
-    expect(document.activeElement).toBe(browse);
+    expect(document.activeElement).toBe(
+      screen.getByRole("link", { name: "← All polls" }),
+    );
     expect(questionCard()).toBeTruthy();
   });
 
@@ -1676,7 +1678,8 @@ describe("Poll Agent Web UI", () => {
     expect(pick(/^Fenced dog park/).getAttribute("aria-checked")).toBe("true");
   });
 
-  it("blocks Next poll and Home navigation until the ballot request finishes", async () => {
+  it("blocks Next poll, Home, and quick jumps until the ballot request finishes", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
     const secondPoll = {
       ...SAMPLE_POLL,
       id: "transit-priority",
@@ -1754,6 +1757,14 @@ describe("Poll Agent Web UI", () => {
 
     await user.click(screen.getByRole("button", { name: /Next poll/ }));
     await user.click(screen.getByRole("link", { name: "← All polls" }));
+    const nav = within(
+      screen.getByRole("navigation", { name: "Primary navigation" }),
+    );
+    for (const name of ["Home", "Current poll", secondPoll.title]) {
+      const item = nav.getByRole("button", { name });
+      expect(item).toHaveProperty("disabled", true);
+      await user.click(item);
+    }
     expect(screen.queryByRole("region", { name: "Open polls" })).toBeNull();
     expect(
       fetchMock.mock.calls.some(
@@ -2396,6 +2407,95 @@ describe("Poll Agent Web UI", () => {
     expect(document.activeElement).toBe(document.getElementById("ai-drawer"));
   });
 
+  it("navigates between Home and polls from the mobile drawer and restores focus on Escape", async () => {
+    const secondPoll = {
+      ...SAMPLE_POLL,
+      id: "transit",
+      title: "Local Transit Priority",
+      prompt: "Which transit upgrade should come first?",
+    };
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/polls")
+        return jsonResponse({ polls: [SAMPLE_POLL, secondPoll] });
+      if (url.endsWith("/sessions")) {
+        const pollId = url.split("/")[3];
+        return jsonResponse({ session: makeSession({ pollId }) }, 201);
+      }
+      if (url === "/api/embed/token") return jsonResponse({ enabled: false });
+      return jsonResponse({ error: "Not found" }, 404);
+    });
+    window.sessionStorage.setItem("odc_poll_agent_left_nav_open_v1", "1");
+    const user = userEvent.setup();
+    render(<App />);
+    const menu = await screen.findByRole("button", { name: "Show navigation" });
+    expect(screen.queryByRole("navigation")).toBeNull();
+    menu.focus();
+    await user.keyboard("{Enter}");
+    const dialog = screen.getByRole("dialog", { name: "Navigation" });
+    expect(document.activeElement).toBe(dialog);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(menu);
+
+    const openNav = async () => {
+      await user.click(screen.getByRole("button", { name: "Show navigation" }));
+      return within(
+        screen.getByRole("navigation", { name: "Primary navigation" }),
+      );
+    };
+    const pollNav = await openNav();
+    expect(
+      pollNav
+        .getByRole("button", { name: "Current poll" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    expect(
+      pollNav
+        .getByRole("button", { name: SAMPLE_POLL.title })
+        .getAttribute("aria-current"),
+    ).toBe("true");
+    expect(
+      pollNav
+        .getByRole("button", { name: secondPoll.title })
+        .hasAttribute("aria-current"),
+    ).toBe(false);
+    await user.click(pollNav.getByRole("button", { name: "Home" }));
+    expect(screen.getByRole("region", { name: "Open polls" })).toBeTruthy();
+    const homeMenu = screen.getByRole("button", { name: "Show navigation" });
+    expect(homeMenu.closest("header")?.querySelector("h1")?.textContent).toBe(
+      "Poll Agent",
+    );
+    await user.click(homeMenu);
+    await user.keyboard("{Escape}");
+    expect(document.activeElement).toBe(homeMenu);
+    const homeNav = await openNav();
+    expect(
+      homeNav
+        .getByRole("button", { name: "Home" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    expect(
+      homeNav
+        .getByRole("button", { name: SAMPLE_POLL.title })
+        .hasAttribute("aria-current"),
+    ).toBe(false);
+    await user.click(homeNav.getByRole("button", { name: "Current poll" }));
+    expect(questionCard()).toBeTruthy();
+    const quickNav = await openNav();
+    await user.click(quickNav.getByRole("button", { name: secondPoll.title }));
+    expect(
+      screen.getByRole("region", { name: secondPoll.prompt }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    const secondPollNav = await openNav();
+    expect(
+      secondPollNav
+        .getByRole("button", { name: secondPoll.title })
+        .getAttribute("aria-current"),
+    ).toBe("true");
+  });
+
   it("loads inline comments beside the docked AI drawer on wide desktops", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches:
@@ -2427,7 +2527,8 @@ describe("Poll Agent Web UI", () => {
         return jsonResponse({ error: "Not found" }, 404);
       }),
     );
-    render(<App />);
+    const user = userEvent.setup();
+    const { unmount } = render(<App />);
     const comment = await screen.findByText("Add lights along the river path.");
     const mainElement = screen.getByRole("main");
     expect(mainElement.contains(comment)).toBe(true);
@@ -2437,6 +2538,16 @@ describe("Poll Agent Web UI", () => {
     expect(document.querySelector(".drawer-edge-left")).toBeNull();
     expect(
       document.getElementById("ai-drawer")?.closest(".is-docked.is-open"),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Hide navigation" }));
+    expect(screen.queryByRole("navigation")).toBeNull();
+    unmount();
+    render(<App />);
+    await user.click(
+      await screen.findByRole("button", { name: "Show navigation" }),
+    );
+    expect(
+      screen.getByRole("navigation", { name: "Primary navigation" }),
     ).toBeTruthy();
   });
 

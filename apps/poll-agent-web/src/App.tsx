@@ -30,6 +30,7 @@ import {
 } from "./api.js";
 import { ConversationFeed } from "./ConversationFeed.js";
 import { Drawer } from "./Drawer.js";
+import { LeftNav } from "./LeftNav.js";
 import {
   EmbedChatPane,
   QuestionChips,
@@ -46,6 +47,7 @@ import { useMyVote } from "./useMyVote.js";
 const EMBED_TOKEN_CACHE_KEY = "odc_poll_agent_embed_token_v1";
 const SEEN_INTRO_KEY = "odc_poll_agent_seen_intro_v1";
 const AI_DRAWER_OPEN_KEY = "odc_poll_agent_ai_drawer_open_v1";
+const LEFT_NAV_OPEN_KEY = "odc_poll_agent_left_nav_open_v1";
 const DESKTOP_DRAWER_MEDIA = "(min-width: 1100px)";
 const EMBED_TOKEN_REFRESH_BUFFER_MS = 5 * 60_000;
 const MAX_EMBED_AUTH_RETRIES = 2;
@@ -219,6 +221,14 @@ export function App() {
   const checkedPathRef = useRef(false);
   const cards = useCards(activePollId);
   const isDesktop = useDrawerMedia(DESKTOP_DRAWER_MEDIA);
+  const [railOpen, setRailOpen] = useState(() =>
+    readDrawerPreference(LEFT_NAV_OPEN_KEY),
+  );
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const navToggleRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (isDesktop) setMobileNavOpen(false);
+  }, [isDesktop]);
   const isDesktopRef = useRef(isDesktop);
   isDesktopRef.current = isDesktop;
   const [aiDrawerOpen, setAiDrawerOpen] = useState<boolean>(
@@ -1061,9 +1071,112 @@ export function App() {
     ) ?? [];
   const aiAvailable = Boolean(activePoll) && !showHome;
   const aiOpen = aiAvailable && aiDrawerOpen;
+  const navOpen = isDesktop ? railOpen : mobileNavOpen;
+  const navToggle = (
+    <button
+      ref={navToggleRef}
+      type="button"
+      className="left-nav-toggle"
+      aria-label={navOpen ? "Hide navigation" : "Show navigation"}
+      aria-expanded={navOpen}
+      aria-controls="left-nav"
+      aria-haspopup={isDesktop ? undefined : "dialog"}
+      onClick={() => {
+        if (isDesktop) {
+          setRailOpen(!railOpen);
+          writeDrawerPreference(LEFT_NAV_OPEN_KEY, !railOpen);
+        } else {
+          setMobileNavOpen(true);
+        }
+      }}
+    >
+      <span aria-hidden="true" />
+    </button>
+  );
+  const nav = (
+    <LeftNav
+      polls={polls}
+      activePollId={activePoll?.id ?? null}
+      showHome={showHome}
+      savingVote={savingVote}
+      onHome={() => {
+        if (savingVoteRef.current) return;
+        setMobileNavOpen(false);
+        setView("home");
+      }}
+      onPoll={(id) => {
+        if (savingVoteRef.current) return;
+        setMobileNavOpen(false);
+        if (id === activePollId) {
+          setView("poll");
+          focusQuestion();
+        } else {
+          goToPoll(id);
+        }
+      }}
+    />
+  );
 
   return (
-    <div className={`layout${aiOpen && isDesktop ? " ai-docked-open" : ""}`}>
+    <div
+      className={`layout${aiOpen && isDesktop ? " ai-docked-open" : ""}${isDesktop && railOpen ? " left-nav-docked-open" : ""}`}
+    >
+      {!showHome && (
+        <header className="path-header">
+          <div className="path-header-inner">
+            {navToggle}
+            <span className="brand">Poll Agent</span>
+            {polls.length <= 7 ? (
+              <div
+                className="path-dots"
+                role="img"
+                aria-label={`${answeredCount} of ${polls.length} polls answered`}
+              >
+                {polls.map(({ id }) => (
+                  <span key={id} data-state={dotState(id)} />
+                ))}
+              </div>
+            ) : (
+              <progress
+                className="path-progress"
+                aria-label="Polls answered"
+                value={answeredCount}
+                max={polls.length}
+              />
+            )}
+            <a
+              ref={browseLinkRef}
+              href="#browse"
+              aria-disabled={savingVote || undefined}
+              onClick={(event) => {
+                event.preventDefault();
+                if (savingVoteRef.current) return;
+                setView("home");
+              }}
+            >
+              ← All polls
+            </a>
+          </div>
+        </header>
+      )}
+      {isDesktop ? (
+        <div id="left-nav" className="left-nav-rail" hidden={!railOpen}>
+          {nav}
+        </div>
+      ) : (
+        <Drawer
+          id="left-nav"
+          side="left"
+          title="Navigation"
+          closeLabel="Close navigation"
+          className="left-nav-drawer"
+          open={mobileNavOpen}
+          onClose={() => setMobileNavOpen(false)}
+          returnFocusRef={navToggleRef}
+        >
+          {nav}
+        </Drawer>
+      )}
       {showHome && (
         <main className="home-shell" id="browse">
           <header className="home-header">
@@ -1080,12 +1193,17 @@ export function App() {
                   ← Back to poll
                 </button>
               )}
-              <h1 className="brand" ref={browseHeadingRef} tabIndex={-1}>
-                Poll Agent
-              </h1>
-              <p className="home-subtitle">
-                Pick an open poll and share your view in your own words.
-              </p>
+              <div className="home-heading">
+                {navToggle}
+                <div>
+                  <h1 className="brand" ref={browseHeadingRef} tabIndex={-1}>
+                    Poll Agent
+                  </h1>
+                  <p className="home-subtitle">
+                    Pick an open poll and share your view in your own words.
+                  </p>
+                </div>
+              </div>
             </div>
             <input
               type="search"
@@ -1139,41 +1257,6 @@ export function App() {
         </main>
       )}
 
-      <header className="path-header" hidden={showHome}>
-        <div className="path-header-inner">
-          <span className="brand">Poll Agent</span>
-          {polls.length <= 7 ? (
-            <div
-              className="path-dots"
-              role="img"
-              aria-label={`${answeredCount} of ${polls.length} polls answered`}
-            >
-              {polls.map(({ id }) => (
-                <span key={id} data-state={dotState(id)} />
-              ))}
-            </div>
-          ) : (
-            <progress
-              className="path-progress"
-              aria-label="Polls answered"
-              value={answeredCount}
-              max={polls.length}
-            />
-          )}
-          <a
-            ref={browseLinkRef}
-            href="#browse"
-            aria-disabled={savingVote || undefined}
-            onClick={(event) => {
-              event.preventDefault();
-              if (savingVoteRef.current) return;
-              setView("home");
-            }}
-          >
-            ← All polls
-          </a>
-        </div>
-      </header>
       {aiAvailable && !aiOpen && (
         <button
           ref={aiEdgeRef}
