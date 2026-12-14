@@ -15,7 +15,7 @@ updates) still applies in full.
   - API: `http://127.0.0.1:8081`
   - Web UI: `http://127.0.0.1:5174/`
 - **CLI paths on macOS non-login zsh:** `PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"` (`gh` is at `/opt/homebrew/bin/gh`, logged in as `Will-ODC`; `pnpm`/`node` at `/usr/local/bin`).
-- **Design backlog:** [`memory/poll-agent-questions.md`](./poll-agent-questions.md) — **26 open**, **21 decided** (`Q-001`–`Q-005`, `Q-007`, `Q-009`, `Q-010`, `Q-012`, `Q-014`, `Q-017`, `Q-021`, `Q-022`, `Q-026`, `Q-028`, `Q-039`, `Q-041`, `Q-042`, `Q-045`, `Q-046`, `Q-047`).
+- **Design backlog:** [`memory/poll-agent-questions.md`](./poll-agent-questions.md) — **27 open**, **21 decided** (`Q-001`–`Q-005`, `Q-007`, `Q-009`, `Q-010`, `Q-012`, `Q-014`, `Q-017`, `Q-021`, `Q-022`, `Q-026`, `Q-028`, `Q-039`, `Q-041`, `Q-042`, `Q-045`, `Q-046`, `Q-047`).
 
 ## Live LL-Lamb Env Vars (server-side only, never exposed to browsers)
 
@@ -54,17 +54,24 @@ updates) still applies in full.
   - **PR #875** (`74b3d4b`, `#833`): Concise 2–3 sentence AI opening with `Q-039` guidance, direct folded-row vote editing with navigation lock & saved-ballot recovery check, IPv4 Vite proxy & GET retry (74 web tests; Claude `odc-reviewer` + Antigravity `odc-ui-reviewer` APPROVE WITH NITS).
   - **PR #879** (`b5e3a6d`, `#839`/`#833`): Forced 100% × 100% LL-Lamb iframe + SDK wrapper sizing inside `#ai-drawer`, saving-lock disabled visual states, `.fieldset-contents`, and Community feed navigation-lock test (76 web tests).
   - **PR #880** (`e14ad45`, `#860`/`#839`): Flat feed polish (removed All/Polls/Comments/Articles filter buttons, removed `Goal:` framing banner and `(screened for abuse/harm before posting)` warning), wrapped `.comment-meta` so upvote buttons stay inside `.comment-item`, pinned `.comment-form` at the bottom of the Comments drawer, and fixed `EmbedChatPane` kickoff regression when `sessionOpened` returns `created: false` without message count (78 web tests).
+  - **PR #882** (`2eaadeb`, part of `#860`): Moved the Reddit-style inline comment thread directly beneath the active poll in the main column and removed the left `#community-feed-drawer` and unused `Vote on this poll` button. Folded polls sit above the active poll, and the sticky bottom composer uses `overflow: clip` (78 web tests).
+  - **PR #885** (`a2ff4a6`, `Q-046`): Added a collapsible left navigation rail (`LeftNav.tsx`) with Home, Current poll, and a Polls quick-jump list that highlights the active poll. The rail stays 200 px wide when the AI drawer is closed, its toggle aligns with the Home header, and it opens as a slide-over drawer on mobile. Removed unused `feedArticles.ts` (79 web tests).
+  - **PR #886** (`35b0a43`, `Q-042` part 1): Made `PollStore` async-ready with `Awaitable<T>`, added `PollValidationError` and sanitized HTTP 500 responses, and acquired the session lock via `postWithSessionLock` before calling `getSession` (66 backend tests).
+  - **PR #888** (`6ded8ed`, `Q-042` part 2): Added durable PostgreSQL storage via `PgPollStore`, with `poll_agent_*` tables, advisory-locked seeding when empty, `REPEATABLE READ` tally snapshots, and row-locked transactions. In `dev-server.ts`, only `POLL_AGENT_DATABASE_URL` enables PostgreSQL storage, and the pool has a `pool.on('error')` handler. Added rollback coverage and optional live PostgreSQL tests (74 backend tests).
+  - **PR #889** (`3043b01`, `#839`/`Q-021`/`Q-039`): Added an instant `PollChatSummary` card at the top of `#ai-drawer` and an alert with Retry if the embed takes more than 8 seconds to become ready. Retry resets a stalled SDK script, stays available after late errors, and the failed iframe stays hidden while the alert is active (88 web tests).
 
 ## Pending code follow-ups & operator notes (2026-12-14)
 
+- **Tracks 1–3 landed** in `#882`, `#885`, `#886`/`#888`, and `#889`.
 - **Open follow-ups & operator notes:**
+  - A real PostgreSQL smoke run against the Docker Compose database is still owed. Set `POLL_AGENT_TEST_DATABASE_URL` to run the live tests.
   - Verify 48 px cropped top-bar Tab focus in the live demo.
   - Minor doc nit: note 502 `Set-Cookie` behavior on `POST /api/embed/token` in `apps/poll-agent/API.md`.
   - `~/.poll-agent.env` is saved locally and auto-loaded by `dev-stack.sh` for live LL-Lamb runs.
-  - `#860` flat-stream comments mockup draft is awaiting operator approval.
+  - `#860` still needs comment timestamps and collapse behavior.
   - Observed upstream LL-Lamb iframe conflict when stale cookies exist: `Token exchange failed: Your sign-in changed before the request finished`.
 - **2026-12-14 `/poll` decisions (`memory/poll-agent-questions.md` → Decided):**
-  - `Q-045` (reuse Pulse sign-in, email + Google), `Q-046` (skip left nav bar for now; Home with all polls navigable from main column, Reddit-style; revisit "My polls" recommended feed later), `Q-047` (AI-streamlined poll creation instead of a form, with automatic deduplication against recent polls and fun Workleap-style interactive format previews such as drag-and-drop rank).
+  - `Q-045` (reuse Pulse sign-in, email + Google), `Q-046` (later update: simple, clean left rail with Home, Current poll, and the Polls quick-jump list, landed in `#885`; revisit the "My polls" recommended feed later), `Q-047` (AI-streamlined poll creation instead of a form, with automatic deduplication against recent polls and fun Workleap-style interactive format previews such as drag-and-drop rank).
 - **2026-12-13 `/poll` decisions (`memory/poll-agent-questions.md` → Decided):**
   - `Q-042` (Postgres database, minimal model: Polls, Votes, Comments + voter identity), `Q-014` (seeded demo polls + simple creation form), `Q-017` (sign-in required; Pulse reuse vs lightweight tracked in `Q-045`), `Q-041` (any signed-in voter can create polls).
 - **2026-12-10 `/poll` decisions (`memory/poll-agent-questions.md` → Decided):**
@@ -73,7 +80,9 @@ updates) still applies in full.
 
 ## Next Steps (Handoff)
 
-1. Live demo on `http://127.0.0.1:5174/` (API `8081`) — runs in `mock-llm` out of the box or with `ON_STEP_API_KEY` for live LL-Lamb.
-2. Mockup (`odc-design`) for desktop feed column width + `#860` comments/community feed as a flat stream (Twitter/Reddit/Facebook style, LL-Lamb styling first), plus a future **left navigation bar** (contents not yet decided by operator) in the backlog for desktop layout coordination — operator approves before build.
-3. Ticket hygiene: rewrite `#833`, `#834`, `#837`–`#840`; close `#836` and `#841` if covered by `#858`/`#859` + `docs/mockups/poll-agent-path.html`.
-4. Run `/poll` on the 26 open questions remaining in `memory/poll-agent-questions.md` (including pruning the 5 superseded questions).
+1. Run the real PostgreSQL smoke tests against Docker Compose with `POLL_AGENT_TEST_DATABASE_URL`.
+2. Pick up sign-in reuse (`Q-045`), then AI-streamlined poll creation (`Q-047`).
+3. Use `Q-048` to decide how proposed solutions and projects build on the expandable `ArticleCard`. Finish comment timestamps and collapse behavior for `#860`.
+4. Live demo on `http://127.0.0.1:5174/` (API `8081`) — runs in `mock-llm` out of the box or with `ON_STEP_API_KEY` for live LL-Lamb.
+5. Ticket hygiene: rewrite `#833`, `#834`, `#837`–`#840`; close `#836` and `#841` if covered by `#858`/`#859` + `docs/mockups/poll-agent-path.html`.
+6. Run `/poll` on the 27 open questions in `memory/poll-agent-questions.md`, including the five candidates for pruning.
