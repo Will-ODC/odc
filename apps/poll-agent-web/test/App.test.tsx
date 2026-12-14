@@ -1677,7 +1677,7 @@ describe("Poll Agent Web UI", () => {
     expect(pick(/^Fenced dog park/).getAttribute("aria-checked")).toBe("true");
   });
 
-  it("keeps Next poll disabled until the ballot request finishes", async () => {
+  it("blocks Next poll and community feed navigation until the ballot request finishes", async () => {
     const secondPoll = {
       ...SAMPLE_POLL,
       id: "transit-priority",
@@ -1754,7 +1754,22 @@ describe("Poll Agent Web UI", () => {
     expect(parkSaves).toBe(2);
 
     await user.click(screen.getByRole("button", { name: /Next poll/ }));
+    await user.click(screen.getByRole("button", { name: /^Comments/ }));
+    const feed = within(screen.getByRole("dialog", { name: "Community feed" }));
+    await user.click(feed.getByRole("button", { name: "Polls" }));
+    await user.click(
+      feed.getByRole("button", { name: /Local Transit Priority/ }),
+    );
+    expect(
+      fetchMock.mock.calls.some(
+        ([url]) => url === "/api/polls/transit-priority/sessions",
+      ),
+    ).toBe(false);
+    await user.click(feed.getByRole("button", { name: "Close" }));
     expect(parkCard.getByText("Saving your vote…")).toBeTruthy();
+    expect(
+      screen.getByRole("region", { name: SAMPLE_POLL.prompt }),
+    ).toBeTruthy();
     expect(
       screen.queryByRole("region", { name: secondPoll.prompt }),
     ).toBeNull();

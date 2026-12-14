@@ -1259,7 +1259,7 @@ export function App() {
           </div>
         )}
 
-        <fieldset disabled={savingVote} style={{ display: "contents" }}>
+        <fieldset disabled={savingVote} className="fieldset-contents">
           {polls.map((poll) => {
             const answer = answers.get(poll.id);
             if (!answer || poll.id === activePollId) return null;
@@ -1300,7 +1300,7 @@ export function App() {
             />
             {article && <ArticleCard key={article.id} article={article} />}
             {hasVoted && nextPoll && pathReady && (
-              <fieldset disabled={savingVote} style={{ display: "contents" }}>
+              <fieldset disabled={savingVote} className="fieldset-contents">
                 <NextPollCard
                   title={nextPoll.title}
                   position={polls.indexOf(nextPoll) + 1}
