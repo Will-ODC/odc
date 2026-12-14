@@ -229,6 +229,29 @@ describe("Choose a password", () => {
     expect(location.search).toBe("");
   });
 
+  it("saves a password and returns to Account after redeeming an Account reset link", async () => {
+    rememberReturn({ kind: "account" }, localStorage);
+    const savePassword = vi.fn(async () => {});
+    visit("/sign-in?token=reset&then=password", {
+      checkLink: async () => me.email,
+      redeem: async () => me,
+      savePassword,
+    });
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: "Continue as " + me.email }),
+    );
+    await heading("Choose a password");
+    expect(location.pathname + location.search).toBe(
+      "/choose-password?next=account",
+    );
+    await user.type(await screen.findByLabelText("New password"), password);
+    await user.click(button("Save password"));
+    await heading("Account");
+    expect(location.pathname + location.search).toBe("/account");
+    expect(savePassword).toHaveBeenCalledExactlyOnceWith(password);
+  });
+
   it("skips Choose for an owner and allows dismissing the notice", async () => {
     visit("/sign-in?token=reset&then=password", {
       checkLink: async () => me.email,
@@ -435,7 +458,9 @@ describe("Account password row", () => {
           check = resolve;
         }),
     });
-    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(
+      screen.getByText("Loading…").closest(".viewstate--compact"),
+    ).not.toBeNull();
     expect(
       screen.getByText(
         "Manage how you sign in to Pulse. Your email address is never shown on polls or profiles.",
@@ -478,7 +503,9 @@ describe("Account password row", () => {
         return me;
       },
     });
-    await screen.findByText(network);
+    expect(
+      (await screen.findByText(network)).closest(".viewstate--compact"),
+    ).not.toBeNull();
     works = true;
     await userEvent.click(button("Try again"));
     await screen.findByText("Not set. You sign in with emailed links.");
@@ -505,6 +532,10 @@ describe("Account password row", () => {
     await user.keyboard(password + "{Enter}");
     expect(savePassword).toHaveBeenCalledExactlyOnceWith(password);
     await screen.findByRole("button", { name: "Change password" });
+    const accountView = within(screen.getByRole("main"));
+    const status = accountView.getByRole("status");
+    expect(status.textContent).toBe("Password saved.");
+    expect(status.classList.contains("account__panel-note")).toBe(true);
     await user.click(button("Remove password"));
     expect(removePassword).not.toHaveBeenCalled();
     const group = screen.getByRole("group", { name: "Remove password" });
@@ -512,7 +543,8 @@ describe("Account password row", () => {
       document.activeElement,
     );
     await user.keyboard("{Enter}");
-    await screen.findByText("Password removed.");
+    expect(await accountView.findByText("Password removed.")).toBe(status);
+    expect(status.classList.contains("account__panel-note")).toBe(true);
     expect(removePassword).toHaveBeenCalledTimes(1);
     expect(button("Set a password")).toBeTruthy();
   });
@@ -575,7 +607,40 @@ describe("Account password row", () => {
     expect(savePassword).not.toHaveBeenCalled();
   });
 
-  it("reauthenticates removal by email and returns to Account for a new confirmation", async () => {
+  it("lets keyboard users cancel inline reauthentication and restores focus", async () => {
+    const removePassword = vi.fn().mockRejectedValue(reauth);
+    visit("/account", {
+      me: async () => ({ ...me, hasPassword: true }),
+      removePassword,
+    });
+    const user = userEvent.setup();
+    const remove = await screen.findByRole("button", {
+      name: "Remove password",
+    });
+    remove.focus();
+    await user.keyboard("{Enter}{Enter}");
+    const again = await screen.findByRole("button", { name: "Sign in again" });
+    expect(again.classList.contains("btn--primary")).toBe(true);
+    expect(again.classList.contains("btn--small")).toBe(true);
+    expect(again).toBe(document.activeElement);
+    const note = screen.getByText(reauth.message);
+    expect(again.getAttribute("aria-describedby")).toBe(note.id);
+    expect(note.id).not.toBe("");
+    const cancel = button("Cancel");
+    expect(cancel.classList.contains("btn--quiet")).toBe(true);
+    expect(cancel.classList.contains("btn--touch")).toBe(true);
+    await user.tab();
+    expect(cancel).toBe(document.activeElement);
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(button("Change password")).toBe(document.activeElement),
+    );
+    expect(screen.queryByText(reauth.message)).toBeNull();
+    expect(location.pathname).toBe("/account");
+    expect(removePassword).toHaveBeenCalledTimes(1);
+  });
+
+  it("reauthenticates removal by email and returns to Account after Not now", async () => {
     const removePassword = vi.fn().mockRejectedValue(reauth);
     visit("/account", {
       me: async () => ({ ...me, hasPassword: true }),
@@ -610,7 +675,14 @@ describe("Account password row", () => {
     await user.click(
       await screen.findByRole("button", { name: "Continue as " + me.email }),
     );
+    await heading("Choose a password");
+    expect(location.pathname + location.search).toBe(
+      "/choose-password?next=account",
+    );
+    await screen.findByLabelText("New password");
+    await user.click(button("Not now"));
     await heading("Account");
+    expect(location.pathname + location.search).toBe("/account");
     await screen.findByRole("button", { name: "Remove password" });
     expect(screen.queryByRole("group", { name: "Remove password" })).toBeNull();
     expect(removePassword).toHaveBeenCalledTimes(1);

@@ -19,11 +19,12 @@ const phoneRules = (css: string) => {
   throw new Error("unclosed phone media block");
 };
 
-it("gives only the boxed buttons a full-height touch target on a phone", () => {
+it("gives boxed buttons and opted-in quiet buttons full-height phone targets", () => {
   const phone = phoneRules(read("../src/components/Button.css"));
   expect(phone).toMatch(
-    /\.btn--primary,\s*\.btn--secondary \{[^}]*min-height: var\(--touch\);/,
+    /\.btn--touch,\s*\.btn--primary,\s*\.btn--secondary \{[^}]*min-height: var\(--touch\);/,
   );
+  expect(phone).toMatch(/\.btn--touch \{[^}]*min-inline-size: var\(--touch\);/);
   // A quiet button sits inside a sentence ("… Change") and must stay inline.
   expect(phone).not.toMatch(/(^|[\s,{])\.btn\s*[,{]/);
   expect(phone).not.toContain(".btn--quiet");

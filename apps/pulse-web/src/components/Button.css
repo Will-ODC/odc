@@ -62,16 +62,21 @@
   color: var(--muted);
 }
 /*
- * Phone: full-height touch targets for the boxed variants only. A quiet button
- * sits inline in a sentence ("… Change"), so it keeps its text height.
+ * Boxed buttons and standalone quiet actions get full-height phone targets.
+ * Quiet buttons inside sentences keep their text height.
  */
 @media (max-width: 699px) {
+  .btn--touch,
   .btn--primary,
   .btn--secondary {
     display: flex;
     align-items: center;
     justify-content: center;
     min-height: var(--touch);
+  }
+
+  .btn--touch {
+    min-inline-size: var(--touch);
   }
 }
 

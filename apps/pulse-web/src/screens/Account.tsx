@@ -89,11 +89,7 @@ export function Account({
           Manage how you sign in to Pulse. Your email address is never shown on
           polls or profiles.
         </p>
-        <ViewState
-          data={data}
-          variant={data.status === "empty" ? "compact" : "default"}
-          onRetry={() => void retry()}
-        >
+        <ViewState data={data} variant="compact" onRetry={() => void retry()}>
           {(me) => (
             <div className="account__list">
               <section className="account__row">
@@ -228,7 +224,11 @@ function PasswordRow({
       </div>
       {state.status === "reauth" ? (
         <div className="account__panel">
-          <PasswordReauth onSignIn={onSignIn} onCancel={close} />
+          <PasswordReauth
+            variant="compact"
+            onSignIn={onSignIn}
+            onCancel={close}
+          />
         </div>
       ) : (
         <>
@@ -317,7 +317,10 @@ function PasswordRow({
           )}
         </>
       )}
-      <div role="status" className={message ? undefined : "visually-hidden"}>
+      <div
+        role="status"
+        className={message ? "account__panel-note" : "visually-hidden"}
+      >
         {message}
       </div>
     </section>

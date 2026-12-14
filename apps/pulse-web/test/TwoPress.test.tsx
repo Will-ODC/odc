@@ -34,7 +34,7 @@ it("uses the shared small and quiet buttons and restores focus when cancelled", 
   const cancel = group.getByRole("button", { name: "Cancel" });
   expect(document.activeElement).toBe(cancel);
   expect(cancel.classList.contains("btn--quiet")).toBe(true);
-  expect(cancel.classList.contains("two-press__cancel")).toBe(true);
+  expect(cancel.classList.contains("btn--touch")).toBe(true);
   await user.keyboard("{Enter}");
   expect(onConfirm).not.toHaveBeenCalled();
   expect(onCancel).toHaveBeenCalledTimes(1);

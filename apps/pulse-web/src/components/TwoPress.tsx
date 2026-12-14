@@ -120,7 +120,7 @@ export function TwoPress({
         type="button"
         className={
           variant === "secondary"
-            ? `${buttonClasses("quiet")} two-press__cancel`
+            ? `${buttonClasses("quiet")} btn--touch`
             : `two-press__action two-press__action--${variant === "primary" ? "secondary" : "link"}`
         }
         disabled={sending}

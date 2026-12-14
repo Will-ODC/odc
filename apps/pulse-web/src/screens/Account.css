@@ -72,10 +72,6 @@
   background: var(--hover);
 }
 
-.account__panel .signin__form {
-  margin: 0;
-}
-
 .account__row .two-press--secondary {
   width: 100%;
   box-sizing: border-box;

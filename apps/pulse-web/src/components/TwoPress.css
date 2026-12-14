@@ -98,12 +98,3 @@
 .two-press__action--primary[aria-disabled="true"]:focus-visible {
   opacity: 1;
 }
-
-@media (width < 700px) {
-  .two-press__cancel {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: var(--touch);
-  }
-}

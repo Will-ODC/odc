@@ -120,7 +120,7 @@ export function App({
         ? notice
           ? to.destination
           : to
-        : thenPassword && !notice && to?.kind !== "account"
+        : thenPassword && !notice
           ? choosePassword(to ?? undefined)
           : to;
     const next = destination ?? { kind: "conversation", pollId: LANDS_ON };
