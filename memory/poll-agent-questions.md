@@ -54,12 +54,6 @@ words, simple, concise, and immediately understandable.
   - Dark mode default
   - _Active MVP default:_ Match device + manual toggle
 
-- **Q-046** (`left-nav-contents`) — What links should go in the future desktop left navigation bar?
-  - `(Recommended)` Home, Browse polls, Create, Account
-  - Home and Browse polls only
-  - Skip left nav bar entirely
-  - _Active MVP default:_ No left nav bar yet
-
 ### Agent Behaviour & Categorization
 
 - **Q-008** (`unclear-response`) — What if a user's answer doesn't clearly match any option?
@@ -148,12 +142,6 @@ words, simple, concise, and immediately understandable.
   - Hide trending until you vote
   - _Active MVP default:_ Show rank only, hide counts
 
-- **Q-047** (`poll-form-fields`) — What fields should the simple poll creation form include?
-  - `(Recommended)` Title, question, options, voting method
-  - Question and options only (pick-one)
-  - Add category and reference links too
-  - _Active MVP default:_ Not built yet
-
 ### Privacy, Identity & Cost Guardrails
 
 - **Q-015** (`transcript-retention`) — What happens to the chat transcript after a vote is cast?
@@ -186,12 +174,6 @@ words, simple, concise, and immediately understandable.
   - Both turn and dollar caps
   - _Active MVP default:_ Turn cap + daily session limit
 
-- **Q-045** (`sign-in-architecture`) — Should Poll Agent share Pulse's sign-in system or use its own lightweight sign-in?
-  - `(Recommended)` Reuse Pulse sign-in (email + Google)
-  - Separate lightweight Poll Agent sign-in
-  - Decide after Pulse password audit
-  - _Active MVP default:_ Anonymous cookie until sign-in is wired
-
 ---
 
 ## Decided
@@ -214,3 +196,6 @@ words, simple, concise, and immediately understandable.
 - **Q-014** (`poll-creation`, 2026-12-13) — **Seeded demo polls + simple form** _(operator will manually supply seed polls when needed; keep creation simple)_
 - **Q-017** (`voter-identity-mvp`, 2026-12-13) — **Sign-in required** _(decided: voters will need to sign in. Open: whether to reuse Pulse's sign-in system — including Google sign-in and email confirmation — is tracked in `Q-045`)_
 - **Q-041** (`user-created-polls`, 2026-12-13) — **Any signed-in voter** _(open community poll creation once sign-in is wired)_
+- **Q-045** (`sign-in-architecture`, 2026-12-14) — **Reuse Pulse sign-in (email + Google)**
+- **Q-046** (`left-nav-contents`, 2026-12-14) — **Skip left nav bar for now** _(Home with all polls navigable from main column, Reddit-style; revisit "My polls" recommended feed later)_
+- **Q-047** (`poll-form-fields`, 2026-12-14) — **AI-streamlined poll creation instead of a form** _(automatic deduplication against recent polls and fun Workleap-style interactive format previews such as drag-and-drop rank)_
