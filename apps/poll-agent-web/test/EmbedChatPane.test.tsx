@@ -580,6 +580,36 @@ describe("EmbedChatPane & pollReferences", () => {
     await act(async () => confirmDelivery());
   });
 
+  it("retries a pending kickoff that rejects after returning to its poll", async () => {
+    vi.useFakeTimers();
+    let failDelivery!: (error: Error) => void;
+    const delivery = new Promise<void>((_resolve, reject) => {
+      failDelivery = reject;
+    });
+    const send = vi
+      .fn()
+      .mockReturnValueOnce(delivery)
+      .mockResolvedValue(undefined);
+    const sdk = installMockOnStep(false, send);
+    const { rerender } = render(pane(POLL_A));
+    await act(async () => {});
+    expect(sdk.embedMock).toHaveBeenCalledTimes(1);
+
+    act(() => sdk.emit("sessionOpened", { message_count: 0 }));
+    expect(send).toHaveBeenCalledTimes(1);
+
+    rerender(pane(POLL_B));
+    rerender(pane(POLL_A));
+    act(() => sdk.emit("sessionOpened", { message_count: 0 }));
+    expect(send).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      failDelivery(new Error("Delivery failed"));
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it.each([true, false])(
     "handles a kickoff settling after switching polls (delivered: %s)",
     async (delivered) => {

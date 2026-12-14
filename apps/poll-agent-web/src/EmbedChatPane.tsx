@@ -351,6 +351,10 @@ export function EmbedChatPane({
       sessionRef.current === session &&
       instanceRef.current === embedded &&
       key === sessionKeyFor(pollRef.current.id, firstVisitRef.current);
+    const isSameActiveKey = () =>
+      sessionRef.current?.key === key &&
+      instanceRef.current === embedded &&
+      key === sessionKeyFor(pollRef.current.id, firstVisitRef.current);
     if (
       !isCurrent() ||
       session.started ||
@@ -375,7 +379,7 @@ export function EmbedChatPane({
           embedded.sendMessage?.(message);
         }
       } catch (error) {
-        if (!isCurrent() || keysWithHistoryRef.current.has(key)) return;
+        if (!isSameActiveKey() || keysWithHistoryRef.current.has(key)) return;
         const unsupported =
           error === "unsupported" ||
           (error &&
@@ -392,7 +396,14 @@ export function EmbedChatPane({
         } else if (embedded.send && retry) {
           kickoffTimerRef.current = setTimeout(() => {
             kickoffTimerRef.current = null;
-            if (isCurrent()) void send(false);
+            if (
+              isSameActiveKey() &&
+              !keysWithHistoryRef.current.has(key) &&
+              !inFlightKickoffKeysRef.current.has(key)
+            ) {
+              if (sessionRef.current) sessionRef.current.started = true;
+              void send(false);
+            }
           }, 1000);
         }
       } finally {
