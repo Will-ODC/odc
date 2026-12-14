@@ -212,5 +212,5 @@ words, simple, concise, and immediately understandable.
 - **Q-039** (`landing-view`, 2026-12-10) — **Signed-out visitors: the AI agent introduces ODC, explains how it works, and suggests an action (likely trending votes)** _(operator's own answer, not one of the listed options)_
 - **Q-042** (`storage-backend`, 2026-12-13) — **Postgres database** _(durable storage matching Pulse; PR `#876` extracted `PollStore` to prepare; keep data model minimal: Polls, Votes, Comments + voter identity)_
 - **Q-014** (`poll-creation`, 2026-12-13) — **Seeded demo polls + simple form** _(operator will manually supply seed polls when needed; keep creation simple)_
-- **Q-017** (`voter-identity-mvp`, 2026-12-13) — **Sign-in required** _(will need sign-in; whether to reuse Pulse's sign-in is open — tracked in `Q-045` — along with Google sign-in and email confirmation like Pulse)_
+- **Q-017** (`voter-identity-mvp`, 2026-12-13) — **Sign-in required** _(decided: voters will need to sign in. Open: whether to reuse Pulse's sign-in system — including Google sign-in and email confirmation — is tracked in `Q-045`)_
 - **Q-041** (`user-created-polls`, 2026-12-13) — **Any signed-in voter** _(open community poll creation once sign-in is wired)_

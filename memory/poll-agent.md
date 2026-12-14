@@ -56,7 +56,7 @@ updates) still applies in full.
 ## Pending code follow-ups & operator notes (2026-12-13)
 
 - **Open follow-ups & operator notes:**
-  - Verify live LL-Lamb `carbon` layout & 48 px cropped top-bar Tab focus in the demo.
+  - Fix live LL-Lamb `<iframe>` sizing inside `#ai-drawer` (currently fills ~half the drawer instead of 100% × 100%), and verify 48 px cropped top-bar Tab focus in the live demo.
   - Minor doc nit: note 502 `Set-Cookie` behavior on `POST /api/embed/token` in `apps/poll-agent/API.md`.
   - `~/.poll-agent.env` is saved locally and auto-loaded by `dev-stack.sh` for live LL-Lamb runs.
   - `#860` flat-stream comments mockup draft is awaiting operator approval.
