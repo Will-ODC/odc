@@ -15,7 +15,7 @@ updates) still applies in full.
   - API: `http://127.0.0.1:8081`
   - Web UI: `http://127.0.0.1:5174/`
 - **CLI paths on macOS non-login zsh:** `PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"` (`gh` is at `/opt/homebrew/bin/gh`, logged in as `Will-ODC`; `pnpm`/`node` at `/usr/local/bin`).
-- **Design backlog:** [`memory/poll-agent-questions.md`](./poll-agent-questions.md) — **29 open**, **18 decided** (`Q-001`–`Q-005`, `Q-007`, `Q-009`, `Q-010`, `Q-012`, `Q-014`, `Q-017`, `Q-021`, `Q-022`, `Q-026`, `Q-028`, `Q-039`, `Q-041`, `Q-042`).
+- **Design backlog:** [`memory/poll-agent-questions.md`](./poll-agent-questions.md) — **26 open**, **21 decided** (`Q-001`–`Q-005`, `Q-007`, `Q-009`, `Q-010`, `Q-012`, `Q-014`, `Q-017`, `Q-021`, `Q-022`, `Q-026`, `Q-028`, `Q-039`, `Q-041`, `Q-042`, `Q-045`, `Q-046`, `Q-047`).
 
 ## Live LL-Lamb Env Vars (server-side only, never exposed to browsers)
 
@@ -27,7 +27,7 @@ updates) still applies in full.
 - `ON_STEP_CHILD_ALLOWANCE` — initial child allowance in USD for Bridge embed accounts (default `1.0`).
 - Without `ON_STEP_API_KEY`, the server runs `$0` deterministic `MockLlmAdapter` and built-in chat seamlessly.
 
-## Branch & PR Status (as of 2026-12-13)
+## Branch & PR Status (as of 2026-12-14)
 
 - **Landed on `master` (all independently reviewed & 6/6 CI green):**
   - **PR #792–#799** (`poll-agent PR 1–3c`): Workstream scaffold, domain/store, Fastify HTTP API, Mock/OpenAI/LL-Lamb adapters, Embed Bridge token service, media proxy, dynamic options, vote switching, Home page, and Vitest suite.
@@ -52,14 +52,19 @@ updates) still applies in full.
   - **PR #868** (`1870d2d`, `#839`/`#833`): Added xtrace-safe `~/.poll-agent.env` auto-load in `dev-stack.sh`, server-side Bridge token force-refresh (`POST /api/embed/token?refresh=1|true`) with Origin-first check, decoupled HMAC-SHA256 `poll_embed_session` cookie (`POLL_AGENT_COOKIE_SECRET` / `ON_STEP_API_KEY` derived, 5 attempts / 5 min per-voter quota, `Set-Cookie`-before-mint child reuse on 502), client-side 2-retry `onAuthError` cap with manual `Retry` + `Q-021` alert + `403` restart fallback, and removal of the duplicate `Comments` button from `.path-header` (55 backend, 66 web tests).
   - **PR #876** (`7df9a89`): Extracted `PollStore` interface, `http-auth.ts` helpers, and pluggable comment rankers (64 backend tests; Claude `odc-reviewer` APPROVE WITH NITS).
   - **PR #875** (`74b3d4b`, `#833`): Concise 2–3 sentence AI opening with `Q-039` guidance, direct folded-row vote editing with navigation lock & saved-ballot recovery check, IPv4 Vite proxy & GET retry (74 web tests; Claude `odc-reviewer` + Antigravity `odc-ui-reviewer` APPROVE WITH NITS).
+  - **PR #879** (`b5e3a6d`, `#839`/`#833`): Forced 100% × 100% LL-Lamb iframe + SDK wrapper sizing inside `#ai-drawer`, saving-lock disabled visual states, `.fieldset-contents`, and Community feed navigation-lock test (76 web tests).
+  - **PR #880** (`e14ad45`, `#860`/`#839`): Flat feed polish (removed All/Polls/Comments/Articles filter buttons, removed `Goal:` framing banner and `(screened for abuse/harm before posting)` warning), wrapped `.comment-meta` so upvote buttons stay inside `.comment-item`, pinned `.comment-form` at the bottom of the Comments drawer, and fixed `EmbedChatPane` kickoff regression when `sessionOpened` returns `created: false` without message count (78 web tests).
 
-## Pending code follow-ups & operator notes (2026-12-13)
+## Pending code follow-ups & operator notes (2026-12-14)
 
 - **Open follow-ups & operator notes:**
-  - Fix live LL-Lamb `<iframe>` sizing inside `#ai-drawer` (currently fills ~half the drawer instead of 100% × 100%), and verify 48 px cropped top-bar Tab focus in the live demo.
+  - Verify 48 px cropped top-bar Tab focus in the live demo.
   - Minor doc nit: note 502 `Set-Cookie` behavior on `POST /api/embed/token` in `apps/poll-agent/API.md`.
   - `~/.poll-agent.env` is saved locally and auto-loaded by `dev-stack.sh` for live LL-Lamb runs.
   - `#860` flat-stream comments mockup draft is awaiting operator approval.
+  - Observed upstream LL-Lamb iframe conflict when stale cookies exist: `Token exchange failed: Your sign-in changed before the request finished`.
+- **2026-12-14 `/poll` decisions (`memory/poll-agent-questions.md` → Decided):**
+  - `Q-045` (reuse Pulse sign-in, email + Google), `Q-046` (skip left nav bar for now; Home with all polls navigable from main column, Reddit-style; revisit "My polls" recommended feed later), `Q-047` (AI-streamlined poll creation instead of a form, with automatic deduplication against recent polls and fun Workleap-style interactive format previews such as drag-and-drop rank).
 - **2026-12-13 `/poll` decisions (`memory/poll-agent-questions.md` → Decided):**
   - `Q-042` (Postgres database, minimal model: Polls, Votes, Comments + voter identity), `Q-014` (seeded demo polls + simple creation form), `Q-017` (sign-in required; Pulse reuse vs lightweight tracked in `Q-045`), `Q-041` (any signed-in voter can create polls).
 - **2026-12-10 `/poll` decisions (`memory/poll-agent-questions.md` → Decided):**
@@ -71,4 +76,4 @@ updates) still applies in full.
 1. Live demo on `http://127.0.0.1:5174/` (API `8081`) — runs in `mock-llm` out of the box or with `ON_STEP_API_KEY` for live LL-Lamb.
 2. Mockup (`odc-design`) for desktop feed column width + `#860` comments/community feed as a flat stream (Twitter/Reddit/Facebook style, LL-Lamb styling first), plus a future **left navigation bar** (contents not yet decided by operator) in the backlog for desktop layout coordination — operator approves before build.
 3. Ticket hygiene: rewrite `#833`, `#834`, `#837`–`#840`; close `#836` and `#841` if covered by `#858`/`#859` + `docs/mockups/poll-agent-path.html`.
-4. Run `/poll` on the 29 open questions in `memory/poll-agent-questions.md` (`Q-045` sign-in architecture, `Q-046` left nav contents, `Q-047` poll form fields, pruning 5 superseded questions).
+4. Run `/poll` on the 26 open questions remaining in `memory/poll-agent-questions.md` (including pruning the 5 superseded questions).
