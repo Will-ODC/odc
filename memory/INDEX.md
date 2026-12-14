@@ -41,7 +41,7 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   #777, #781, #767, #790, #810); next 7 web (must land before production
   switch-on), 8 audit. Off in production (`PULSE_PASSWORD_SIGN_IN` unset).
   ADR-0051 step 2 merged (#757). Backend refactor: #852, #856, #871
-  (public ballot pairing, migration 023) merged; next shared PostgreSQL
+  (public ballot pairing, migration 023; rollout pending) merged; next shared PostgreSQL
   store setup.
   Anonymous or public-vote polls: ADR-0048 steps 1-4a merged, 4b waits on 4a
   being live. A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
