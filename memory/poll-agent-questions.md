@@ -54,6 +54,12 @@ words, simple, concise, and immediately understandable.
   - Dark mode default
   - _Active MVP default:_ Match device + manual toggle
 
+- **Q-046** (`left-nav-contents`) — What links should go in the future desktop left navigation bar?
+  - `(Recommended)` Home, Browse polls, Create, Account
+  - Home and Browse polls only
+  - Skip left nav bar entirely
+  - _Active MVP default:_ No left nav bar yet
+
 ### Agent Behaviour & Categorization
 
 - **Q-008** (`unclear-response`) — What if a user's answer doesn't clearly match any option?
@@ -118,12 +124,6 @@ words, simple, concise, and immediately understandable.
   - Support both from start
   - _Active MVP default:_ One poll per chat first
 
-- **Q-014** (`poll-creation`) — How should new polls be created for the demo?
-  - `(Recommended)` Seeded demo polls + simple form
-  - Seeded demo polls only
-  - Upload a poll file
-  - _Active MVP default:_ Seeded demo polls only (for MVP)
-
 - **Q-035** (`new-option-limit`) — Should there be a cap on how many options a poll can add?
   - `(Recommended)` No cap, sort by trending
   - Cap at 20 options
@@ -148,11 +148,11 @@ words, simple, concise, and immediately understandable.
   - Hide trending until you vote
   - _Active MVP default:_ Show rank only, hide counts
 
-- **Q-041** (`user-created-polls`) — Who should be able to create new polls?
-  - `(Recommended)` Admins only for now
-  - Any signed-in voter
-  - Anyone in the demo
-  - _Active MVP default:_ Admins only for now
+- **Q-047** (`poll-form-fields`) — What fields should the simple poll creation form include?
+  - `(Recommended)` Title, question, options, voting method
+  - Question and options only (pick-one)
+  - Add category and reference links too
+  - _Active MVP default:_ Not built yet
 
 ### Privacy, Identity & Cost Guardrails
 
@@ -168,12 +168,6 @@ words, simple, concise, and immediately understandable.
   - 10 messages
   - _Active MVP default:_ 6 messages
 
-- **Q-017** (`voter-identity-mvp`) — How should voters be identified in the local demo?
-  - `(Recommended)` Anonymous browser session cookie
-  - Simple display name prompt
-  - Email sign-in
-  - _Active MVP default:_ Anonymous browser session cookie
-
 - **Q-018** (`default-llm-provider`) — Which real LLM provider should we wire first for live testing?
   - `(Recommended)` OpenAI-compatible API (works with many)
   - Gemini API directly
@@ -186,17 +180,17 @@ words, simple, concise, and immediately understandable.
   - Category counts only
   - _Active MVP default:_ Short AI-paraphrased themes
 
-- **Q-042** (`storage-backend`) — How should polls and votes be stored next?
-  - `(Recommended)` Postgres database
-  - Keep in-memory for demo
-  - Local SQLite file
-  - _Active MVP default:_ Keep in-memory for demo
-
 - **Q-043** (`per-voter-spend-cap`) — How should we cap AI spend per voter?
   - `(Recommended)` Turn cap + daily session limit
   - LL-Lamb child dollar cap
   - Both turn and dollar caps
   - _Active MVP default:_ Turn cap + daily session limit
+
+- **Q-045** (`sign-in-architecture`) — Should Poll Agent share Pulse's sign-in system or use its own lightweight sign-in?
+  - `(Recommended)` Reuse Pulse sign-in (email + Google)
+  - Separate lightweight Poll Agent sign-in
+  - Decide after Pulse password audit
+  - _Active MVP default:_ Anonymous cookie until sign-in is wired
 
 ---
 
@@ -216,3 +210,7 @@ words, simple, concise, and immediately understandable.
 - **Q-009** (`other-bucket`, 2026-12-10) — **Yes, always available**
 - **Q-010** (`off-topic-handling`, 2026-12-10) — **Politely redirect back to the poll**
 - **Q-039** (`landing-view`, 2026-12-10) — **Signed-out visitors: the AI agent introduces ODC, explains how it works, and suggests an action (likely trending votes)** _(operator's own answer, not one of the listed options)_
+- **Q-042** (`storage-backend`, 2026-12-13) — **Postgres database** _(durable storage matching Pulse; PR `#876` extracted `PollStore` to prepare; keep data model minimal: Polls, Votes, Comments + voter identity)_
+- **Q-014** (`poll-creation`, 2026-12-13) — **Seeded demo polls + simple form** _(operator will manually supply seed polls when needed; keep creation simple)_
+- **Q-017** (`voter-identity-mvp`, 2026-12-13) — **Sign-in required** _(will need sign-in; whether to reuse Pulse's sign-in is open — tracked in `Q-045` — along with Google sign-in and email confirmation like Pulse)_
+- **Q-041** (`user-created-polls`, 2026-12-13) — **Any signed-in voter** _(open community poll creation once sign-in is wired)_
