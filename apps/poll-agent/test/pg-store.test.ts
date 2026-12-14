@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { describe, it } from "node:test";
+import pg from "pg";
 import {
   buildServer,
   InMemoryPollStore,
@@ -29,10 +31,33 @@ class FakePool implements PgPoolLike {
   failRollback = false;
 
   async connect(): Promise<PgClientLike> {
+    let snapshot: ReturnType<FakePool["snapshot"]> | undefined;
+    const restore = () => Object.assign(this, snapshot);
     return {
-      query: (text, values) => this.query(text, values),
-      release: (destroy) => void this.released.push(Boolean(destroy)),
+      query: async (text, values) => {
+        const result = await this.query(text, values);
+        if (text === "BEGIN") snapshot = this.snapshot();
+        if (text === "ROLLBACK") restore();
+        if (text === "COMMIT" || text === "ROLLBACK") snapshot = undefined;
+        return result;
+      },
+      release: (destroy) => {
+        if (destroy) restore();
+        this.released.push(Boolean(destroy));
+      },
     };
+  }
+
+  private snapshot() {
+    const { polls, options, votes, comments, endorsements, schemaRuns } = this;
+    return structuredClone({
+      polls,
+      options,
+      votes,
+      comments,
+      endorsements,
+      schemaRuns,
+    });
   }
 
   async end(): Promise<void> {
@@ -61,7 +86,8 @@ class FakePool implements PgPoolLike {
 
   private run(sql: string, v: unknown[]): Row[] {
     const [a, b, c, d, e, f, g, h] = v;
-    if (/^(BEGIN|COMMIT|ROLLBACK)$|pg_advisory_xact_lock/.test(sql)) return [];
+    if (/^(BEGIN\b|COMMIT$|ROLLBACK$)|pg_advisory_xact_lock/.test(sql))
+      return [];
     if (sql.startsWith("CREATE TABLE IF NOT EXISTS poll_agent_polls")) {
       this.schemaRuns += 1;
       return [];
@@ -251,10 +277,16 @@ describe("PgPollStore", () => {
       { optionId: "lighting", value: 1 },
     ]);
     assert.equal(await store.getVoterBallot("park-upgrade", "voter-3"), null);
+    const beforeReads = pool.log.length;
     const results = await store.getResults("park-upgrade");
     assert.equal(results?.totalVotes, 2);
     const trending = await store.getTrendingThemes("park-upgrade");
     assert.equal(trending?.themes[0]?.optionId, "lighting");
+    const begin = "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY";
+    const commands = pool.log
+      .slice(beforeReads)
+      .filter((sql) => !sql.startsWith("SELECT"));
+    assert.deepEqual(commands, [begin, "COMMIT", begin, "COMMIT"]);
     assert.equal(await store.getResults("nope"), undefined);
   });
 
@@ -318,16 +350,19 @@ describe("PgPollStore", () => {
     );
   });
 
-  it("rolls back and rethrows the original error when a transaction fails", async () => {
+  it("undoes an endorsement insert and rethrows when the count update fails", async () => {
     const pool = new FakePool();
     const store = await PgPollStore.open(pool);
-    pool.failOn = /^INSERT INTO poll_agent_options/;
+    pool.failOn = /^UPDATE poll_agent_comments/;
     await assert.rejects(
-      async () => store.addOption("park-upgrade", { label: "Splash pad" }),
-      /boom: INSERT INTO poll_agent_options/,
+      store.endorseComment("park-upgrade", "c-park-1", "v1"),
+      /boom: UPDATE/,
     );
     assert.equal(pool.log.at(-1), "ROLLBACK");
+    assert.match(pool.log.at(-3) ?? "", /^INSERT INTO poll_agent_comment/);
     assert.equal(pool.released.at(-1), false);
+    const endorsed = await store.getEndorsedCommentIds("park-upgrade", "v1");
+    assert.deepEqual(endorsed, []);
 
     // A rollback that itself fails keeps the original error and discards the connection.
     pool.failOn = /^DELETE FROM poll_agent_comment_endorsements/;
@@ -338,8 +373,10 @@ describe("PgPollStore", () => {
     );
     assert.equal(pool.released.at(-1), true);
 
+    pool.failRollback = false;
     pool.failOn = /FROM poll_agent_votes/;
     await assert.rejects(async () => store.getResults("park-upgrade"), /boom/);
+    assert.equal(pool.log.at(-1), "ROLLBACK");
     await store.close();
     assert.equal(pool.log.at(-1), "END");
   });
@@ -377,3 +414,42 @@ describe("PgPollStore", () => {
     }
   });
 });
+
+const testDatabaseUrl = process.env.POLL_AGENT_TEST_DATABASE_URL;
+it(
+  "seeds, upserts ballots and rolls back endorsements in PostgreSQL",
+  { skip: !testDatabaseUrl },
+  async () => {
+    const schema = `poll_agent_test_${randomUUID().replaceAll("-", "")}`;
+    const url = new URL(testDatabaseUrl!);
+    url.searchParams.set("options", `-c search_path=${schema}`);
+    const pool = new pg.Pool({ connectionString: url.toString() });
+    try {
+      await pool.query(`CREATE SCHEMA ${schema}`);
+      const store = await PgPollStore.open(pool);
+      assert.equal((await store.listPolls()).length, 6);
+      const session = await store.createSession("park-upgrade", "v1");
+      assert.ok(session);
+      await store.recordVote(session.id, "playground");
+      await store.recordVote(session.id, "lighting");
+      const reopened = await PgPollStore.open(pool);
+      assert.equal((await reopened.getResults("park-upgrade"))?.totalVotes, 1);
+      assert.deepEqual(await reopened.getVoterBallot("park-upgrade", "v1"), [
+        { optionId: "lighting", value: 1 },
+      ]);
+      await pool.query(
+        "ALTER TABLE poll_agent_comments ADD CHECK (endorsements < 0) NOT VALID",
+      );
+      await assert.rejects(
+        reopened.endorseComment("park-upgrade", "c-park-1", "v1"),
+        { code: "23514" },
+      );
+      const endorsed = await store.getEndorsedCommentIds("park-upgrade", "v1");
+      assert.deepEqual(endorsed, []);
+    } finally {
+      await pool
+        .query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`)
+        .finally(() => pool.end());
+    }
+  },
+);

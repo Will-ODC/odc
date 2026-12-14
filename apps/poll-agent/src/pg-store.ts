@@ -209,11 +209,12 @@ export class PgPollStore implements PollStore {
   /** One connection, BEGIN/COMMIT; ROLLBACK and rethrow the original error. */
   private async transaction<T>(
     work: (db: Queryable) => Promise<T>,
+    begin = "BEGIN",
   ): Promise<T> {
     const client = await this.pool.connect();
     let broken = false;
     try {
-      await client.query("BEGIN");
+      await client.query(begin);
       const result = await work(client);
       await client.query("COMMIT");
       return result;
@@ -271,12 +272,20 @@ export class PgPollStore implements PollStore {
     return toPoll(row, opts.rows.map(toOption));
   }
 
-  private async ballots(pollId: string): Promise<VotePair[][]> {
-    const { rows } = await this.pool.query(
-      "SELECT pairs FROM poll_agent_votes WHERE poll_id = $1 ORDER BY voter_id",
-      [pollId],
-    );
-    return rows.map((r) => r.pairs as VotePair[]);
+  private withPollBallots<T>(
+    pollId: string,
+    summarize: (poll: Poll, ballots: VotePair[][]) => T,
+  ): Promise<T | undefined> {
+    return this.transaction(async (db) => {
+      const poll = await this.loadPoll(db, pollId);
+      if (!poll) return undefined;
+      const { rows } = await db.query(
+        "SELECT pairs FROM poll_agent_votes WHERE poll_id = $1 ORDER BY voter_id",
+        [pollId],
+      );
+      const ballots = rows.map((r) => r.pairs as VotePair[]);
+      return summarize(poll, ballots);
+    }, "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
   }
 
   async listPolls(): Promise<Poll[]> {
@@ -323,13 +332,10 @@ export class PgPollStore implements PollStore {
     });
   }
 
-  async getTrendingThemes(
+  getTrendingThemes(
     pollId: string,
   ): Promise<{ totalVotes: number; themes: TrendingTheme[] } | undefined> {
-    const poll = await this.getPoll(pollId);
-    return poll
-      ? computeTrending(poll, await this.ballots(poll.id))
-      : undefined;
+    return this.withPollBallots(pollId, computeTrending);
   }
 
   async createSession(
@@ -482,8 +488,7 @@ export class PgPollStore implements PollStore {
     });
   }
 
-  async getResults(pollId: string): Promise<PollResults | undefined> {
-    const poll = await this.getPoll(pollId);
-    return poll ? computeResults(poll, await this.ballots(poll.id)) : undefined;
+  getResults(pollId: string): Promise<PollResults | undefined> {
+    return this.withPollBallots(pollId, computeResults);
   }
 }

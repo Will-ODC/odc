@@ -17,9 +17,11 @@ const host = process.env.POLL_AGENT_HOST?.trim() || "127.0.0.1";
 const databaseUrl = process.env.POLL_AGENT_DATABASE_URL?.trim();
 let store: PollStore | undefined;
 if (databaseUrl) {
-  store = await PgPollStore.open(
-    new pg.Pool({ connectionString: databaseUrl }),
-  );
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  pool.on("error", () => {
+    console.error("Poll Agent PostgreSQL pool lost an idle connection");
+  });
+  store = await PgPollStore.open(pool);
 }
 
 const app = buildServer(store ? { store } : {});
