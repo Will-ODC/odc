@@ -116,6 +116,8 @@ check "bash -c" 2 "$(merge "bash -c '$M 102 --squash'")"
 check "eval" 2 "$(merge "eval \"$M 102\"")"
 check "accepted form on two lines" 2 "$(merge "$M 101 $OK
 echo done")"
+check "apostrophe in double quotes before a merge" 2 "$(merge "echo \"Merging, don't stop\" && $M 102 --squash && echo 'ok'")"
+check "apostrophe before a quoted substitution" 2 "$(merge "echo \"it's time\"; out=\"\$($M 102 --squash)\"; echo 'done'")"
 # Fails closed when the regex cannot be read (no git, no skill file).
 mkdir -p "$tmp/empty"
 jq -n --arg c "$M 101" '{tool_name:"Bash", tool_input:{command:$c}}' |
@@ -198,6 +200,9 @@ check "redirect to /dev/null" 0 "$(iso "$(bash_in "$R/services/verifier" 'go bui
 check "absolute repo path into contracts" 0 "$(iso "$(bash_in "$R/services/verifier" "go run ./cmd/verifier $R/contracts/fixtures/v1.ndjson")")"
 check "tee to /tmp" 2 "$(iso "$(bash_in "$R/tools/verifier-ts" 'pnpm test | tee /tmp/out.txt')")"
 check "git pathspec magic" 2 "$(iso "$(bash_in "$R/services/verifier" "git log -p -- ':(top)'")")"
+check "git --no-pager log" 2 "$(iso "$(bash_in "$R/services/verifier" 'git --no-pager log -p')")"
+check "git -c show" 2 "$(iso "$(bash_in "$R/services/verifier" 'git -c core.pager=cat show HEAD~1')")"
+check "git --no-pager diff with own pathspec" 0 "$(iso "$(bash_in "$R/services/verifier" 'git --no-pager diff -- .')")"
 
 printf 'hooks.test.sh: %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

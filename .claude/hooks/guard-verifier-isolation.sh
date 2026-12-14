@@ -109,7 +109,9 @@ case "$tool" in
     # Git history is repository-wide whatever the cwd: it must carry a `--`
     # pathspec made only of allowed paths.
     # Each command in a chain is checked on its own.
-    history='(^|[[:space:]])git[[:space:]]+(log|show|diff|blame|grep|whatchanged|reflog|cat-file|ls-tree|archive|format-patch|stash[[:space:]]+show)([[:space:]]|$)'
+    # Global options may come before the subcommand (git --no-pager log,
+    # git -c k=v show).
+    history='(^|[[:space:]])git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(log|show|diff|blame|grep|whatchanged|reflog|cat-file|ls-tree|archive|format-patch|stash[[:space:]]+show)([[:space:]]|$)'
     relcwd=$(relpath "${cwd:-$root}")
     segments=$(printf '%s' "$cmd" | perl -pe 's/(&&|\|\||;|\|)/\n/g')
     while IFS= read -r seg; do

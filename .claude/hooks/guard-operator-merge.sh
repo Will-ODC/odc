@@ -57,8 +57,7 @@ printf '%s' "$cmd" | grep -Eq '(^|[^[:alnum:]_-])(eval|source|(ba|z|da|k)?sh[[:s
 # strings with no $( or backtick inside.
 bare=$(printf '%s' "$cmd" | perl -0777 -pe '
   s/(<<-?[ \t]*(["\x27])(\w+)\2[^\n]*\n)(?:.*?\n)??[ \t]*\3[ \t]*(?=\n|\z)/$1/gs;
-  s/\x27[^\x27]*\x27/Q/g;
-  s/"((?:\\.|[^"\\])*)"/ my $s = $1; ($s =~ m{\$\(|`}) ? "\"$s\"" : "Q" /ge;
+  s/(\x27[^\x27]*\x27)|"((?:\\.|[^"\\])*)"/ my ($q, $s) = ($1, $2); defined $q ? "Q" : ($s =~ m{\$\(|`} ? "\"$s\"" : "Q") /ge;
 ')
 
 # Any remaining mention, however it is wrapped, counts as a merge.
