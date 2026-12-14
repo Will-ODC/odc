@@ -1,6 +1,6 @@
 ---
 name: odc-orchestration
-description: How the orchestrator works for the operator in the ODC monorepo — which questions go to the operator and how they are asked, working toward a stated goal, wrapping up at 90% usage and handing off to Codex — and how to dispatch work — which model runs which task (about half to Codex, the rest to Opus or Sonnet, adjusted by usage), how to write a subagent brief that works, how to run agents in parallel without corrupting one working tree, and how to run lead sessions that each own one feature and run their own implementers. Use this skill whenever delegating, starting or acting as a lead, spawning a subagent, planning a multi-step task, choosing between Codex, Opus and Sonnet, or deciding whether to do something yourself.
+description: How the orchestrator works for the operator in the ODC monorepo — which questions go to the operator and how they are asked, working toward a stated goal, wrapping up at 90% usage and handing off to Codex — and how to dispatch work — which engine runs which task by its role (Claude for architecture, contracts, verifiers, required reviews and security; Codex for scoped implementation, tests and second reviews; Antigravity for orchestration in Antigravity, real-browser UI checks and design), balanced by usage, how to write a subagent brief that works, how to run agents in parallel without corrupting one working tree, and how to run lead sessions that each own one feature and run their own implementers. Use this skill whenever delegating, starting or acting as a lead, spawning a subagent, planning a multi-step task, choosing between Claude (Opus or Sonnet), Codex and Antigravity, or deciding whether to do something yourself.
 ---
 
 # ODC Orchestration
@@ -176,9 +176,17 @@ Codex process that did not write or orchestrate the change. To start one:
    verdict line must name that sha. For a verifier PR it also says: read
    nothing outside this worktree, and do not use git to read other paths.
 
+When Antigravity orchestrates, the same gate holds. It meets the
+`odc-reviewer` requirement with a fresh Claude run through `claude -p --model
+opus` (see "Dispatch by role"), set up like the Codex reviewer above, never
+with a Gemini subagent.
+
 A UI PR also needs the `odc-ui-reviewer` review, which checks the screens in
-a real browser with the Claude desktop browser tools. Codex has no equivalent
-here, so a UI PR waits for a Claude session to run that review. Any PR whose
+a real browser: a fresh Antigravity run with its built-in browser, or Claude
+with the desktop browser tools. Either way it is a context that did not write
+or orchestrate the change, follows `.claude/agents/odc-ui-reviewer.md`, and
+names the sha. Codex has no browser here, so under a Codex orchestrator a UI
+PR waits for an Antigravity or Claude session to run that review. Any PR whose
 reviews Codex cannot run stays open and is marked unreviewed in the hand-off
 for the next Claude session. Every report names the model and sha of each
 review. After a Codex merge, Codex walks the `odc-pipeline` merge checklist
@@ -231,8 +239,9 @@ so the brief also gives the text of the role it stands in for:
 running tests and guards, and second reviews. Lookups and inventory use the
 same command with `-s read-only`.
 
-Claude keeps orchestration decisions; the required fresh `odc-reviewer` and
-`odc-ui-reviewer` reviews while Claude orchestrates; anything in `contracts/`
+Claude keeps orchestration decisions; the required fresh `odc-reviewer`
+review while Claude orchestrates (the `odc-ui-reviewer` review goes to
+Antigravity or Claude, per "Merging"); anything in `contracts/`
 and every ADR, which stay with Opus `odc-architect`; the merge checklist in
 `odc-pipeline`, memory included, which stays with `odc-navigator`; and any
 step the Codex sandbox cannot do. After Codex finishes, the orchestrator runs
@@ -266,10 +275,13 @@ Other Codex routes and fallbacks:
 
 ### Use Antigravity as a third delegate
 
-Google Antigravity (the `agy` CLI) is a delegate beside Codex (operator,
-2026-12-06): consider it for any unit the table routes to Codex, and share
-delegated work between Codex and Antigravity by the usage each has left. Like
-Codex, it has seen nothing of this run, so it can also give a second review.
+Google Antigravity (the `agy` CLI, Gemini) is a delegate beside Codex
+(operator, 2026-12-06). Its role (operator, 2026-12-14; see "Dispatch by
+role") is orchestrating sessions opened in Antigravity, real-browser UI
+checks and the `odc-ui-reviewer` role, mockups (`odc-design`) and live-page
+diagnosis. It takes units the table routes to Codex only when Codex is low on
+usage. Like Codex, it has seen nothing of this run, so it can also give a
+second review.
 Its default model is Neon: pass `--model gemini-4-neon-high` unless the
 operator names another tier (`agy models` lists them).
 
@@ -290,9 +302,10 @@ Run it headless in its own worktree:
   the git guardrails and a `Title:` line. The orchestrator commits, pushes
   and runs anything the sandbox cannot.
 - The same exceptions as Codex apply: never `contracts/`, an ADR or either
-  verifier, and its reviews add to the required fresh `odc-reviewer` and
-  `odc-ui-reviewer` reviews; they never replace them. Post its verdicts on
-  the PR so they are recorded.
+  verifier. Its second reviews add to the required fresh `odc-reviewer`
+  review and never replace it; only a fresh run briefed with
+  `.claude/agents/odc-ui-reviewer.md` counts as the `odc-ui-reviewer` review
+  ("Merging"). Post its verdicts on the PR so they are recorded.
 
 ### Wrap up at 90% usage
 
@@ -394,11 +407,22 @@ orchestrator shifts the share toward whichever has usage left. When one runs
 out, the other carries the work. The operator may override the split for a
 session (for example "don't use Codex this session").
 
+A fourth instruction, verbatim (operator, 2026-12-14), which sets how work is
+chosen:
+
+> **"try to dispatch based on purpose, with each model having a general
+> purpose or role."**
+
+So the orchestrator first routes each unit to the engine whose role covers it
+(see "Dispatch by role"), then uses the usage balance above to move units
+that two roles share — simple fixes, tests, lookups, test runs — toward
+whichever engine has usage left.
+
 Where these conflict with the first instruction, the later ones win: Codex
 takes about half of delegated implementation and lookups, except the merge
 checklist, which stays with `odc-navigator`; `contracts/` work
 and ADRs, which stay with Opus `odc-architect`, and either verifier, which
-stays with `odc-verifier-builder`.
+stays with `odc-verifier-builder`. No role or usage shift moves those three.
 
 This skill is the single source of truth for what that means in practice. The
 root `CLAUDE.md` points here and carries no table of its own; `.claude/agents/*.md` carry
@@ -406,34 +430,77 @@ the same routing baked into each role's `model:` field. If any of the three
 disagree, **this file wins and the other two get fixed in the same PR.** On
 branches, PRs and merging, `odc-pipeline` is the source; this file follows it.
 
+## Dispatch by role
+
+Each engine has a role (operator, 2026-12-14). Send a unit to the engine whose
+role covers it; the routing table below gives the row-by-row detail.
+
+- **Claude** (Opus or Sonnet). Architecture, `contracts/` and ADRs
+  (`odc-architect`); either verifier (`odc-verifier-builder`, Opus, sparse
+  worktree); the required fresh-context pre-merge review (`odc-reviewer`);
+  phase-gate security audits (`odc-security-auditor`); security-sensitive or
+  ambiguous implementation (`odc-implementer`, Opus); merge mechanics and
+  memory (`odc-navigator`, Sonnet). When Claude orchestrates, these run as
+  native subagents. Any other orchestrator dispatches them with the Claude
+  Code CLI, from the unit's worktree:
+  `claude -p --model opus|sonnet --allowedTools "<tools>" -- "<brief>" < /dev/null`.
+  Each `claude -p` run is a fresh context. It loads `CLAUDE.md` but not a
+  role, so the brief names the `.claude/agents/<role>.md` file to follow.
+- **Codex** (`codex exec`, `codex review`). Scoped feature implementation,
+  backend and frontend; refactors; bug fixes; writing and running unit and
+  integration tests; independent second reviews (`codex review`). See "Use
+  Codex where it helps".
+- **Antigravity** (Gemini, `agy`). Orchestrating a session opened in
+  Antigravity; real-browser UI checks and the `odc-ui-reviewer` role with
+  its built-in Chromium browser; visual mockups (`odc-design`); quick
+  diagnosis of a live page. See "Use Antigravity as a third delegate".
+
+**When Antigravity orchestrates,** its built-in `invoke_subagent` runs
+Gemini, not Claude. Every Claude role above, the required `odc-reviewer`
+included, goes through `claude -p` so it actually runs on Claude and Claude's
+usage. A Gemini subagent standing in for a Claude role does not count.
+
+**Roles never move the isolated work.** Either verifier stays with Opus
+`odc-verifier-builder` in a sparse worktree, never Codex or Antigravity;
+`contracts/` and ADRs stay with Opus `odc-architect`. The fresh-context and
+"Merging" gates apply whichever engine runs a review.
+
+**When an engine hits its usage limit,** the other two carry its
+non-isolated work (implementation, fixes, tests, lookups, second reviews),
+and the orchestrator tells the operator. Either verifier, `contracts/` and
+ADRs wait for Claude rather than move; the required reviews and the merge
+checklist follow "Merging".
+
 ## Routing table
 
 The "~half" rows split about 50/50 between Codex and Claude, shifted by
-usage (operator, 2026-11-14; see "The standing instruction"). Wherever a row
-names Codex, Antigravity (`agy`, Neon) may take the unit instead (operator,
-2026-12-06; see "Use Antigravity as a third delegate").
+usage (operator, 2026-11-14; see "The standing instruction"). Antigravity
+(`agy`, Neon) takes the rows that name it by role, and a Codex row only when
+Codex is low on usage (see "Dispatch by role").
 
-| Work                                                           | Model                            | Agent                            |
-| -------------------------------------------------------------- | -------------------------------- | -------------------------------- |
-| Orchestrating a multi-agent task; deciding what to dispatch    | **Opus**                         | (you)                            |
-| Architecture, cross-service planning, phase planning           | **Opus**                         | `odc-architect`                  |
-| Drafting or editing anything in `contracts/`; writing an ADR   | **Opus**                         | `odc-architect`                  |
-| Complex implementation outside `contracts/` (service, feature) | **Codex** ~half / Opus           | `codex exec` / `odc-implementer` |
-| Building either verifier (contracts-only, fresh context)       | **Opus**                         | `odc-verifier-builder`           |
-| Pre-merge review (fresh context)                               | **Opus**                         | `odc-reviewer`                   |
-| Pre-merge review when Codex orchestrates ("Merging")           | **Codex**                        | fresh `codex exec`               |
-| UI and design review of a UI PR (fresh context)                | **Opus**                         | `odc-ui-reviewer`                |
-| Second, independent review of a UI or complex PR               | **Codex**                        | `codex review`                   |
-| Phase-gate security audit (fresh context)                      | **Opus**                         | `odc-security-auditor`           |
-| Resolving a contradiction between two documents                | **Opus**                         | (judgement — see below)          |
-| Exploration, inventory, "where does X live"                    | **Codex** ~half / Sonnet         | `codex exec` / `odc-navigator`   |
-| Verifying cited facts: does this path/commit/PR/line resolve?  | **Codex** ~half / Sonnet         | `codex exec` / `odc-navigator`   |
-| Renames, mechanical find-and-replace, formatting               | **Codex** ~half / Sonnet         | `codex exec` / `odc-navigator`   |
-| Writing tests for delegated implementation                     | **Codex** ~half / Opus or Sonnet | `codex exec` / `odc-implementer` |
-| Running tests or guards and reporting the output               | **Codex** ~half / Sonnet         | `codex exec` / `odc-navigator`   |
-| Simple implementation: a one-behaviour fix with a clear spec   | **Codex** ~half / Sonnet         | `codex exec` / `odc-navigator`   |
-| Merge mechanics and the merge checklist, memory included       | **Sonnet** (Claude orchestrator) | `odc-navigator`                  |
-| Taking over as orchestrator when Claude usage runs out         | **Codex**                        | (hand-off — see above)           |
+| Work                                                           | Model                                  | Agent                            |
+| -------------------------------------------------------------- | -------------------------------------- | -------------------------------- |
+| Orchestrating a multi-agent task; deciding what to dispatch    | **Opus** (Antigravity if opened there) | (you)                            |
+| Architecture, cross-service planning, phase planning           | **Opus**                               | `odc-architect`                  |
+| Drafting or editing anything in `contracts/`; writing an ADR   | **Opus**                               | `odc-architect`                  |
+| Security-sensitive or ambiguous implementation                 | **Opus**                               | `odc-implementer`                |
+| Complex implementation outside `contracts/` (service, feature) | **Codex** ~half / Opus                 | `codex exec` / `odc-implementer` |
+| Building either verifier (contracts-only, fresh context)       | **Opus**                               | `odc-verifier-builder`           |
+| Pre-merge review (fresh context)                               | **Opus**                               | `odc-reviewer`                   |
+| Pre-merge review when Codex orchestrates ("Merging")           | **Codex**                              | fresh `codex exec`               |
+| UI and design review of a UI PR (fresh context)                | **Antigravity** / Opus                 | `odc-ui-reviewer`                |
+| Visual mockups; quick diagnosis of a live page                 | **Antigravity** / Opus                 | `odc-design` / (browser)         |
+| Second, independent review of a UI or complex PR               | **Codex**                              | `codex review`                   |
+| Phase-gate security audit (fresh context)                      | **Opus**                               | `odc-security-auditor`           |
+| Resolving a contradiction between two documents                | **Opus**                               | (judgement — see below)          |
+| Exploration, inventory, "where does X live"                    | **Codex** ~half / Sonnet               | `codex exec` / `odc-navigator`   |
+| Verifying cited facts: does this path/commit/PR/line resolve?  | **Codex** ~half / Sonnet               | `codex exec` / `odc-navigator`   |
+| Renames, mechanical find-and-replace, formatting               | **Codex** ~half / Sonnet               | `codex exec` / `odc-navigator`   |
+| Writing tests for delegated implementation                     | **Codex** ~half / Opus or Sonnet       | `codex exec` / `odc-implementer` |
+| Running tests or guards and reporting the output               | **Codex** ~half / Sonnet               | `codex exec` / `odc-navigator`   |
+| Simple implementation: a one-behaviour fix with a clear spec   | **Codex** ~half / Sonnet               | `codex exec` / `odc-navigator`   |
+| Merge mechanics and the merge checklist, memory included       | **Sonnet** (Claude orchestrator)       | `odc-navigator`                  |
+| Taking over as orchestrator when Claude usage runs out         | **Codex**                              | (hand-off — see above)           |
 
 **The line between "simple" and "complex" implementation.** Codex takes
 about half of both, with one exception: `contracts/` work and ADRs never go
