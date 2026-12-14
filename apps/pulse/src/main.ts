@@ -1,31 +1,20 @@
-import { PostgresContributionsStore } from "./contributions/pg-store.js";
 import { logFault, textFaultLogger } from "./logging.js";
 import { pathToFileURL } from "node:url";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { ownerEmail } from "./authoring/owner.js";
-import { PostgresCreationStore } from "./authoring/pg-store.js";
 import { databaseUrl } from "./db/config.js";
 import { migrate } from "./db/migrate.js";
 import { createPool } from "./db/pool.js";
+import { createPostgresStores } from "./db/postgres-stores.js";
 import { createServer } from "./http/server.js";
 import { MIN_SESSION_SECRET_LENGTH, SessionSigner } from "./http/session.js";
 import { DomainAllowlist } from "./identity/allowlist.js";
 import { ClaimService } from "./identity/claim.js";
 import type { Mailer } from "./identity/mailer.js";
-import {
-  PostgresClaimStore,
-  PostgresDomainSource,
-  PostgresPasswordThrottleStore,
-  PostgresVoterStore,
-} from "./identity/pg-store.js";
 import { ResendMailer, resendConfig } from "./identity/resend-mailer.js";
-import { PostgresImageStore } from "./images/pg-store.js";
 import { ConfirmationKey } from "./voting/confirmation.js";
-import { PostgresVotingStore } from "./voting/pg-store.js";
 import { origin as mcpOrigin } from "./http/mcp/client.js";
-import { PostgresSuggestionStore } from "./voting/pg-suggestions.js";
-import { PostgresMemberProfileStore } from "./profiles/pg-store.js";
 
 /**
  * Serving pulse.
@@ -366,12 +355,21 @@ export async function buildServer(
     // the case it was built for.
     await migrate(pool, { clock });
 
-    const claimStore = new PostgresClaimStore(pool);
+    const creationOptions =
+      config.ownerEmail === undefined ? {} : { ownerEmail: config.ownerEmail };
+    const stores = createPostgresStores(pool, {
+      creation: creationOptions,
+      images: { clock },
+      profiles: { clock },
+      ...(config.passwordSignIn && { passwordThrottleSecret: config.secret }),
+    });
+    const { voters, votes, suggestions, images, contributions, profiles } =
+      stores;
     const claims = new ClaimService(
       {
-        membership: new DomainAllowlist(new PostgresDomainSource(pool)),
-        voters: new PostgresVoterStore(pool),
-        claims: claimStore,
+        membership: new DomainAllowlist(stores.domains),
+        voters,
+        claims: stores.claims,
         mailer: config.mailer,
         linkFor: (token) =>
           `${config.webOrigin}/sign-in?token=${encodeURIComponent(token)}`,
@@ -395,7 +393,6 @@ export async function buildServer(
 
     // Pending pictures nobody attached within 24 hours (ADR-0047), the same
     // best-effort pattern: also swept on each upload.
-    const images = new PostgresImageStore(pool, { clock });
     try {
       await images.sweepPending();
     } catch (error) {
@@ -406,30 +403,23 @@ export async function buildServer(
       );
     }
 
-    const creation = new PostgresCreationStore(
-      pool,
-      config.ownerEmail === undefined ? {} : { ownerEmail: config.ownerEmail },
-    );
+    const { creation, passwordThrottle } = stores;
     const app = await createServer({
       claims,
-      ...(config.ownerEmail === undefined
-        ? {}
-        : { ownerEmail: config.ownerEmail }),
-      ...(config.passwordSignIn && {
-        passwordSignIn: {
-          throttle: new PostgresPasswordThrottleStore(pool, config.secret),
-        },
+      ...creationOptions,
+      ...(passwordThrottle && {
+        passwordSignIn: { throttle: passwordThrottle },
       }),
       images,
-      voters: new PostgresVoterStore(pool),
-      votes: new PostgresVotingStore(pool),
-      suggestions: new PostgresSuggestionStore(pool),
+      voters,
+      votes,
+      suggestions,
       signer: new SessionSigner(config.secret),
       confirmationKey: new ConfirmationKey(config.confirmationKey),
-      contributions: new PostgresContributionsStore(pool),
+      contributions,
       creation,
       pollPictures: creation,
-      profiles: new PostgresMemberProfileStore(pool, { clock }),
+      profiles,
       // The only origin creation mutations are accepted from (ADR-0037):
       // trusted configuration, the same origin sign-in links point at.
       webOrigin: config.webOrigin,
