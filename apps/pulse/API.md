@@ -96,12 +96,12 @@ any other non-string rather than read as "no pick". It is the person's answer to
 (including `null`) is 400 `bad_request`. It is the "Forgot your password, or
 never set one?" fallback (ADR-0052 decision 8). With `PULSE_PASSWORD_SIGN_IN=on`
 the email says "Use this link to sign in and choose a password." and the server
-adds a non-secret `then=password` query parameter to the link. The current web
-client ignores the hint. ADR-0052 step 7 plans to use it to open "Choose a
-password" after the **Continue as** click, when the session is recent enough to
-set one. The link works on any device, lasts 15 minutes, is single use and
-counts toward the cap of three outstanding links. Nothing is stored for the hint and it grants
-nothing. For the owner's account, which cannot set a password, the email and
+adds a non-secret `then=password` query parameter to the link. The web client
+opens "Choose a password" after **Continue as** signs the person in. It skips
+that screen for the owner or when the switch is off. The link works on any
+device, lasts 15 minutes, is single use and counts toward the cap of three
+outstanding links. Nothing is stored for the hint and it grants nothing.
+For the owner's account, which cannot set a password, the email and
 link are the ordinary ones. With the switch off, `intent: "reset"` is accepted
 and sends the ordinary link and wording.
 
@@ -491,10 +491,10 @@ Checks run in this order, and nothing before the last one hashes: content
 type (400), session (401),
 recent sign-in (403 `reauth_required`), body (400), owner (403
 `owner_no_password`, "The owner account signs in with an emailed link."), an
-email address on the account (409 `email_required`, "Add an email address
-first."), the password rules against every address the account holds (422 with
-the rule's code and message, as for sign-up), then the shared hash queue (503
-`busy`).
+email address on the account (409 `email_required`, "This account has no email
+address, so it cannot have a password."), the password rules against every
+address the account holds (422 with the rule's code and message, as for
+sign-up), then the shared hash queue (503 `busy`).
 
 The write advances the session generation in the same transaction, and only
 if it is still the one this session carries: a sign-out everywhere or another

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { buttonClasses } from "./Button.js";
 import "./TwoPress.css";
-import "./Button.css";
 
 /** How far the confirmed action has got. `useSession` reports exactly this. */
 export type TwoPressProgress =
@@ -77,7 +77,7 @@ export function TwoPress({
   const sending = progress.status === "sending";
   const action =
     variant === "secondary"
-      ? "btn btn--secondary btn--small"
+      ? buttonClasses("secondary", "small")
       : `two-press__action two-press__action--${variant}`;
 
   if (!asking) {
@@ -120,7 +120,7 @@ export function TwoPress({
         type="button"
         className={
           variant === "secondary"
-            ? "btn btn--quiet"
+            ? `${buttonClasses("quiet")} two-press__cancel`
             : `two-press__action two-press__action--${variant === "primary" ? "secondary" : "link"}`
         }
         disabled={sending}

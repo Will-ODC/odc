@@ -282,7 +282,7 @@ export function SignIn({
       </h1>
       <p className="signin__lede">
         {reset
-          ? "Enter your email and we will send a one-time link. It works on any device, and you can choose a new password once you are in if your account supports passwords."
+          ? "Enter your email and we will send a one-time link. It works on any device, and you can choose a new password once you are in."
           : "Enter your email and we will send you a link."}
       </p>
 
@@ -417,8 +417,7 @@ function LinkSent({
         <>
           <p className="signin__lede">
             We sent a sign-in link to <b className="signin__address">{email}</b>
-            . Open it to sign in. If your account supports passwords, you can
-            choose one once you are in.
+            . Open it on any device to sign in and choose a password.
           </p>
           <p className="auth__note">
             The link expires in 15 minutes and works once. You can open it on

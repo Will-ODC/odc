@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { AccountSession, PulseApi } from "../api/types.js";
 import { AuthHeading } from "../components/AuthHeading.js";
 import { Button } from "../components/Button.js";
@@ -34,10 +34,14 @@ export function ChoosePassword({
   const providers = useSignInProviders(api);
   const owner = session.status === "signedIn" && session.me.owner === true;
   const disabled = providers.data.status === "ready" && !providers.data.value;
+  const gone = useRef(false);
+  const shouldLeave = session.status === "signedIn" && (owner || disabled);
   useEffect(() => {
+    if (!shouldLeave || gone.current) return;
+    gone.current = true;
     if (owner) onDone(OWNER_PASSWORD_NOTICE);
-    else if (session.status === "signedIn" && disabled) onDone();
-  }, [owner, disabled, session.status, onDone]);
+    else onDone();
+  }, [shouldLeave, owner, onDone]);
 
   let data: ViewData<AccountSession>;
   if (session.status === "signedOut")
@@ -77,6 +81,7 @@ export function ChoosePassword({
       <AuthHeading>Choose a password</AuthHeading>
       <ViewState
         data={data}
+        variant={data.status === "empty" ? "compact" : "default"}
         onRetry={() => {
           if (session.status === "unknown") void recheck(true);
           if (providers.data.status === "error") providers.retry();

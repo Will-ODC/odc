@@ -18,22 +18,25 @@ it("draws the small secondary size as one more modifier class (#569)", () => {
   );
 });
 
-it("offers the small size only on the secondary variant", () => {
-  // Typecheck runs over test/, so these lines fail the build if the
-  // restriction is ever loosened.
-  const primarySmall = (
-    // @ts-expect-error small is a secondary-only size
-    <Button variant="primary" size="small" type="button">
-      x
-    </Button>
+it("offers the small size on primary buttons for inline forms", () => {
+  render(
+    <Button variant="primary" size="small" type="submit">
+      Save password
+    </Button>,
   );
+  expect(screen.getByRole("button", { name: "Save password" }).className).toBe(
+    "btn btn--primary btn--small",
+  );
+});
+
+it("keeps quiet buttons at their default size", () => {
   const quietSmall = (
-    // @ts-expect-error small is a secondary-only size
+    // @ts-expect-error small is a boxed button size
     <Button variant="quiet" size="small" type="button">
-      x
+      Cancel
     </Button>
   );
-  expect([primarySmall, quietSmall]).toHaveLength(2);
+  expect(quietSmall).toBeTruthy();
 });
 
 it("adds no size class at the default size", () => {

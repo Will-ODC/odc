@@ -1,4 +1,5 @@
 import type { Ref } from "react";
+import { AuthWarningIcon } from "./AuthAlert.js";
 import { Field } from "./Field.js";
 import "./PasswordField.css";
 
@@ -12,6 +13,7 @@ export function PasswordField({
   onChange,
   pending,
   problem,
+  showProblemIcon = false,
   newPassword,
 }: {
   id: string;
@@ -23,6 +25,7 @@ export function PasswordField({
   onChange: (value: string) => void;
   pending: boolean;
   problem: string | undefined;
+  showProblemIcon?: boolean;
   newPassword: boolean;
 }) {
   return (
@@ -30,6 +33,7 @@ export function PasswordField({
       id={id}
       label={label}
       problem={problem}
+      problemIcon={showProblemIcon ? <AuthWarningIcon /> : undefined}
       announceProblem
       {...(newPassword ? { hint: "At least 8 characters." } : {})}
     >

@@ -4,10 +4,12 @@ import { AuthAlert } from "./AuthAlert.js";
 import { Button } from "./Button.js";
 import { PasswordField } from "./PasswordField.js";
 import "./SignIn.css";
+import "./NewPasswordForm.css";
 
 export function NewPasswordForm({
   email,
   pending,
+  variant = "default",
   problem,
   failure,
   autoFocusField = false,
@@ -19,6 +21,7 @@ export function NewPasswordForm({
 }: {
   email: string;
   pending: boolean;
+  variant?: "default" | "compact";
   problem: string | undefined;
   failure: string | undefined;
   autoFocusField?: boolean;
@@ -28,6 +31,7 @@ export function NewPasswordForm({
   onCancel: () => void;
   cancelLabel: string;
 }) {
+  const compact = variant === "compact";
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState("");
@@ -78,25 +82,36 @@ export function NewPasswordForm({
         }}
         pending={pending}
         problem={required ? "Use at least 8 characters." : problem}
+        showProblemIcon
         newPassword
       />
       {children}
       {failure ? <AuthAlert>{failure}</AuthAlert> : null}
-      <Button
-        variant="primary"
-        type="submit"
-        aria-disabled={pending || undefined}
+      <div
+        className={
+          compact
+            ? "new-password__actions new-password__actions--compact"
+            : "new-password__actions"
+        }
       >
-        {pending ? "Saving…" : "Save password"}
-      </Button>
-      <Button
-        variant="secondary"
-        type="button"
-        disabled={pending}
-        onClick={onCancel}
-      >
-        {cancelLabel}
-      </Button>
+        <Button
+          variant="primary"
+          {...(compact ? { size: "small" as const } : {})}
+          type="submit"
+          aria-disabled={pending || undefined}
+        >
+          {pending ? "Saving…" : "Save password"}
+        </Button>
+        <Button
+          variant="secondary"
+          {...(compact ? { size: "small" as const } : {})}
+          type="button"
+          disabled={pending}
+          onClick={onCancel}
+        >
+          {cancelLabel}
+        </Button>
+      </div>
     </form>
   );
 }

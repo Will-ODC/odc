@@ -86,7 +86,8 @@ export function TopBanner({
         <div className="banner__account-notice">
           <span>{accountNotice.message}</span>
           <Button
-            variant="quiet"
+            variant="secondary"
+            size="small"
             type="button"
             onClick={() => {
               accountNotice.dismiss();

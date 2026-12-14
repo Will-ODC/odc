@@ -45,22 +45,19 @@
   cursor: default;
 }
 /*
- * The small secondary button (#569): smaller text and padding, a hover fill,
- * and muted text at full opacity while disabled ("Loading more…") rather than
- * the faded button. Single classes after `.btn--secondary` and `.btn:disabled`
- * in this file, so they win on order; a screen's own two-class rule (such as
- * `.conversation button`) still outranks them. The phone touch height is the
- * secondary variant's, below.
+ * Small buttons use tighter text and padding and keep the boxed variants'
+ * phone touch height. Small secondary buttons keep muted text at full opacity
+ * while disabled ("Loading more…").
  */
 .btn--small {
   font-size: var(--t-small);
   padding: var(--step) calc(var(--step) * 2);
 }
-.btn--small:hover:not(:disabled):not([aria-disabled="true"]) {
+.btn--secondary.btn--small:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--hover);
 }
-.btn--small:disabled,
-.btn--small[aria-disabled="true"] {
+.btn--small:disabled:not(.btn--primary),
+.btn--small[aria-disabled="true"]:not(.btn--primary) {
   opacity: 1;
   color: var(--muted);
 }

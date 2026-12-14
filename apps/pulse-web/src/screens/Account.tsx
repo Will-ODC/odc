@@ -19,6 +19,7 @@ import {
   useSignInProviders,
 } from "../hooks/use-sign-in-providers.js";
 import type { ViewData } from "../hooks/view-data.js";
+import "../components/SignIn.css";
 import "./Account.css";
 
 const signOutQuestion =
@@ -53,6 +54,12 @@ export function Account({
           ? { status: "error", message: AUTH_UNREACHABLE }
           : { status: "empty", message: "Sign in to manage your account." };
 
+  const signedOutHere =
+    session.status === "signedOut" && session.ended === "here";
+  useEffect(() => {
+    if (signedOutHere && data.status === "empty") heading.current?.focus();
+  }, [signedOutHere, data.status]);
+
   async function retry() {
     setRetrying(true);
     await recheck();
@@ -78,14 +85,24 @@ export function Account({
         <h1 className="signin__title" tabIndex={-1} ref={heading}>
           Account
         </h1>
-        <ViewState data={data} onRetry={() => void retry()}>
+        <p className="signin__lede">
+          Manage how you sign in to Pulse. Your email address is never shown on
+          polls or profiles.
+        </p>
+        <ViewState
+          data={data}
+          variant={data.status === "empty" ? "compact" : "default"}
+          onRetry={() => void retry()}
+        >
           {(me) => (
-            <>
+            <div className="account__list">
               <section className="account__row">
-                <h2>Email</h2>
-                <p>
-                  <b>{me.email}</b> · Confirmed by email
-                </p>
+                <div className="account__info">
+                  <h2>Email</h2>
+                  <p>
+                    <b>{me.email}</b> · Confirmed by email
+                  </p>
+                </div>
               </section>
               <PasswordRow
                 key={me.id}
@@ -97,8 +114,10 @@ export function Account({
                 }}
               />
               <section className="account__row">
-                <h2>Public profile</h2>
-                <p>Choose what anyone with your profile link can see.</p>
+                <div className="account__info">
+                  <h2>Public profile</h2>
+                  <p>Choose what anyone with your profile link can see.</p>
+                </div>
                 <Button
                   variant="secondary"
                   size="small"
@@ -108,24 +127,28 @@ export function Account({
                 </Button>
               </section>
               <section className="account__row">
-                <h2>Sign out</h2>
-                <p>
-                  Signs you out on every device. This browser stops showing your
-                  anonymous answers. They still count, and public votes stay in
-                  the results.
-                </p>
-                <TwoPress
-                  variant="secondary"
-                  label="Sign out"
-                  question={signOutQuestion}
-                  confirmLabel="Sign out everywhere"
-                  pendingLabel="Signing out…"
-                  progress={progress}
-                  onConfirm={signOut}
-                  onCancel={dismiss}
-                />
+                <div className="account__info">
+                  <h2>Sign out</h2>
+                  <p>
+                    Signs you out on every device. This browser stops showing
+                    your anonymous answers. They still count, and public votes
+                    stay in the results.
+                  </p>
+                </div>
+                <div className="account__actions">
+                  <TwoPress
+                    variant="secondary"
+                    label="Sign out"
+                    question={signOutQuestion}
+                    confirmLabel="Sign out everywhere"
+                    pendingLabel="Signing out…"
+                    progress={progress}
+                    onConfirm={signOut}
+                    onCancel={dismiss}
+                  />
+                </div>
               </section>
-            </>
+            </div>
           )}
         </ViewState>
         {data.status === "empty" ? (
@@ -197,12 +220,16 @@ function PasswordRow({
 
   return (
     <section className="account__row">
-      <h2 tabIndex={-1} ref={title}>
-        Password
-      </h2>
-      <p>{description}</p>
+      <div className="account__info">
+        <h2 tabIndex={-1} ref={title}>
+          Password
+        </h2>
+        <p>{description}</p>
+      </div>
       {state.status === "reauth" ? (
-        <PasswordReauth onSignIn={onSignIn} onCancel={close} />
+        <div className="account__panel">
+          <PasswordReauth onSignIn={onSignIn} onCancel={close} />
+        </div>
       ) : (
         <>
           {state.status === "blocked" ? (
@@ -218,31 +245,34 @@ function PasswordRow({
             </ViewState>
           )}
           {editing && canEdit ? (
-            <NewPasswordForm
-              email={me.email}
-              autoFocusField
-              pending={state.status === "sending"}
-              problem={
-                state.status === "failed" && state.field
-                  ? state.message
-                  : undefined
-              }
-              failure={
-                state.status === "failed" && !state.field
-                  ? state.message
-                  : undefined
-              }
-              onEdit={reset}
-              onSave={(password) => void submit({ kind: "save", password })}
-              onCancel={close}
-              cancelLabel="Cancel"
-            >
-              <p>
-                {hasPassword
-                  ? "Changing your password signs out your other devices and sends a notice to your email."
-                  : "Setting a password signs out your other devices and sends a notice to your email."}
-              </p>
-            </NewPasswordForm>
+            <div className="account__panel">
+              <NewPasswordForm
+                variant="compact"
+                email={me.email}
+                autoFocusField
+                pending={state.status === "sending"}
+                problem={
+                  state.status === "failed" && state.field
+                    ? state.message
+                    : undefined
+                }
+                failure={
+                  state.status === "failed" && !state.field
+                    ? state.message
+                    : undefined
+                }
+                onEdit={reset}
+                onSave={(password) => void submit({ kind: "save", password })}
+                onCancel={close}
+                cancelLabel="Cancel"
+              >
+                <p className="account__panel-note">
+                  {hasPassword
+                    ? "Changing your password signs out your other devices and sends a notice to your email."
+                    : "Setting a password signs out your other devices and sends a notice to your email."}
+                </p>
+              </NewPasswordForm>
+            </div>
           ) : (
             <div className="account__actions">
               {canEdit && !removing ? (

@@ -4,6 +4,7 @@ import { ScreenFrame } from "../components/ScreenFrame.js";
 import { ViewState } from "../components/ViewState.js";
 import type { ReturnTo } from "../flow/route.js";
 import { browserStore, rememberReturn } from "../flow/sign-in-return.js";
+import type { Session } from "../hooks/use-session.js";
 import type { PasswordMode } from "../hooks/use-password-auth.js";
 import { useSignInProviders } from "../hooks/use-sign-in-providers.js";
 import { PasswordAuth } from "./PasswordAuth.js";
@@ -12,15 +13,20 @@ import { SignIn } from "./SignIn.js";
 export function AuthEntry({
   api,
   returnTo,
+  reauthSession,
   onSignedIn,
 }: {
   api: PulseApi;
   returnTo?: ReturnTo;
+  reauthSession?: Session;
   onSignedIn: () => void;
 }) {
   const { data, retry } = useSignInProviders(api);
   const [mode, setMode] = useState<PasswordMode>("signIn");
-  const [email, setEmail] = useState("");
+  const [editedEmail, setEmail] = useState<string>();
+  const email =
+    editedEmail ??
+    (reauthSession?.status === "signedIn" ? reauthSession.me.email : "");
   const [fallback, setFallback] = useState(false);
   useEffect(() => rememberReturn(returnTo, browserStore()), [returnTo]);
 
@@ -40,16 +46,19 @@ export function AuthEntry({
       />
     );
   }
-  if (data.status !== "ready") {
+  if (data.status !== "ready" || reauthSession?.status === "loading") {
+    const view =
+      data.status === "ready" ? { status: "loading" as const } : data;
     return (
       <ScreenFrame>
-        <ViewState data={data} onRetry={retry}>
+        <ViewState data={view} onRetry={retry}>
           {() => null}
         </ViewState>
       </ScreenFrame>
     );
   }
-  if (!data.value) return <SignIn api={api} {...destination} />;
+  if (!data.value)
+    return <SignIn api={api} {...destination} initialEmail={email} />;
 
   return (
     <PasswordAuth

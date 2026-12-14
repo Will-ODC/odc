@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChoosePassword } from "../src/screens/ChoosePassword.js";
 import { App } from "../src/App.js";
 import {
   ApiError,
@@ -64,6 +65,11 @@ async function openFallback(over: Partial<PulseApi>) {
   await user.type(screen.getByLabelText("Email"), me.email);
   await user.click(button(fallback));
   expect(await heading("Get a sign-in link")).toBe(document.activeElement);
+  expect(
+    screen.getByText(
+      "Enter your email and we will send a one-time link. It works on any device, and you can choose a new password once you are in.",
+    ),
+  ).toBeTruthy();
   return user;
 }
 
@@ -121,6 +127,11 @@ describe("email fallback", () => {
     ]);
     await act(() => deliver(sent));
     expect(await heading("Check your email.")).toBe(document.activeElement);
+    expect(
+      screen.getByText(
+        /Open it on any device to sign in and choose a password\.$/,
+      ),
+    ).toBeTruthy();
     expect(screen.getByText(/The link expires in 15 minutes/)).toBeTruthy();
     await user.click(button("Use a different email"));
     expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe(
@@ -199,10 +210,41 @@ describe("Choose a password", () => {
     expect(screen.queryByText(owner)).toBeNull();
   });
 
+  it.each([
+    ["owner", true, true, [owner]],
+    ["switch off", false, false, []],
+  ] as const)(
+    "leaves once when blocked by %s, even if onDone changes",
+    async (_reason, isOwner, featureOn, args) => {
+      const api = enabled({
+        account: async () => ({ ...me, owner: isOwner }),
+        signInProviders: async () => ({ password: featureOn }),
+      });
+      const onDone = vi.fn();
+      const onSignIn = vi.fn();
+      const { rerender } = render(
+        <ChoosePassword api={api} onDone={onDone} onSignIn={onSignIn} />,
+      );
+      await waitFor(() =>
+        expect(onDone).toHaveBeenCalledExactlyOnceWith(...args),
+      );
+      const onDoneAfterRender = vi.fn();
+      rerender(
+        <ChoosePassword
+          api={api}
+          onDone={onDoneAfterRender}
+          onSignIn={onSignIn}
+        />,
+      );
+      expect(onDoneAfterRender).not.toHaveBeenCalled();
+    },
+  );
+
   it("shows loading until the session is known, and gives signed-out visitors a way in", async () => {
     let check!: (value: null) => void;
     visit("/choose-password", {
-      me: () =>
+      me: async () => null,
+      account: () =>
         new Promise((resolve) => {
           check = resolve;
         }),
@@ -281,7 +323,14 @@ describe("Choose a password", () => {
       const user = userEvent.setup();
       await user.type(await screen.findByLabelText("New password"), password);
       await user.click(button("Save password"));
-      expect((await screen.findByRole("alert")).textContent).toBe(message);
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe(message);
+      expect(alert.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+      if (status === 422) {
+        expect(field().getAttribute("aria-describedby")?.split(" ")).toContain(
+          alert.id,
+        );
+      }
       expect(field().value).toBe(password);
       expect(field().getAttribute("aria-invalid")).toBe(String(status === 422));
     },
@@ -301,6 +350,21 @@ describe("Choose a password", () => {
     expect(button("Not now")).toBeTruthy();
   });
 
+  it("offers emailed links when the password switch turns off during a save", async () => {
+    visit("/choose-password", {
+      savePassword: async () => {
+        throw new ApiError(404, "Not found.", "not_found");
+      },
+    });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("New password"), password);
+    await user.click(button("Save password"));
+    await screen.findByText(
+      "Passwords are turned off right now. You can still sign in with an emailed link.",
+    );
+    expect(screen.queryByLabelText("New password")).toBeNull();
+  });
+
   it("returns after reauthentication with the destination intact and a blank password", async () => {
     const savePassword = vi.fn().mockRejectedValue(reauth);
     const signInWithPassword = vi.fn(async () => {});
@@ -312,7 +376,10 @@ describe("Choose a password", () => {
     expect(again).toBe(document.activeElement);
     await user.keyboard("{Enter}");
     await heading("Sign in to Pulse");
-    await user.type(screen.getByLabelText("Email"), me.email);
+    expect(location.search).toContain("choose=password");
+    expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe(
+      me.email,
+    );
     await user.type(screen.getByLabelText("Password"), password);
     await user.click(button("Sign in"));
     expect(
@@ -335,10 +402,38 @@ describe("Account password row", () => {
         }),
     });
     expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Manage how you sign in to Pulse. Your email address is never shown on polls or profiles.",
+      ),
+    ).toBeTruthy();
     await act(() => check(null));
     await screen.findByText("Sign in to manage your account.");
     await userEvent.click(button("Sign in"));
     expect(location.search).toBe("?next=account");
+  });
+
+  it("focuses Account when sign-out everywhere empties the view", async () => {
+    const signOut = vi.fn(async () => {});
+    visit("/account", { signOut });
+    const user = userEvent.setup();
+    const start = await screen.findByRole("button", { name: "Sign out" });
+    start.focus();
+    await user.keyboard("{Enter}");
+    await user.keyboard("{Enter}");
+    await screen.findByText("Sign in to manage your account.");
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(await heading("Account")).toBe(document.activeElement);
+    await user.tab();
+    expect(button("Sign in")).toBe(document.activeElement);
+  });
+
+  it("prefills the emailed-link form when password sign-in is off", async () => {
+    visit("/sign-in?next=account", {
+      signInProviders: async () => ({ password: false }),
+    });
+    const email = await screen.findByLabelText<HTMLInputElement>("Your email");
+    expect(email.value).toBe(me.email);
   });
 
   it("shows a session error and reads the row on retry", async () => {
@@ -464,8 +559,14 @@ describe("Account password row", () => {
       await screen.findByRole("button", { name: "Sign in again" }),
     );
     await heading("Sign in to Pulse");
+    expect(location.search).toBe("?next=account");
+    expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe(
+      me.email,
+    );
     await user.click(button(fallback));
-    await user.type(screen.getByLabelText("Email"), me.email);
+    expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe(
+      me.email,
+    );
     await user.click(button("Send sign-in link"));
     await heading("Check your email.");
     act(() => {

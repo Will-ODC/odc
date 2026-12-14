@@ -69,7 +69,8 @@ export function usePasswordChange(
       } else if (error instanceof ApiError && error.code === "not_found") {
         setState({
           status: "blocked",
-          message: "Password sign-in is unavailable.",
+          message:
+            "Passwords are turned off right now. You can still sign in with an emailed link.",
         });
       } else {
         setState({

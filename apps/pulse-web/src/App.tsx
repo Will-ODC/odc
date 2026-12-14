@@ -11,6 +11,7 @@ import {
 import { AppShell } from "./components/AppShell.js";
 import { AccountNoticeContext } from "./components/account-notice.js";
 import { SiteBanner } from "./components/SiteBanner.js";
+import type { Session } from "./hooks/use-session.js";
 import { usePageBanner } from "./hooks/use-page-banner.js";
 import { useRoute } from "./hooks/use-route.js";
 import { Conversation } from "./screens/Conversation.js";
@@ -219,11 +220,17 @@ export function App({
       case "signIn":
         return (
           <SignInPage api={api}>
-            <AuthEntry
-              api={api}
-              onSignedIn={finishSignIn}
-              {...(at.returnTo ? { returnTo: at.returnTo } : {})}
-            />
+            {(session) => (
+              <AuthEntry
+                api={api}
+                onSignedIn={finishSignIn}
+                {...(at.returnTo ? { returnTo: at.returnTo } : {})}
+                {...(at.returnTo?.kind === "account" ||
+                at.returnTo?.kind === "choosePassword"
+                  ? { reauthSession: session }
+                  : {})}
+              />
+            )}
           </SignInPage>
         );
       case "redeem":
@@ -329,10 +336,17 @@ export function App({
  * pinned to its left edge. No rails, because there is nothing to navigate
  * while signing in, and no "Sign in" link in the bar, because this is it.
  */
-function SignInPage({ children, api }: { children: ReactNode; api: PulseApi }) {
+function SignInPage({
+  children,
+  api,
+}: {
+  children: ReactNode | ((session: Session) => ReactNode);
+  api: PulseApi;
+}) {
+  const banner = usePageBanner(api);
   return (
-    <AppShell banner={<PageHeader api={api} signInHref="" />}>
-      {children}
+    <AppShell banner={<SiteBanner {...banner} signInHref="" />}>
+      {typeof children === "function" ? children(banner.session) : children}
     </AppShell>
   );
 }
