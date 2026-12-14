@@ -1,6 +1,4 @@
 import { InMemoryContributionsStore } from "./contributions/memory-store.js";
-import { PostgresContributionsStore } from "./contributions/pg-store.js";
-import type { ContributionsStore } from "./contributions/store.js";
 import { logFault, textFaultLogger } from "./logging.js";
 import { randomBytes } from "node:crypto";
 import { registerDevMailbox } from "./dev-mailbox.js";
@@ -9,54 +7,38 @@ import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { InMemoryCreationStore } from "./authoring/memory-store.js";
 import { ownerEmail } from "./authoring/owner.js";
-import { PostgresCreationStore } from "./authoring/pg-store.js";
-import type { PollPictureStore } from "./authoring/poll-picture.js";
-import type { CreationStore } from "./authoring/store.js";
 import { databaseUrl } from "./db/config.js";
 import { migrate } from "./db/migrate.js";
 import { createPool } from "./db/pool.js";
+import {
+  createPostgresStores,
+  type PostgresStoreOptions,
+} from "./db/postgres-stores.js";
 import { createServer } from "./http/server.js";
-import { PostgresImageStore } from "./images/pg-store.js";
-import { InMemoryImageStore, type ImageStore } from "./images/store.js";
+import { InMemoryImageStore } from "./images/store.js";
 import { assertOrigin, sessionSecretTooShort } from "./main.js";
 import { MIN_SESSION_SECRET_LENGTH, SessionSigner } from "./http/session.js";
 import {
   DomainAllowlist,
   StaticDomainSource,
   type AllowedDomain,
-  type AllowedDomainSource,
 } from "./identity/allowlist.js";
 import { ClaimService } from "./identity/claim.js";
 import { ConsoleMailer } from "./identity/mailer.js";
-import {
-  PostgresClaimStore,
-  PostgresDomainSource,
-  PostgresPasswordThrottleStore,
-  PostgresVoterStore,
-  allowDomain,
-} from "./identity/pg-store.js";
+import { allowDomain } from "./identity/pg-store.js";
 import {
   InMemoryClaimStore,
   InMemoryPasswordThrottleStore,
   InMemoryVoterStore,
-  type ClaimStore,
-  type VoterStore,
 } from "./identity/store.js";
 import { ConfirmationKey } from "./voting/confirmation.js";
-import { PostgresVotingStore } from "./voting/pg-store.js";
-import { PostgresSuggestionStore } from "./voting/pg-suggestions.js";
 import type { NewPoll } from "./voting/poll.js";
-import {
-  InMemorySuggestionStore,
-  type SuggestionStore,
-} from "./voting/suggestions.js";
+import { InMemorySuggestionStore } from "./voting/suggestions.js";
 import { InMemoryVotingStore, type VotingStore } from "./voting/store.js";
 import {
   InMemoryMemberProfileStore,
   memoryDisplayNames,
 } from "./profiles/memory-store.js";
-import { PostgresMemberProfileStore } from "./profiles/pg-store.js";
-import type { MemberProfileStore } from "./profiles/store.js";
 
 /**
  * Running pulse on a laptop.
@@ -324,22 +306,6 @@ function port(raw: string | undefined): number {
   return value;
 }
 
-/** Everything the server keeps rows in, and whose addresses count. */
-interface Storage {
-  kind: "postgres" | "memory";
-  voters: VoterStore;
-  votes: VotingStore;
-  suggestions: SuggestionStore;
-  claims: ClaimStore;
-  domains: AllowedDomainSource;
-  creation: CreationStore & PollPictureStore;
-  images: ImageStore;
-  contributions: ContributionsStore;
-  profiles: MemberProfileStore;
-  /** Only when the rows are in Postgres. */
-  pool?: Pool;
-}
-
 export interface DevServerOptions {
   /** The local CLI includes a public-vote poll for browser review. */
   publicVoteDemo?: boolean;
@@ -358,7 +324,7 @@ export async function buildDevServer(
 ): Promise<{
   app: FastifyInstance;
   mailer: ConsoleMailer;
-  storage: Storage["kind"];
+  storage: "postgres" | "memory";
   /** The pool it opened, when it opened one. Closing `app` closes it. */
   pool?: Pool;
 }> {
@@ -397,9 +363,14 @@ export async function buildDevServer(
   const storage =
     config.databaseUrl === undefined
       ? inMemory(creationOptions)
-      : await inPostgres(config.databaseUrl, log, creationOptions);
+      : await inPostgres(config.databaseUrl, log, {
+          creation: creationOptions,
+          ...(config.passwordSignIn && {
+            passwordThrottleSecret: config.secret,
+          }),
+        });
 
-  const { pool } = storage;
+  const pool = storage.kind === "postgres" ? storage.pool : undefined;
   try {
     await seedPolls(
       storage.votes,
@@ -422,15 +393,17 @@ export async function buildDevServer(
       { log: (message, fault) => log(`${message}: ${JSON.stringify(fault)}`) },
     );
 
+    const passwordThrottle =
+      storage.kind === "postgres"
+        ? storage.passwordThrottle
+        : config.passwordSignIn
+          ? new InMemoryPasswordThrottleStore(config.secret)
+          : undefined;
     const app = await createServer({
       claims,
       ...creationOptions,
-      ...(config.passwordSignIn && {
-        passwordSignIn: {
-          throttle: pool
-            ? new PostgresPasswordThrottleStore(pool, config.secret)
-            : new InMemoryPasswordThrottleStore(config.secret),
-        },
+      ...(passwordThrottle && {
+        passwordSignIn: { throttle: passwordThrottle },
       }),
       voters: storage.voters,
       votes: storage.votes,
@@ -468,7 +441,7 @@ export async function buildDevServer(
   }
 }
 
-function inMemory(creation: { ownerEmail?: string }): Storage {
+function inMemory(creation: { ownerEmail?: string }) {
   // One voter store and one voting store, shared with the creation store:
   // a question someone posts is a poll the voting routes can read.
   const voters = new InMemoryVoterStore();
@@ -477,7 +450,7 @@ function inMemory(creation: { ownerEmail?: string }): Storage {
     displayNameOf: memoryDisplayNames(voters),
   });
   return {
-    kind: "memory",
+    kind: "memory" as const,
     voters,
     votes,
     suggestions: new InMemorySuggestionStore(),
@@ -493,8 +466,8 @@ function inMemory(creation: { ownerEmail?: string }): Storage {
 async function inPostgres(
   url: string,
   log: (message: string) => void,
-  creation: { ownerEmail?: string },
-): Promise<Storage> {
+  options: PostgresStoreOptions,
+) {
   const pool = createPool({ connectionString: url });
   // An idle connection that fails — the database restarting, say — emits
   // "error" on the pool, and an "error" nobody listens for is an uncaught
@@ -512,25 +485,17 @@ async function inPostgres(
     await migrate(pool);
     // The allowlist is rows, as CLAUDE.md promises; this is the insert.
     for (const row of SEED_DOMAINS) await allowDomain(pool, row);
+    return {
+      kind: "postgres" as const,
+      ...createPostgresStores(pool, options),
+      pool,
+    };
   } catch (error) {
     // Closed so nothing keeps the process alive; the error explaining why the
     // start failed is the one to report, not a failure to close.
     await pool.end().catch(() => undefined);
     throw error;
   }
-  return {
-    kind: "postgres",
-    voters: new PostgresVoterStore(pool),
-    votes: new PostgresVotingStore(pool),
-    suggestions: new PostgresSuggestionStore(pool),
-    claims: new PostgresClaimStore(pool),
-    domains: new PostgresDomainSource(pool),
-    creation: new PostgresCreationStore(pool, creation),
-    images: new PostgresImageStore(pool),
-    contributions: new PostgresContributionsStore(pool),
-    profiles: new PostgresMemberProfileStore(pool),
-    pool,
-  };
 }
 
 /**

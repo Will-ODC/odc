@@ -432,7 +432,7 @@ test("an_account_with_no_email_cannot_set_a_password", async (t) => {
   assert.equal(response.statusCode, 409);
   assert.deepEqual(response.json(), {
     error: "email_required",
-    message: "Add an email address first.",
+    message: "This account has no email address, so it cannot have a password.",
   });
   assert.equal(h.hash.mock.callCount(), 0);
   assert.equal(await h.voters.getPassword(voter.id), undefined);
@@ -553,7 +553,7 @@ test("a_full_hash_gate_answers_busy_and_writes_nothing", async (t) => {
     assert.equal(busy.statusCode, 503);
     assert.deepEqual(busy.json(), {
       error: "busy",
-      message: "Too many people are signing in. Try again in a moment.",
+      message: "Pulse is busy just now. Try again in a moment.",
     });
     assert.deepEqual(busy.cookies, []);
   } finally {

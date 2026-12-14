@@ -303,7 +303,7 @@ it.each(["public", "anonymous"] as const)(
       banner().getByRole("button", { name: "Sign out everywhere" }),
     );
     if (votePrivacy === "public") {
-      await main().findByRole("link", { name: "Sign in with email to vote" });
+      await main().findByRole("link", { name: "Sign in to vote" });
     } else {
       const submit = await main().findByRole("button", { name: "Submit" });
       expect(submit).toHaveProperty("disabled", true);

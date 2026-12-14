@@ -26,7 +26,9 @@ export type Route =
    */
   | { kind: "signIn"; returnTo?: ReturnTo }
   /** Arrived from the emailed link, holding a token to spend. */
-  | { kind: "redeem"; token: string }
+  | { kind: "redeem"; token: string; then?: "password" }
+  | { kind: "account" }
+  | ChoosePasswordRoute
   /**
    * The chat-voting prototype (#228). Sample data, no server calls; reachable
    * only by typing the path, so nobody arrives in it by accident.
@@ -44,7 +46,14 @@ export type Route =
   | { kind: "profileEditor" };
 
 /** The places a sign-in can return to. */
-export type ReturnTo = Extract<
+export type ReturnTo = Destination | ChoosePasswordRoute;
+
+type ChoosePasswordRoute = {
+  kind: "choosePassword";
+  destination?: Destination;
+};
+
+type Destination = Extract<
   Route,
   {
     kind:
@@ -52,7 +61,8 @@ export type ReturnTo = Extract<
       | "newPoll"
       | "newContribution"
       | "contribution"
-      | "profileEditor";
+      | "profileEditor"
+      | "account";
   }
 >;
 
@@ -71,6 +81,7 @@ const CHAT_PREVIEW_PATH = "/preview/chat";
 export const TRUST_PATH = "/trust";
 const NEW_POLL_PATH = "/new";
 const PROFILE_EDITOR_PATH = "/profile";
+const CHOOSE_PASSWORD_PATH = "/choose-password";
 
 /**
  * A base for parsing, never for navigating.
@@ -97,24 +108,21 @@ export function routeFrom(href: string): Route {
     // An empty `?token=` is not a token. Treating it as one would send an
     // obviously-doomed request and answer with the server's "that link is
     // incomplete" where "ask for a link" is the useful screen.
-    if (token) return { kind: "redeem", token };
-    if (url.searchParams.get("next") === "new")
-      return { kind: "signIn", returnTo: { kind: "newPoll" } };
-    if (url.searchParams.get("next") === "contribution-new")
-      return { kind: "signIn", returnTo: { kind: "newContribution" } };
-    const contributionId = url.searchParams.get("contribution");
-    if (contributionId)
-      return {
-        kind: "signIn",
-        returnTo: { kind: "contribution", id: contributionId },
-      };
-    if (url.searchParams.get("next") === "profile")
-      return { kind: "signIn", returnTo: { kind: "profileEditor" } };
-    const pollId = url.searchParams.get("poll");
-    return pollId
-      ? { kind: "signIn", returnTo: { kind: "conversation", pollId } }
-      : { kind: "signIn" };
+    if (token)
+      return url.searchParams.get("then") === "password"
+        ? { kind: "redeem", token, then: "password" }
+        : { kind: "redeem", token };
+    const destination = destinationFrom(url.searchParams);
+    const returnTo =
+      url.searchParams.get("choose") === "password"
+        ? choosePassword(destination)
+        : destination;
+    return returnTo ? { kind: "signIn", returnTo } : { kind: "signIn" };
   }
+
+  if (path === CHOOSE_PASSWORD_PATH)
+    return choosePassword(destinationFrom(url.searchParams));
+  if (path === "/account") return { kind: "account" };
 
   if (path === "/contributions")
     return {
@@ -189,23 +197,18 @@ export function pathOf(route: Route): string {
           : "/"
         : `/browse?community=${encodeURIComponent(route.community)}`;
     case "signIn":
-      switch (route.returnTo?.kind) {
-        case undefined:
-          return SIGN_IN_PATH;
-        case "newContribution":
-          return `${SIGN_IN_PATH}?next=contribution-new`;
-        case "contribution":
-          return `${SIGN_IN_PATH}?contribution=${encodeURIComponent(route.returnTo.id)}`;
-        case "newPoll":
-          return `${SIGN_IN_PATH}?next=new`;
-        case "profileEditor":
-          return `${SIGN_IN_PATH}?next=profile`;
-        case "conversation":
-          return `${SIGN_IN_PATH}?poll=${encodeURIComponent(route.returnTo.pollId)}`;
+      if (route.returnTo?.kind === "choosePassword") {
+        const params = destinationParams(route.returnTo.destination);
+        params.set("choose", "password");
+        return `${SIGN_IN_PATH}?${params}`;
       }
-      break;
+      return withDestination(SIGN_IN_PATH, route.returnTo);
     case "redeem":
-      return `${SIGN_IN_PATH}?token=${encodeURIComponent(route.token)}`;
+      return `${SIGN_IN_PATH}?token=${encodeURIComponent(route.token)}${route.then === "password" ? "&then=password" : ""}`;
+    case "account":
+      return "/account";
+    case "choosePassword":
+      return withDestination(CHOOSE_PASSWORD_PATH, route.destination);
     case "chatPreview":
       return CHAT_PREVIEW_PATH;
     case "trust":
@@ -219,4 +222,54 @@ export function pathOf(route: Route): string {
     case "profileEditor":
       return PROFILE_EDITOR_PATH;
   }
+}
+
+export function choosePassword(destination?: Destination): ChoosePasswordRoute {
+  return destination
+    ? { kind: "choosePassword", destination }
+    : { kind: "choosePassword" };
+}
+
+function destinationFrom(params: URLSearchParams): Destination | undefined {
+  switch (params.get("next")) {
+    case "new":
+      return { kind: "newPoll" };
+    case "contribution-new":
+      return { kind: "newContribution" };
+  }
+  const id = params.get("contribution");
+  if (id) return { kind: "contribution", id };
+  switch (params.get("next")) {
+    case "profile":
+      return { kind: "profileEditor" };
+    case "account":
+      return { kind: "account" };
+  }
+  const pollId = params.get("poll");
+  return pollId ? { kind: "conversation", pollId } : undefined;
+}
+
+function destinationParams(to?: Destination): URLSearchParams {
+  switch (to?.kind) {
+    case "newPoll":
+      return new URLSearchParams({ next: "new" });
+    case "newContribution":
+      return new URLSearchParams({ next: "contribution-new" });
+    case "contribution":
+      return new URLSearchParams({ contribution: to.id });
+    case "profileEditor":
+      return new URLSearchParams({ next: "profile" });
+    case "account":
+      return new URLSearchParams({ next: "account" });
+    case "conversation":
+      return new URLSearchParams({ poll: to.pollId });
+    default:
+      return new URLSearchParams();
+  }
+}
+
+function withDestination(path: string, to?: Destination): string {
+  const query = destinationParams(to).toString();
+  // Keep the existing encoding of spaces in destination IDs.
+  return query ? `${path}?${query.replaceAll("+", "%20")}` : path;
 }

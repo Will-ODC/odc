@@ -61,10 +61,10 @@ export function Trust({ banner }: { banner?: ReactNode }) {
           <h3 className="trust__term">Public votes</h3>
           <ul className="trust__list">
             <li>
-              Sign in with your email to vote. Anyone who can see the poll,
-              including AI apps, can see your answer next to your current
-              profile name or “Verified voter” if you have no profile name. Your
-              email address is never shown.
+              Sign in to vote. Anyone who can see the poll, including AI apps,
+              can see your answer next to your current profile name or “Verified
+              voter” if you have no profile name. Your email address is never
+              shown.
             </li>
             <li>
               “Verified” only means the voter confirmed an email address. People

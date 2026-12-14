@@ -5,7 +5,7 @@ import { Button, type ButtonVariant } from "../components/Button.js";
 import { ScreenFrame } from "../components/ScreenFrame.js";
 import { ViewState } from "../components/ViewState.js";
 import { useRedeem } from "../hooks/use-redeem.js";
-import "./SignIn.css";
+import "../components/SignIn.css";
 import "./PasswordAuth.css";
 
 /**

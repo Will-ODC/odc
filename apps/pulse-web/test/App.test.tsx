@@ -159,7 +159,7 @@ describe("what the URL opens", () => {
     await user.click(bar.getByRole("button", { name: "Account" }));
     await user.click(bar.getByRole("button", { name: "Sign out" }));
     await user.click(bar.getByRole("button", { name: "Sign out everywhere" }));
-    await screen.findByRole("link", { name: "Sign in with email to vote" });
+    await screen.findByRole("link", { name: "Sign in to vote" });
     expect(screen.queryByRole("region", { name: "Your answer" })).toBeNull();
     expect(window.location.search).toBe(`?poll=${publicPoll.id}`);
   });
