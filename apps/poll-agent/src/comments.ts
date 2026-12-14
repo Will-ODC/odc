@@ -160,7 +160,10 @@ export function sortComments(
     if (sort === "trending") return COMMENT_RANKERS.trending(comments);
     return rankBalanced(comments, rankers);
   }
-  return rankers[sort](comments);
+  const ranker = Object.hasOwn(rankers, sort)
+    ? rankers[sort]
+    : rankers.balanced;
+  return ranker(comments);
 }
 
 export const SEEDED_COMMENTS: PollComment[] = [

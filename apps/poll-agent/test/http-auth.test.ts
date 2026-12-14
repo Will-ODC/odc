@@ -45,7 +45,10 @@ describe("embed session cookies", () => {
       "",
       embedId,
       `${embedId}.`,
+      `${signEmbedId(embedId, secret)}.extra`,
       signEmbedId("short", secret),
+      signEmbedId("a".repeat(65), secret),
+      signEmbedId("invalid!char_id", secret),
     ]) {
       assert.equal(verifyEmbedSessionCookie(raw, secret), null);
     }
