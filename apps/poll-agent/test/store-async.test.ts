@@ -11,7 +11,7 @@ import {
 function asyncStore(
   inner: InMemoryPollStore,
   failBallots: () => boolean,
-  beforeGetPoll?: () => Promise<void>,
+  beforeGetSession?: () => Promise<void>,
 ) {
   return new Proxy(inner, {
     get(target, prop, receiver) {
@@ -19,7 +19,7 @@ function asyncStore(
       if (typeof value !== "function") return value;
       return async (...args: unknown[]) => {
         await Promise.resolve();
-        if (prop === "getPoll") await beforeGetPoll?.();
+        if (prop === "getSession") await beforeGetSession?.();
         if (prop === "recordBallot" && failBallots()) {
           throw new Error("connection terminated");
         }
@@ -30,7 +30,7 @@ function asyncStore(
 }
 
 describe("PollStore returning promises", () => {
-  it("rejects an overlapping message while getPoll is pending at a one-turn limit", async () => {
+  it("rejects an overlapping message while getSession is pending at a one-turn limit", async () => {
     const inner = new InMemoryPollStore();
     const voterId = "test-voter";
     const session = inner.createSession("park-upgrade", voterId, 1);
@@ -71,15 +71,15 @@ describe("PollStore returning promises", () => {
       await Promise.race([
         readStarted,
         pending.then(() =>
-          assert.fail("Message finished before getPoll began"),
+          assert.fail("Message finished before getSession began"),
         ),
       ]);
       const overlap = await sendMessage("I'd like a playground");
+      assert.equal(overlap.statusCode, 409);
       releaseRead();
       assert.equal((await pending).statusCode, 200);
       const current = await app.inject({ method: "GET", url, headers });
       assert.equal(current.statusCode, 200);
-      assert.equal(overlap.statusCode, 409);
       assert.equal(
         current.json<{ session: { turnCount: number } }>().session.turnCount,
         1,
