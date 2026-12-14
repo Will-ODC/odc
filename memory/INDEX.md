@@ -40,7 +40,9 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   step 5 mockup, step 6 screens and 4d management are merged (#761, #765,
   #777, #781, #767, #790, #810); next 7 web (must land before production
   switch-on), 8 audit. Off in production (`PULSE_PASSWORD_SIGN_IN` unset).
-  ADR-0051 step 2 merged (#757).
+  ADR-0051 step 2 merged (#757). Backend refactor: #852, #856, #871
+  (public ballot pairing, migration 023; rollout pending) merged; next shared PostgreSQL
+  store setup.
   Anonymous or public-vote polls: ADR-0048 steps 1-4a merged, 4b waits on 4a
   being live. A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
   an ADR-0050 amendment first. ODC core work resumed (operator, 2026-12-06); Claude orchestrates and reviews; implementation splits about 50/50 Codex/Claude, ties to Codex, no Antigravity (operator, 2026-12-07).
