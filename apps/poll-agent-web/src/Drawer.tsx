@@ -6,10 +6,9 @@ import {
   type Ref,
   type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
 
 const FOCUSABLE =
-  'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+  'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),iframe:not([tabindex="-1"]),[tabindex]:not([tabindex="-1"])';
 
 function setInert(el: HTMLElement, on: boolean): void {
   el.toggleAttribute("inert", on);
@@ -92,9 +91,11 @@ export function Drawer(props: DrawerProps) {
     wasOpenRef.current = open;
     if (!open || wasOpen) return;
     const cur = document.activeElement;
+    // A rail opening at a breakpoint must leave focus in the other drawer.
+    if (docked && cur?.closest(".drawer-panel")) return;
     prevFocusRef.current = cur instanceof HTMLElement ? cur : null;
     panelRef.current?.focus({ preventScroll: true });
-  }, [open]);
+  }, [open, docked]);
 
   useEffect(() => {
     if (!open) return;
@@ -141,7 +142,8 @@ export function Drawer(props: DrawerProps) {
           (closeRequestedRef.current || !docked || inPanel()) &&
           canRestoreFocus(target)
         ) {
-          target.focus({ preventScroll: true });
+          // A fixed drawer can close while its opener is above the viewport.
+          target.focus();
         }
         closeRequestedRef.current = false;
         prevFocusRef.current = null;
@@ -150,7 +152,7 @@ export function Drawer(props: DrawerProps) {
   }, [open, docked, returnFocusRef]);
 
   const ariaLabel = props["aria-label"];
-  const drawer = (
+  return (
     <div
       ref={rootRef}
       className={`drawer-root drawer-${side} ${docked ? "is-docked" : "is-modal"}${open ? " is-open" : ""}`}
@@ -167,9 +169,7 @@ export function Drawer(props: DrawerProps) {
           if (typeof props.ref === "function") props.ref(node);
           else if (props.ref) props.ref.current = node;
         }}
-        className={
-          props.className ? `drawer-panel ${props.className}` : "drawer-panel"
-        }
+        className={`drawer-panel${docked ? ` drawer-docked drawer-${side}` : ""}${props.className ? ` ${props.className}` : ""}`}
         role={docked ? undefined : "dialog"}
         aria-modal={!docked && open ? true : undefined}
         aria-hidden={open ? undefined : true}
@@ -199,7 +199,4 @@ export function Drawer(props: DrawerProps) {
       </aside>
     </div>
   );
-  return typeof document === "undefined"
-    ? drawer
-    : createPortal(drawer, document.body);
 }

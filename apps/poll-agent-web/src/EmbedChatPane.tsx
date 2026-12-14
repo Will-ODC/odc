@@ -51,6 +51,11 @@ interface OnStepGlobal {
   embed(opts: { el: HTMLElement; token: string }): OnStepBridgeInstance;
 }
 
+interface KickoffSession {
+  key: string;
+  state: "idle" | "started" | "hasHistory";
+}
+
 declare global {
   interface Window {
     OnStep?: OnStepGlobal;
@@ -311,7 +316,7 @@ export function EmbedChatPane({
 
   const instanceRef = useRef<OnStepBridgeInstance | null>(null);
   const toolsRef = useRef<OnStepToolDef[]>([]);
-  const activeKeyRef = useRef<string>("");
+  const sessionRef = useRef<KickoffSession | null>(null);
   const readyRef = useRef(false);
   const kickoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [preloadedKeys] = useState(readPreloadedKeys);
@@ -332,35 +337,68 @@ export function EmbedChatPane({
     writePreloadedKeys(preloadedKeys);
   }
 
-  function kickoffIfFresh(embedded: OnStepBridgeInstance, key: string) {
+  function kickoffIfFresh(
+    embedded: OnStepBridgeInstance,
+    session: KickoffSession,
+    empty = false,
+  ) {
     const currentPoll = pollRef.current;
     const firstVisit = firstVisitRef.current;
-    if (
-      preloadedKeys.has(key) ||
-      key !== sessionKeyFor(currentPoll.id, firstVisit)
-    )
-      return;
-    if (!embedded.sendMessage && !embedded.send) return;
-    markPreloaded(key);
+    const { key } = session;
+    const isCurrent = () =>
+      sessionRef.current === session &&
+      instanceRef.current === embedded &&
+      key === sessionKeyFor(pollRef.current.id, firstVisitRef.current);
+    if (!isCurrent() || session.state !== "idle") return;
+    if (!empty && preloadedKeys.has(key)) return;
+
+    clearKickoffTimer();
+    session.state = "started";
+    if (empty && preloadedKeys.delete(key)) writePreloadedKeys(preloadedKeys);
     const message = buildKickoffMessage(currentPoll, firstVisit);
-    if (embedded.sendMessage) embedded.sendMessage(message);
-    else
-      void embedded.send?.(message).catch(() => {
-        // The automatic briefing is best-effort.
-      });
+    const send = async (retry: boolean) => {
+      try {
+        if (embedded.send) {
+          await embedded.send(message);
+          if (isCurrent()) markPreloaded(key);
+        } else {
+          embedded.sendMessage?.(message);
+        }
+      } catch (error) {
+        if (!isCurrent() || session.state === "hasHistory") return;
+        const unsupported =
+          error === "unsupported" ||
+          (error &&
+            typeof error === "object" &&
+            (("code" in error && error.code === "unsupported") ||
+              ("message" in error && error.message === "unsupported")));
+        if (embedded.send && unsupported) {
+          // The legacy bridge has no delivery acknowledgement.
+          try {
+            embedded.sendMessage?.(message);
+          } catch {
+            // The voter can still start the conversation manually.
+          }
+        } else if (embedded.send && retry) {
+          kickoffTimerRef.current = setTimeout(() => {
+            kickoffTimerRef.current = null;
+            if (isCurrent()) void send(false);
+          }, 1000);
+        }
+      }
+    };
+    void send(true);
   }
 
   function scheduleFallbackKickoff(
     embedded: OnStepBridgeInstance,
-    key: string,
+    session: KickoffSession,
   ) {
+    if (session.state !== "idle" || preloadedKeys.has(session.key)) return;
     clearKickoffTimer();
-    if (preloadedKeys.has(key)) return;
     kickoffTimerRef.current = setTimeout(() => {
       kickoffTimerRef.current = null;
-      if (instanceRef.current === embedded && activeKeyRef.current === key) {
-        kickoffIfFresh(embedded, key);
-      }
+      kickoffIfFresh(embedded, session);
     }, 2500);
   }
 
@@ -624,7 +662,7 @@ export function EmbedChatPane({
         const initialPoll = pollRef.current;
         const initialFirstVisit = firstVisitRef.current;
         const initialKey = sessionKeyFor(initialPoll.id, initialFirstVisit);
-        activeKeyRef.current = initialKey;
+        sessionRef.current = { key: initialKey, state: "idle" };
 
         embedded
           .setContext(() => {
@@ -684,15 +722,17 @@ export function EmbedChatPane({
               setReady(true);
               embedded.setAppearance?.({ mode: "light" });
               onReadyRef.current?.(embedToken);
-              scheduleFallbackKickoff(embedded, activeKeyRef.current);
+              const session = sessionRef.current;
+              if (session) scheduleFallbackKickoff(embedded, session);
             }
           })
           .on("sessionOpened", (payload) => {
             if (cancelled || !payload || typeof payload !== "object") return;
             const info = payload as Record<string, unknown>;
-            const key = activeKeyRef.current;
+            const session = sessionRef.current;
             const openedKey = info.scope_key ?? info.key;
-            if (openedKey != null && openedKey !== key) return;
+            if (!session || (openedKey != null && openedKey !== session.key))
+              return;
 
             // A reused session may be empty. Leave the fallback in place when history is unknown.
             const count = info.message_count ?? info.messageCount;
@@ -701,14 +741,13 @@ export function EmbedChatPane({
               (typeof count === "number" && count > 0)
             ) {
               clearKickoffTimer();
-              markPreloaded(key);
+              session.state = "hasHistory";
             } else if (
               info.has_messages === false ||
               count === 0 ||
               info.created === true
             ) {
-              clearKickoffTimer();
-              kickoffIfFresh(embedded, key);
+              kickoffIfFresh(embedded, session, true);
             }
           })
           .on("error", (err) => {
@@ -746,6 +785,7 @@ export function EmbedChatPane({
       clearKickoffTimer();
       readyRef.current = false;
       instanceRef.current = null;
+      sessionRef.current = null;
       instance?.destroy?.();
     };
   }, [appOrigin, embedToken, readyTimeoutMs]);
@@ -754,9 +794,10 @@ export function EmbedChatPane({
   useEffect(() => {
     const embedded = instanceRef.current;
     if (!embedded) return;
-    if (sessionKey === activeKeyRef.current) return;
+    if (sessionKey === sessionRef.current?.key) return;
     clearKickoffTimer();
-    activeKeyRef.current = sessionKey;
+    const session: KickoffSession = { key: sessionKey, state: "idle" };
+    sessionRef.current = session;
     embedded
       .defineAgent({
         system_prompt: buildSystemPrompt(
@@ -767,7 +808,7 @@ export function EmbedChatPane({
         tools: toolsRef.current,
       })
       .openSession({ key: sessionKey });
-    if (readyRef.current) scheduleFallbackKickoff(embedded, sessionKey);
+    if (readyRef.current) scheduleFallbackKickoff(embedded, session);
   }, [poll, isFirstVisit, sessionKey]);
 
   const alertMessage =
@@ -782,7 +823,9 @@ export function EmbedChatPane({
       role="region"
       aria-label="LL-Lamb embedded poll chat"
     >
-      <PollChatSummary poll={poll} isFirstVisit={isFirstVisit} />
+      {(!ready || alertMessage !== null) && (
+        <PollChatSummary poll={poll} isFirstVisit={isFirstVisit} />
+      )}
       {alertMessage !== null && (
         <div className="error-banner" role="alert">
           <span>{alertMessage}</span>

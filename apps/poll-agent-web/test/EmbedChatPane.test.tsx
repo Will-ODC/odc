@@ -54,6 +54,8 @@ const POLL_B: PollSummary = {
   ],
 };
 
+const storageKey = "odc_poll_agent_preloaded_keys_v1";
+
 afterEach(() => {
   cleanup();
   document.head.querySelector("script[data-onstep-embed]")?.remove();
@@ -63,7 +65,10 @@ afterEach(() => {
   delete window.OnStep;
 });
 
-function installMockOnStep(wrapIframe = false) {
+function installMockOnStep(
+  wrapIframe = false,
+  send?: (message: string) => Promise<unknown>,
+) {
   const handlers: Record<string, Array<(...args: unknown[]) => void>> = {};
   type Agent = { system_prompt: string; tools: { name: string }[] };
   const defineAgentCalls: Agent[] = [];
@@ -111,6 +116,7 @@ function installMockOnStep(wrapIframe = false) {
         sentMessages.push(text);
         return ctrl;
       }),
+      send,
       destroy: destroyMock,
     };
     return ctrl;
@@ -331,6 +337,10 @@ describe("EmbedChatPane & pollReferences", () => {
     expect(screen.getByText(POLL_A.prompt)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(onTimeoutRetry).toHaveBeenCalledTimes(1);
+    act(() => sdk.emit("ready"));
+    expect(screen.queryByText(POLL_A.prompt)).toBeNull();
+    act(() => sdk.emit("error", { message: "Chat disconnected" }));
+    expect(screen.getByText(POLL_A.prompt)).toBeTruthy();
   });
 
   it.each(["timeout", "SDK initialization failure"])(
@@ -502,33 +512,79 @@ describe("EmbedChatPane & pollReferences", () => {
     },
   );
 
-  it("skips a preloaded welcome key but preloads the returning session for that poll", async () => {
-    const sdk = installMockOnStep();
-    const storageKey = "odc_poll_agent_preloaded_keys_v1";
-    window.sessionStorage.setItem(storageKey, '["welcome:park-upgrade"]');
-    const { rerender } = render(pane(POLL_A, true));
+  it.each([{ has_messages: false }, { message_count: 0 }, { created: true }])(
+    "sends a kickoff despite stale preload storage when the SDK reports %o",
+    async (info) => {
+      const send = vi.fn().mockResolvedValue(undefined);
+      const sdk = installMockOnStep(false, send);
+      window.sessionStorage.setItem(storageKey, '["poll:park-upgrade"]');
+      render(pane(POLL_A));
+      await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
+
+      await act(async () => sdk.emit("sessionOpened", info));
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining(POLL_A.title),
+      );
+      expect(sdk.sentMessages).toEqual([]);
+      expect(window.sessionStorage.getItem(storageKey)).toBe(
+        '["poll:park-upgrade"]',
+      );
+    },
+  );
+
+  it("records the kickoff only when delivery resolves, even with duplicate session events", async () => {
+    let confirmDelivery!: () => void;
+    const delivery = new Promise<void>((resolve) => {
+      confirmDelivery = resolve;
+    });
+    const send = vi.fn(() => delivery);
+    const sdk = installMockOnStep(false, send);
+    render(pane(POLL_A));
     await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
-
-    act(() =>
-      sdk.emit("sessionOpened", {
-        scope_key: "welcome:park-upgrade",
-        has_messages: false,
-      }),
+    act(() => {
+      sdk.emit("sessionOpened", { created: true });
+      sdk.emit("sessionOpened", { has_messages: false });
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(window.sessionStorage.getItem(storageKey)).toBeNull();
+    await act(async () => confirmDelivery());
+    expect(window.sessionStorage.getItem(storageKey)).toBe(
+      '["poll:park-upgrade"]',
     );
-    expect(sdk.sentMessages).toEqual([]);
+  });
 
-    rerender(pane(POLL_A));
-    act(() =>
-      sdk.emit("sessionOpened", {
-        scope_key: "poll:park-upgrade",
-        has_messages: false,
-      }),
-    );
+  it.each([false, true])(
+    "retries rejected delivery once after one second unless the poll changes (%s)",
+    async (switchPoll) => {
+      const send = vi.fn().mockRejectedValue(new Error("Delivery failed"));
+      const sdk = installMockOnStep(false, send);
+      const { rerender } = render(pane(POLL_A));
+      await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
+      vi.useFakeTimers();
+      await act(async () => sdk.emit("sessionOpened", { message_count: 0 }));
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(window.sessionStorage.getItem(storageKey)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(999));
+      expect(send).toHaveBeenCalledTimes(1);
+      if (switchPoll) rerender(pane(POLL_B));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(send).toHaveBeenCalledTimes(switchPoll ? 1 : 2);
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(send).toHaveBeenCalledTimes(switchPoll ? 1 : 2);
+      expect(window.sessionStorage.getItem(storageKey)).toBeNull();
+      expect(sdk.sentMessages).toEqual([]);
+    },
+  );
+
+  it("uses the legacy send when the SDK reports unsupported delivery", async () => {
+    const send = vi.fn().mockRejectedValue({ code: "unsupported" });
+    const sdk = installMockOnStep(false, send);
+    render(pane(POLL_A));
+    await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
+    await act(async () => sdk.emit("sessionOpened", { created: true }));
+    expect(send).toHaveBeenCalledTimes(1);
     expect(sdk.sentMessages).toEqual([expect.stringContaining(POLL_A.title)]);
-    expect(JSON.parse(window.sessionStorage.getItem(storageKey)!)).toEqual([
-      "welcome:park-upgrade",
-      "poll:park-upgrade",
-    ]);
+    expect(window.sessionStorage.getItem(storageKey)).toBeNull();
   });
 
   it("preloads after 2500 ms without a session event and cancels stale timers", async () => {
