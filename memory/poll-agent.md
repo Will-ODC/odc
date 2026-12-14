@@ -15,7 +15,7 @@ updates) still applies in full.
   - API: `http://127.0.0.1:8081`
   - Web UI: `http://127.0.0.1:5174/`
 - **CLI paths on macOS non-login zsh:** `PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"` (`gh` is at `/opt/homebrew/bin/gh`, logged in as `Will-ODC`; `pnpm`/`node` at `/usr/local/bin`).
-- **Design backlog:** [`memory/poll-agent-questions.md`](./poll-agent-questions.md) — **30 open**, **14 decided** (`Q-001`–`Q-005`, `Q-007`, `Q-009`, `Q-010`, `Q-012`, `Q-021`, `Q-022`, `Q-026`, `Q-028`, `Q-039`).
+- **Design backlog:** [`memory/poll-agent-questions.md`](./poll-agent-questions.md) — **29 open**, **18 decided** (`Q-001`–`Q-005`, `Q-007`, `Q-009`, `Q-010`, `Q-012`, `Q-014`, `Q-017`, `Q-021`, `Q-022`, `Q-026`, `Q-028`, `Q-039`, `Q-041`, `Q-042`).
 
 ## Live LL-Lamb Env Vars (server-side only, never exposed to browsers)
 
@@ -50,13 +50,18 @@ updates) still applies in full.
   - **PR #865** (`e217605`, `#839`/`#833`): Defaulted desktop AI drawer (`>= 1100px`) to expanded with Minimize (`sessionStorage`-persisted, no initial focus steal), added quiet `"Connecting AI assistant…"` state while `/api/embed/token` resolves, and restored automatic per-poll LL-Lamb briefing kickoff (`odc_poll_agent_preloaded_keys_v1` + 2.5 s fallback, aligned with poll card / ADR-0036; 62 web tests).
   - **PR #866** (`a26efaa`, `#839`/`#833`): Removed `"Ask AI"` from `.path-header`, added right/left edge expand tabs when minimized, added `side="left"` + directional minimize chevrons to `Drawer.tsx`, moved Comments (`#community-feed-drawer`) to a collapsible left drawer (docked open at `>= 1280px` with auto-loaded comments, modal below `1280px`; 64 web tests).
   - **PR #868** (`1870d2d`, `#839`/`#833`): Added xtrace-safe `~/.poll-agent.env` auto-load in `dev-stack.sh`, server-side Bridge token force-refresh (`POST /api/embed/token?refresh=1|true`) with Origin-first check, decoupled HMAC-SHA256 `poll_embed_session` cookie (`POLL_AGENT_COOKIE_SECRET` / `ON_STEP_API_KEY` derived, 5 attempts / 5 min per-voter quota, `Set-Cookie`-before-mint child reuse on 502), client-side 2-retry `onAuthError` cap with manual `Retry` + `Q-021` alert + `403` restart fallback, and removal of the duplicate `Comments` button from `.path-header` (55 backend, 66 web tests).
+  - **PR #876** (`7df9a89`): Extracted `PollStore` interface, `http-auth.ts` helpers, and pluggable comment rankers (64 backend tests; Claude `odc-reviewer` APPROVE WITH NITS).
+  - **PR #875** (`74b3d4b`, `#833`): Concise 2–3 sentence AI opening with `Q-039` guidance, direct folded-row vote editing with navigation lock & saved-ballot recovery check, IPv4 Vite proxy & GET retry (74 web tests; Claude `odc-reviewer` + Antigravity `odc-ui-reviewer` APPROVE WITH NITS).
 
 ## Pending code follow-ups & operator notes (2026-12-13)
 
 - **Open follow-ups & operator notes:**
-  - Verify live LL-Lamb `carbon` layout & 48 px cropped top-bar Tab focus in the demo.
+  - Fix live LL-Lamb `<iframe>` sizing inside `#ai-drawer` (currently fills ~half the drawer instead of 100% × 100%), and verify 48 px cropped top-bar Tab focus in the live demo.
   - Minor doc nit: note 502 `Set-Cookie` behavior on `POST /api/embed/token` in `apps/poll-agent/API.md`.
   - `~/.poll-agent.env` is saved locally and auto-loaded by `dev-stack.sh` for live LL-Lamb runs.
+  - `#860` flat-stream comments mockup draft is awaiting operator approval.
+- **2026-12-13 `/poll` decisions (`memory/poll-agent-questions.md` → Decided):**
+  - `Q-042` (Postgres database, minimal model: Polls, Votes, Comments + voter identity), `Q-014` (seeded demo polls + simple creation form), `Q-017` (sign-in required; Pulse reuse vs lightweight tracked in `Q-045`), `Q-041` (any signed-in voter can create polls).
 - **2026-12-10 `/poll` decisions (`memory/poll-agent-questions.md` → Decided):**
   - `Q-005` (mobile slide-out drawer), `Q-022` (post-vote shows live tally + comments), `Q-021` (LL-Lamb error notice + retry while native vote still works), `Q-007` (neutral, concise, **as simple to understand as possible — paramount**), `Q-009` (every poll always offers "Other / Unsure"), `Q-010` (polite redirect on off-topic chat), `Q-039` (first-time visitor: AI introduces ODC, explains how it works, suggests an action such as trending votes).
   - Pending operator answer: drop `Q-027`, `Q-037`, `Q-038`, `Q-030`, `Q-023` as superseded by the current layout (keep open until confirmed).
@@ -66,4 +71,4 @@ updates) still applies in full.
 1. Live demo on `http://127.0.0.1:5174/` (API `8081`) — runs in `mock-llm` out of the box or with `ON_STEP_API_KEY` for live LL-Lamb.
 2. Mockup (`odc-design`) for desktop feed column width + `#860` comments/community feed as a flat stream (Twitter/Reddit/Facebook style, LL-Lamb styling first), plus a future **left navigation bar** (contents not yet decided by operator) in the backlog for desktop layout coordination — operator approves before build.
 3. Ticket hygiene: rewrite `#833`, `#834`, `#837`–`#840`; close `#836` and `#841` if covered by `#858`/`#859` + `docs/mockups/poll-agent-path.html`.
-4. Run `/poll` on the 30 open questions in `memory/poll-agent-questions.md` (`Q-042` Postgres vs SQLite, `Q-014`/`Q-041` poll creation, `Q-017` voter identity, pruning 5 superseded questions).
+4. Run `/poll` on the 29 open questions in `memory/poll-agent-questions.md` (`Q-045` sign-in architecture, `Q-046` left nav contents, `Q-047` poll form fields, pruning 5 superseded questions).
