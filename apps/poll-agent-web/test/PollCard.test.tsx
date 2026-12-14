@@ -32,6 +32,7 @@ function renderCard(
     savedBallot?: VotePair[];
     results?: PollResults | null;
     startEditing?: boolean;
+    busy?: boolean;
   } = {},
 ) {
   const onSaveVote =
@@ -59,7 +60,7 @@ function renderCard(
       suggestedOption={null}
       focusRequest={0}
       startEditing={opts.startEditing ?? false}
-      busy={false}
+      busy={opts.busy ?? false}
       onSaveVote={onSaveVote}
       onClearDraft={onClearDraft}
       onAddOption={onAddOption}
@@ -423,7 +424,13 @@ describe("Poll card answers", () => {
     },
   );
 
-  it("shows a loading message for pending results", () => {
+  it("shows a loading message while busy and for pending results", () => {
+    renderCard("single", { busy: true });
+    expect(status().textContent).toBe("Getting the question ready…");
+    expect(
+      screen.getByRole("button", { name: /Fenced dog park/ }),
+    ).toHaveProperty("disabled", true);
+    cleanup();
     renderCard("single", { savedBallot: [{ optionId: "other", value: 1 }] });
     expect(screen.getByText("Thanks for voting.")).toBeTruthy();
     expect(screen.getByText("Loading results…")).toBeTruthy();

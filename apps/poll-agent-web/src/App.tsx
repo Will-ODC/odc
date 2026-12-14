@@ -827,6 +827,7 @@ export function App() {
       setSession(res.session);
       setResults(res.results);
       setDraftBallot(null);
+      setStartEditing(false);
       return { ok: true };
     } catch (err) {
       return {

@@ -151,15 +151,17 @@ export function PollCard({
   const problem = method !== "single" ? answerProblem(method, answer) : null;
   const status = saving
     ? "Saving your vote…"
-    : (limitNote ??
-      problem ??
-      answerStatus(
-        method,
-        answer,
-        (id) => poll.themes.find((t) => t.optionId === id)?.label ?? id,
-        choices.length,
-        savedOptionId,
-      ));
+    : busy
+      ? "Getting the question ready…"
+      : (limitNote ??
+        problem ??
+        answerStatus(
+          method,
+          answer,
+          (id) => poll.themes.find((t) => t.optionId === id)?.label ?? id,
+          choices.length,
+          savedOptionId,
+        ));
   const fromSuggestion =
     editing &&
     (draftPairs?.length ?? 0) > 0 &&
