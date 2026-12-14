@@ -32,6 +32,7 @@
   --radius-lg: 16px;
   --radius-xl: 20px;
   --header-height: 52px;
+  --left-nav-width: 200px;
   --ai-drawer-width: 400px;
   --drawer-duration: 220ms;
   --path-width: 720px;
@@ -642,10 +643,14 @@ body {
   background: var(--backdrop);
 }
 .drawer-root.is-docked {
-  top: var(--header-height);
+  --drawer-width: var(--ai-drawer-width);
   left: auto;
-  width: var(--ai-drawer-width);
+  width: var(--drawer-width);
   z-index: 15;
+}
+.drawer-root.drawer-left.is-docked {
+  --drawer-width: var(--left-nav-width);
+  inset-inline: 0 auto;
 }
 .drawer-right.is-docked {
   transition: width var(--drawer-duration) ease-out;
@@ -669,8 +674,10 @@ body {
 .drawer-root.is-modal.is-open .drawer-panel {
   box-shadow: var(--shadow-elevated);
 }
-.drawer-root.is-docked .drawer-panel {
-  width: 100%;
+.drawer-panel.drawer-docked {
+  position: fixed;
+  width: var(--drawer-width);
+  border-radius: 0;
   border-left-color: var(--border);
 }
 .drawer-panel:focus {
@@ -684,6 +691,11 @@ body {
   padding: 6px 8px 6px 16px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
+}
+.drawer-docked .drawer-header {
+  height: var(--header-height);
+  gap: 8px;
+  padding: 0 8px 0 12px;
 }
 .drawer-title {
   margin: 0;
@@ -709,7 +721,7 @@ body {
 }
 .drawer-close:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 .drawer-edge-toggle {
   position: fixed;
@@ -745,6 +757,10 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+.drawer-left .drawer-body {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 .ai-drawer-body {
   overflow: hidden;
@@ -1721,8 +1737,9 @@ svg.line .dot {
   z-index: 20;
   display: flex;
   align-items: center;
-  min-height: var(--header-height);
-  padding-inline-end: var(--path-right);
+  height: var(--header-height);
+  flex-shrink: 0;
+  margin-inline-end: var(--path-right);
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -1756,7 +1773,7 @@ svg.line .dot {
 .path-header:not([hidden])::after {
   content: "";
   position: absolute;
-  inset: 100% var(--path-right) auto 0;
+  inset: 100% 0 auto 0;
   height: var(--edge-toggle-strip, 0px);
   background: var(--bg);
 }
@@ -1808,20 +1825,17 @@ button.left-nav-toggle {
     no-repeat;
 }
 
-.left-nav-rail,
-.drawer-left .left-nav-drawer {
-  background: var(--sidebar-bg);
-  border: 0;
-  border-inline-end: 1px solid var(--border);
-}
-
+.drawer-panel.drawer-left,
 .drawer-left .left-nav-drawer {
   inset: 0 auto 0 0;
-  width: min(280px, 100%);
+  border-left: 0;
+  border-right: 1px solid var(--border);
+  transform: translateX(-100%);
 }
 
-.drawer-left:not(.is-open) .left-nav-drawer {
-  transform: translateX(-100%);
+.drawer-left .left-nav-drawer {
+  background: var(--surface);
+  width: min(280px, 100%);
 }
 
 .left-nav {
@@ -1861,6 +1875,10 @@ button.left-nav-toggle {
   cursor: pointer;
 }
 
+.drawer-root.is-modal .left-nav button {
+  min-height: 44px;
+}
+
 .left-nav button:where(:enabled):hover,
 button.left-nav-toggle:hover {
   background: var(--surface-hover);
@@ -1884,20 +1902,17 @@ button.left-nav-toggle:hover {
 
 @media (min-width: 1100px) {
   .left-nav-docked-open {
-    --left-nav-width: 200px;
     padding-inline-start: var(--left-nav-width);
   }
 
   .left-nav-docked-open.ai-docked-open {
-    /* Reserve 560px for cards and 20px for gutters beside the AI drawer. */
-    --left-nav-width: min(200px, calc(100% - var(--ai-drawer-width) - 580px));
-  }
-
-  .left-nav-rail {
-    position: fixed;
-    inset: 0 auto 0 0;
-    width: var(--left-nav-width);
-    overflow-y: auto;
+    /* Keep room for the rail header and the poll card at the desktop breakpoint. */
+    --ai-drawer-width: clamp(360px, calc(100vw - 740px), 400px);
+    --left-nav-width: clamp(
+      160px,
+      calc(100vw - var(--ai-drawer-width) - 580px),
+      200px
+    );
   }
 }
 
@@ -1975,7 +1990,7 @@ button.left-nav-toggle:hover {
 
 @media (prefers-reduced-motion: no-preference) {
   .path-header {
-    transition: padding-inline var(--drawer-duration) ease-out;
+    transition: margin-inline var(--drawer-duration) ease-out;
   }
   .poll-path {
     transition: margin-inline var(--drawer-duration) ease-out;

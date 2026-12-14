@@ -2318,7 +2318,8 @@ describe("Poll Agent Web UI", () => {
         removeEventListener: vi.fn(),
       })),
     );
-    const embedMock = vi.fn(() => {
+    const embedMock = vi.fn(({ el }: { el: HTMLElement }) => {
+      el.append(document.createElement("iframe"));
       const c = {
         setContext: () => c,
         defineAgent: () => c,
@@ -2380,6 +2381,9 @@ describe("Poll Agent Web UI", () => {
 
     // Flip modal -> docked with focus inside: focus stays in drawer, embed does not remount.
     const aiClose = within(aiPanel).getByRole("button", { name: "Close" });
+    aiClose.focus();
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(aiPanel.querySelector("iframe"));
     aiClose.focus();
     act(() => onMediaChange?.({ matches: true } as MediaQueryListEvent));
     expect(aiPanel.getAttribute("role")).toBeNull();
@@ -2470,7 +2474,7 @@ describe("Poll Agent Web UI", () => {
       "Poll Agent",
     );
     await user.click(homeMenu);
-    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Close navigation" }));
     expect(document.activeElement).toBe(homeMenu);
     const homeNav = await openNav();
     expect(
@@ -2539,11 +2543,29 @@ describe("Poll Agent Web UI", () => {
     expect(main.getByRole("heading", { name: "Comments (1)" })).toBeTruthy();
     expect(document.getElementById("community-feed-drawer")).toBeNull();
     expect(document.querySelector(".drawer-edge-left")).toBeNull();
+    const aiDrawer = document.getElementById("ai-drawer")!;
+    const rail = document.getElementById("left-nav")!;
+    const railHeader = within(rail).getByRole("heading", {
+      name: "Navigation",
+    }).parentElement!;
+    expect(aiDrawer.parentElement?.parentElement).toBe(
+      rail.parentElement?.parentElement,
+    );
+    expect(aiDrawer.closest(".is-docked.is-open")).toBeTruthy();
     expect(
-      document.getElementById("ai-drawer")?.closest(".is-docked.is-open"),
-    ).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Hide navigation" }));
+      screen.queryByRole("button", { name: "Show navigation" }),
+    ).toBeNull();
+    const hideNav = within(railHeader).getByRole("button", {
+      name: "Hide navigation",
+    });
+    screen.getByRole("link", { name: "← All polls" }).focus();
+    await user.tab();
+    expect(document.activeElement).toBe(hideNav);
+    await user.keyboard("{Enter}");
     expect(screen.queryByRole("navigation")).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Show navigation" }),
+    );
     unmount();
     render(<App />);
     await user.click(
@@ -2552,6 +2574,15 @@ describe("Poll Agent Web UI", () => {
     expect(
       screen.getByRole("navigation", { name: "Primary navigation" }),
     ).toBeTruthy();
+    expect(document.activeElement).toBe(document.getElementById("left-nav"));
+    await user.click(screen.getByRole("link", { name: "← All polls" }));
+    expect(
+      screen.queryByRole("button", { name: "Show navigation" }),
+    ).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Hide navigation" }));
+    const homeMenu = screen.getByRole("button", { name: "Show navigation" });
+    expect(homeMenu.closest(".home-header")).toBeTruthy();
+    expect(document.activeElement).toBe(homeMenu);
   });
 
   it("requests a fresh token and remounts a stalled iframe on Retry", async () => {
