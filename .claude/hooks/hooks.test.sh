@@ -118,6 +118,7 @@ check "accepted form on two lines" 2 "$(merge "$M 101 $OK
 echo done")"
 check "apostrophe in double quotes before a merge" 2 "$(merge "echo \"Merging, don't stop\" && $M 102 --squash && echo 'ok'")"
 check "apostrophe before a quoted substitution" 2 "$(merge "echo \"it's time\"; out=\"\$($M 102 --squash)\"; echo 'done'")"
+check "escaped apostrophe outside quotes" 2 "$(merge "echo don\\'t; $M 102 --squash; echo 'x'")"
 # Fails closed when the regex cannot be read (no git, no skill file).
 mkdir -p "$tmp/empty"
 jq -n --arg c "$M 101" '{tool_name:"Bash", tool_input:{command:$c}}' |
