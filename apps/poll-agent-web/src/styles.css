@@ -369,6 +369,7 @@ body {
 }
 
 .home-shell {
+  width: 100%;
   max-width: 960px;
   margin: 0 auto;
   padding: 36px 24px 56px;
@@ -1734,7 +1735,7 @@ svg.line .dot {
 }
 
 .poll-path a,
-.path-header :is(a, button) {
+.path-header :is(a, button):not([hidden]) {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
@@ -1751,6 +1752,117 @@ svg.line .dot {
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;
+}
+
+.path-header button.left-nav-toggle {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+}
+
+.left-nav-toggle span {
+  width: 18px;
+  height: 12px;
+  border-block: 2px solid currentColor;
+  background: linear-gradient(currentColor, currentColor) center / 100% 2px
+    no-repeat;
+}
+
+.left-nav-rail,
+.drawer-left .left-nav-drawer {
+  background: var(--sidebar-bg);
+  border: 0;
+  border-inline-end: 1px solid var(--border);
+}
+
+.drawer-left .left-nav-drawer {
+  inset: 0 auto 0 0;
+  width: min(280px, 100%);
+}
+
+.drawer-left:not(.is-open) .left-nav-drawer {
+  transform: translateX(-100%);
+}
+
+.left-nav {
+  padding: 10px 6px;
+}
+
+.left-nav h2 {
+  margin: 10px 0 4px;
+  padding: 10px 6px 0;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.left-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.left-nav button {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.8125rem;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.left-nav button[aria-current="page"] {
+  background: var(--surface-active);
+  color: var(--accent-hover);
+  font-weight: 600;
+}
+
+.left-nav button:enabled:hover,
+.path-header .left-nav-toggle:hover {
+  background: var(--surface-hover);
+}
+
+.left-nav button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.left-nav button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+@media (min-width: 1100px) {
+  .left-nav-docked-open {
+    /* Reserve 560px for cards and 20px for gutters beside the AI drawer. */
+    --left-nav-width: min(200px, calc(100% - var(--ai-drawer-width) - 580px));
+    padding-inline-start: var(--left-nav-width);
+  }
+
+  .left-nav-rail {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: var(--left-nav-width);
+    overflow-y: auto;
+  }
+}
+
+@media (1100px <= width < 1224px) {
+  .left-nav-docked-open {
+    --path-gutter: 10px;
+  }
 }
 
 .path-header a[aria-disabled="true"],
