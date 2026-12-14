@@ -14,6 +14,8 @@ export interface PollComment {
   createdAt: string;
 }
 
+export type CommentRanker = (comments: readonly PollComment[]) => PollComment[];
+
 export type ModerationCategory =
   "harassment" | "violence_or_harm" | "illegal_or_doxxing";
 
@@ -75,34 +77,26 @@ function byTrending(a: PollComment, b: PollComment): number {
   return b.createdAt.localeCompare(a.createdAt);
 }
 
-/**
- * Orders comments to support diverse viewpoints and prevent echo chambers:
- * - "trending": highest endorsements first, then newest.
- * - "random": unbiased Fisher–Yates shuffle.
- * - "balanced": interleaves comments across distinct option perspectives
- *   (agreeing, opposing, alternative) and injects a random voice near the top
- *   so nobody is algorithmically cut off.
- */
-export function sortComments(
-  comments: PollComment[],
-  sort: CommentSort,
+function rankRandom(
+  comments: readonly PollComment[],
+  randomFn: () => number = Math.random,
+): PollComment[] {
+  const copy = comments.map((c) => ({ ...c }));
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(randomFn() * (i + 1));
+    const tmp = copy[i]!;
+    copy[i] = copy[j]!;
+    copy[j] = tmp;
+  }
+  return copy;
+}
+
+function rankBalanced(
+  comments: readonly PollComment[],
   randomFn: () => number = Math.random,
 ): PollComment[] {
   const copy = comments.map((c) => ({ ...c }));
   if (copy.length <= 1) return copy;
-
-  if (sort === "trending") {
-    return copy.sort(byTrending);
-  }
-  if (sort === "random") {
-    for (let i = copy.length - 1; i > 0; i -= 1) {
-      const j = Math.floor(randomFn() * (i + 1));
-      const tmp = copy[i]!;
-      copy[i] = copy[j]!;
-      copy[j] = tmp;
-    }
-    return copy;
-  }
 
   // "balanced": bucket by perspective (optionId or "__general__"), sort each
   // bucket by trending, then round-robin interleave across buckets.
@@ -137,6 +131,36 @@ export function sortComments(
     if (picked) interleaved.splice(2, 0, picked);
   }
   return interleaved;
+}
+
+export const COMMENT_RANKERS: Readonly<Record<CommentSort, CommentRanker>> = {
+  balanced: rankBalanced,
+  trending: (comments) => comments.map((c) => ({ ...c })).sort(byTrending),
+  random: rankRandom,
+};
+
+/**
+ * Orders comments to support diverse viewpoints and prevent echo chambers:
+ * - "trending": highest endorsements first, then newest.
+ * - "random": unbiased Fisher–Yates shuffle.
+ * - "balanced": interleaves comments across distinct option perspectives
+ *   (agreeing, opposing, alternative) and injects a random voice near the top
+ *   so nobody is algorithmically cut off.
+ */
+export function sortComments(
+  comments: readonly PollComment[],
+  sort: CommentSort = "balanced",
+  rankers:
+    | Readonly<Record<CommentSort, CommentRanker>>
+    | (() => number) = COMMENT_RANKERS,
+): PollComment[] {
+  if (typeof rankers === "function") {
+    // Preserve the existing custom random source argument.
+    if (sort === "random") return rankRandom(comments, rankers);
+    if (sort === "trending") return COMMENT_RANKERS.trending(comments);
+    return rankBalanced(comments, rankers);
+  }
+  return rankers[sort](comments);
 }
 
 export const SEEDED_COMMENTS: PollComment[] = [

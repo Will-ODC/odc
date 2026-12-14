@@ -5,6 +5,7 @@ import {
   type CommentSort,
   type PollComment,
 } from "./comments.js";
+import type { PollStore } from "./store.js";
 import {
   getVoteMethod,
   type MethodParams,
@@ -449,7 +450,7 @@ export const SEEDED_POLLS: Poll[] = [
   },
 ];
 
-export class InMemoryPollStore {
+export class InMemoryPollStore implements PollStore {
   private readonly polls = new Map<string, Poll>();
   private readonly sessions = new Map<string, PollSession>();
   // Map<pollId, Map<voterId, VotePair[]>> — one ADR-0021 ballot per voter per poll.

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { InMemoryPollStore } from "./domain.js";
+import type { PollStore } from "./store.js";
 
 const MCP_PROTOCOL_VERSION = "2025-06-18";
 
@@ -133,7 +133,7 @@ function toolResult(
 
 export function handleMcpRequest(
   rawBody: unknown,
-  store: InMemoryPollStore,
+  store: PollStore,
 ): McpHttpResult {
   const parsed = JsonRpcRequestSchema.safeParse(rawBody);
   if (!parsed.success) {

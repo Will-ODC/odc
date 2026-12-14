@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   buildServer,
+  COMMENT_RANKERS,
   DefaultModerationService,
+  SEEDED_COMMENTS,
   sortComments,
   type PollComment,
 } from "../src/index.js";
@@ -87,6 +89,37 @@ describe("Comment moderation & anti-echo-chamber sorting", () => {
 
     const randomized = sortComments(sample, "random", () => 0);
     assert.equal(randomized.length, 4);
+  });
+
+  it("ships rankers that copy comments and accepts a custom ranker for the default sort", () => {
+    const first = Object.freeze({ ...SEEDED_COMMENTS[0]! });
+    const second = Object.freeze({ ...SEEDED_COMMENTS[1]! });
+    const sample = Object.freeze([second, first]);
+
+    for (const rank of Object.values(COMMENT_RANKERS)) {
+      const ranked = rank(sample);
+      assert.notStrictEqual(ranked, sample);
+      assert.deepEqual(ranked.map((comment) => comment.id).sort(), [
+        first.id,
+        second.id,
+      ]);
+      for (const comment of ranked) {
+        assert.notStrictEqual(
+          comment,
+          sample.find(({ id }) => id === comment.id),
+        );
+      }
+    }
+
+    assert.deepEqual(sortComments(sample), sample);
+    assert.deepEqual(
+      sortComments(sample, undefined, {
+        ...COMMENT_RANKERS,
+        balanced: (comments) =>
+          comments.map((comment) => ({ ...comment })).reverse(),
+      }),
+      [first, second],
+    );
   });
 });
 
