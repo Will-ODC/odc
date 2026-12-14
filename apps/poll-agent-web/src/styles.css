@@ -721,7 +721,7 @@ body {
 }
 .drawer-close:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 .drawer-edge-toggle {
   position: fixed;
@@ -1834,7 +1834,7 @@ button.left-nav-toggle {
 }
 
 .drawer-left .left-nav-drawer {
-  background: var(--sidebar-bg);
+  background: var(--surface);
   width: min(280px, 100%);
 }
 
@@ -1873,6 +1873,10 @@ button.left-nav-toggle {
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
+}
+
+.drawer-root.is-modal .left-nav button {
+  min-height: 44px;
 }
 
 .left-nav button:where(:enabled):hover,

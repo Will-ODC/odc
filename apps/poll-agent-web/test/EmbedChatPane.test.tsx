@@ -553,6 +553,44 @@ describe("EmbedChatPane & pollReferences", () => {
     );
   });
 
+  it.each([true, false])(
+    "handles a kickoff settling after switching polls (delivered: %s)",
+    async (delivered) => {
+      let confirmDelivery!: () => void;
+      let rejectDelivery!: (error: Error) => void;
+      const delivery = new Promise<void>((resolve, reject) => {
+        confirmDelivery = resolve;
+        rejectDelivery = reject;
+      });
+      const send = vi.fn(() => delivery);
+      const sdk = installMockOnStep(false, send);
+      const { rerender } = render(pane(POLL_A));
+      await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
+      vi.useFakeTimers();
+      await act(async () =>
+        sdk.emit("sessionOpened", {
+          scope_key: "poll:park-upgrade",
+          message_count: 0,
+        }),
+      );
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining(POLL_A.title),
+      );
+
+      rerender(pane(POLL_B));
+      expect(sdk.openSessions.at(-1)).toEqual({ key: "poll:transit-priority" });
+      await act(async () => {
+        if (delivered) confirmDelivery();
+        else rejectDelivery(new Error("Delivery failed"));
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(window.sessionStorage.getItem(storageKey)).toBe(
+        delivered ? '["poll:park-upgrade"]' : null,
+      );
+    },
+  );
+
   it.each([false, true])(
     "retries rejected delivery once after one second unless the poll changes (%s)",
     async (switchPoll) => {
@@ -633,6 +671,42 @@ describe("EmbedChatPane & pollReferences", () => {
     expect(sdk.sentMessages).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it.each([
+    { history: { has_messages: true }, empty: { has_messages: false } },
+    { history: { message_count: 2 }, empty: { message_count: 0 } },
+  ])(
+    "remembers $history across poll switches until the SDK reports $empty",
+    async ({ history, empty }) => {
+      const sdk = installMockOnStep();
+      const { rerender } = render(pane(POLL_A));
+      await waitFor(() => expect(sdk.embedMock).toHaveBeenCalledTimes(1));
+      vi.useFakeTimers();
+      const opened = (info: object) =>
+        sdk.emit("sessionOpened", { scope_key: "poll:park-upgrade", ...info });
+      act(() => {
+        sdk.emit("ready");
+        opened(history);
+      });
+
+      rerender(pane(POLL_B));
+      act(() => vi.advanceTimersByTime(2500));
+      expect(sdk.sentMessages).toEqual([expect.stringContaining(POLL_B.title)]);
+
+      rerender(pane(POLL_A));
+      act(() => {
+        opened({ created: false });
+        vi.advanceTimersByTime(2500);
+      });
+      expect(sdk.sentMessages).toEqual([expect.stringContaining(POLL_B.title)]);
+
+      act(() => opened(empty));
+      expect(sdk.sentMessages).toEqual([
+        expect.stringContaining(POLL_B.title),
+        expect.stringContaining(POLL_A.title),
+      ]);
+    },
+  );
 
   it.each([false, true])(
     "uses the fallback for a reused session without history metadata (reported before ready: %s)",
