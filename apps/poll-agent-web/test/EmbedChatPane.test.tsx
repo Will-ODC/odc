@@ -390,6 +390,9 @@ describe("EmbedChatPane & pollReferences", () => {
     const retry = screen.getByRole("button", { name: "Retry" });
     expect(alert.contains(retry)).toBe(true);
     expect(iframe?.closest("[hidden]")).toBeTruthy();
+    act(() => sdk.emit("ready", {}));
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(iframe?.closest("[hidden]")).toBeTruthy();
     fireEvent.click(retry);
     expect(onTimeoutRetry).toHaveBeenCalledTimes(1);
     expect(onAuthError).not.toHaveBeenCalled();

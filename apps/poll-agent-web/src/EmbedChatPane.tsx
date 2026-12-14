@@ -803,10 +803,7 @@ export function EmbedChatPane({
       {!ready && alertMessage === null && (
         <p className="embed-loading">Opening poll chat…</p>
       )}
-      <div
-        className="embed-frame-clip"
-        hidden={timedOut || (!ready && embedError !== null)}
-      >
+      <div className="embed-frame-clip" hidden={alertMessage !== null}>
         <div ref={containerRef} className="embed-frame-host" />
       </div>
     </div>
