@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Poll Agent — conversational poll API with LLM-assisted categorization.",
+  "description": "Poll Agent \u2014 conversational poll API with LLM-assisted categorization.",
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
     "dev": "pnpm build && node dist/src/dev-server.js",
@@ -14,9 +14,11 @@
   },
   "dependencies": {
     "fastify": "^5.11.3",
+    "pg": "^8.13.0",
     "zod": "4.6.6"
   },
   "devDependencies": {
-    "@types/node": "^20.14.0"
+    "@types/node": "^20.14.0",
+    "@types/pg": "^8.11.0"
   }
 }
