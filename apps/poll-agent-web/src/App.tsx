@@ -33,6 +33,7 @@ import { Drawer } from "./Drawer.js";
 import { LeftNav } from "./LeftNav.js";
 import {
   EmbedChatPane,
+  PollChatSummary,
   QuestionChips,
   preloadOnStepSdk,
 } from "./EmbedChatPane.js";
@@ -1385,6 +1386,12 @@ export function App() {
             className="ai-drawer"
           >
             <div className="ai-drawer-body">
+              {(!embedReady || embedAuthError) && (
+                <PollChatSummary
+                  poll={activePoll}
+                  isFirstVisit={isFirstVisit}
+                />
+              )}
               {embedAuthError && (
                 <div className="error-banner" role="alert">
                   <span>{embedAuthError}</span>
@@ -1408,6 +1415,7 @@ export function App() {
                 embedInfo.appOrigin &&
                 activePoll && (
                   <EmbedChatPane
+                    key={embedAttemptRef.current}
                     poll={activePoll}
                     embedToken={embedInfo.embedToken}
                     appOrigin={embedInfo.appOrigin}
@@ -1417,6 +1425,7 @@ export function App() {
                     isFirstVisit={isFirstVisit}
                     onReady={handleEmbedReady}
                     onAuthError={handleEmbedAuthError}
+                    onTimeoutRetry={handleRetryEmbed}
                     onSelectOption={handleSelectTrending}
                     onProposeBallot={handleBridgeProposeBallot}
                     onGetResults={handleGetResults}
@@ -1433,14 +1442,6 @@ export function App() {
                     aria-label="Poll conversation"
                     aria-live="polite"
                   >
-                    {isFirstVisit && (
-                      <div className="bubble assistant">
-                        <div>
-                          Welcome to Online Democracy Commons! Neighbors use
-                          this space to discuss local ideas and vote together.
-                        </div>
-                      </div>
-                    )}
                     {!isFirstVisit &&
                       chatMessages.length === 0 &&
                       !thinking &&

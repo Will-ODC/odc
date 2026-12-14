@@ -3,6 +3,7 @@ import {
   cleanup,
   render,
   screen,
+  fireEvent,
   waitFor,
   within,
 } from "@testing-library/react";
@@ -104,6 +105,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.sessionStorage.clear();
@@ -2350,6 +2352,7 @@ describe("Poll Agent Web UI", () => {
     expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
     expect(questionCard()).toBeTruthy();
     const aiPanel = document.getElementById("ai-drawer")!;
+    expect(within(aiPanel).getByText(SAMPLE_POLL.prompt)).toBeTruthy();
     expect(within(aiPanel).getByRole("status").textContent).toBe(
       "Connecting AI assistant…",
     );
@@ -2549,6 +2552,65 @@ describe("Poll Agent Web UI", () => {
     expect(
       screen.getByRole("navigation", { name: "Primary navigation" }),
     ).toBeTruthy();
+  });
+
+  it("requests a fresh token and remounts a stalled iframe on Retry", async () => {
+    const destroy = vi.fn();
+    const embed = vi.fn(() => {
+      const bridge = {
+        setContext: () => bridge,
+        defineAgent: () => bridge,
+        on: () => bridge,
+        openSession: () => bridge,
+        destroy,
+      };
+      return bridge;
+    });
+    window.OnStep = { defineTool: (tool) => tool, embed };
+    const tokenUrls: string[] = [];
+    let resolveToken!: (response: Response) => void;
+    const initialToken = new Promise<Response>((resolve) => {
+      resolveToken = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/polls") return jsonResponse({ polls: [SAMPLE_POLL] });
+        if (url.endsWith("/sessions"))
+          return jsonResponse({ session: makeSession() }, 201);
+        if (url.startsWith("/api/embed/token")) {
+          tokenUrls.push(url);
+          return url.endsWith("?refresh=1")
+            ? jsonResponse(COMMENT_EMBED)
+            : initialToken;
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Ask AI" }));
+    const drawer = screen.getByRole("dialog", { name: "Ask AI" });
+    vi.useFakeTimers();
+    await act(async () => resolveToken(jsonResponse(COMMENT_EMBED)));
+    expect(embed).toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(8000));
+    const alert = within(drawer).getByRole("alert");
+    expect(within(drawer).getByText(SAMPLE_POLL.prompt)).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    });
+    expect(tokenUrls).toEqual([
+      "/api/embed/token",
+      "/api/embed/token?refresh=1",
+    ]);
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(embed).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(drawer);
+    expect(within(drawer).getByText("Opening poll chat…")).toBeTruthy();
   });
 
   it("caps automatic onAuthError retries at 2 with ?refresh=1, shows manual Retry while keeping poll card usable, and resets after ready", async () => {
