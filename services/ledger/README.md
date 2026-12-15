@@ -1,8 +1,8 @@
 # ledger
 
 **Status: Phase 1, built.** Storage, the EV-26 checker, the single writer,
-the public read API, the operator write path and ballot batching are built
-and wired into the server. The signer service (`services/signer/`) does not
+the public read API, the operator and registration write paths and ballot
+batching are built and wired into the server. The signer service (`services/signer/`) does not
 exist yet: batching is tested against an HTTP double of its documented API
 (`tests/support/fake-signer.ts`). Built against the contracts RELEASE
 CANDIDATE (ADR-0007).
@@ -12,8 +12,8 @@ CANDIDATE (ADR-0007).
 The append-only, hash-chained event log: the single writer of truth. Every
 event is checked before it is stored (`evolution.md` EV-26), so the stored
 log always exports as a file both independent verifiers call `VALID`. The
-checker verifies both versions of `participant_registered` in exports.
-It owns
+checker verifies both versions of `participant_registered` in exports, and
+the write path accepts v2 registrations from identity. The ledger owns
 its Postgres database; no other service reads it. Rules for agents are in
 `CLAUDE.md`; the full spec is `docs/implementation-plan.md` §"ledger".
 
@@ -21,13 +21,14 @@ its Postgres database; no other service reads it. Rules for agents are in
 
 Two ports, both documented in `API.md`. The **public** port serves
 `GET /events` (`contracts/read-api.md`), `GET /head` and `GET /export`; it is
-unauthenticated and read-only. The **internal** port takes the operator's
-signed appends (`POST /appends`) and close calls
-(`POST /issues/{issue_id}/close`). It requires mutual TLS (ADR-0053): it
-admits only `identity` (v2 registrations, not yet enabled) and `operator`,
-named by the client certificate's single SPIFFE URI SAN, and refuses
-everyone else at the handshake. Bind it to a private network as well; it is
-never platform health-checked.
+unauthenticated and read-only. The **internal** port takes conditional
+appends (`POST /appends`): the operator's signed `genesis` and
+`issue_created`, and identity's `participant_registered` v2 registrations;
+and the operator's close calls (`POST /issues/{issue_id}/close`). It requires
+mutual TLS (ADR-0053): it admits only `identity` (v2 registrations only) and
+`operator`, named by the client certificate's single SPIFFE URI SAN, and
+refuses everyone else at the handshake. Bind it to a private network as well;
+it is never platform health-checked.
 The ledger's one outbound call is to the signer, on the ballot write path
 (`API.md` "Calls the ledger makes"): `src/batching/` seals, orders, signs and
 appends ballot batches through `src/clients/signer.ts`.
@@ -83,8 +84,8 @@ Without `LEDGER_DATABASE_URL` the DB tests skip; `LEDGER_REQUIRE_DATABASE=1`
 drops its own throwaway database.
 
 Both independent verifiers also judge the ledger's own exports as black boxes
-(`tests/verifiers/export.verify.ts`): a chain of operator events built over
-HTTP and a chain of ballot batches built by the batcher must be `VALID` to
+(`tests/verifiers/export.verify.ts`): a chain of operator events and v2
+registrations built over HTTP and a chain of ballot batches built by the batcher must be `VALID` to
 both, and byte flips must be `INVALID` at the line the ledger names. It is not
 part of `test`; CI runs it as its own step:
 
