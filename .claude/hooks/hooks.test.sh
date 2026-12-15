@@ -42,6 +42,7 @@ case "$sel" in
   106) printf 'apps/pulse/CLAUDE.md\n' ;;
   107) printf '.claude/settings.json\n' ;;
   108) printf '.claude/agents/odc-verifier-builder.md\n' ;;
+  109) printf 'REVIEW.md\n' ;;
   "") printf 'apps/pulse/src/b.ts\n' ;;
   *) echo "no pull requests found" >&2; exit 1 ;;
 esac
@@ -77,6 +78,7 @@ check "contracts PR is blocked" 2 "$(merge "$M 102 $OK")"
 check "contracts PR after cd" 2 "$(merge "cd /tmp/x && $M 102 $OK")"
 check "pipeline skill PR is blocked" 2 "$(merge "$M 103 $OK")"
 check "reviewer agent PR is blocked" 2 "$(merge "$M 105 $OK")"
+check "root REVIEW.md PR is blocked" 2 "$(merge "$M 109 $OK")"
 check "hook files are self-protected" 2 "$(merge "$M 104 $OK")"
 check "settings.json is self-protected" 2 "$(merge "$M 107 $OK")"
 check "verifier-builder agent is self-protected" 2 "$(merge "$M 108 $OK")"

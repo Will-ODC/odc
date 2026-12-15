@@ -124,10 +124,12 @@ PR whose diff touches one of these (operator, 2026-11-07):
   `.claude/skills/lead/`, `.claude/agents/odc-reviewer.md`,
   `.claude/agents/odc-ui-reviewer.md`, `.claude/agents/odc-navigator.md`, and
   root `CLAUDE.md` and `REVIEW.md`;
-- CI and guards: `.github/` and `lefthook.yml`.
+- CI and guards: `.github/`, `lefthook.yml`, and the Claude Code hooks that
+  enforce these rules: `.claude/settings.json`, `.claude/hooks/` and
+  `.claude/agents/odc-verifier-builder.md`.
 
 Check it with one command, which prints nothing when the orchestrator may merge:
-`gh pr diff <N> --name-only | grep -E '^(contracts/|docs/charter\.md$|services/verifier/|tools/verifier-ts/|\.claude/skills/(odc-(orchestration|pipeline)|lead)/|\.claude/agents/odc-(ui-reviewer|reviewer|navigator)\.md$|CLAUDE\.md$|REVIEW\.md$|\.github/|lefthook\.yml$)'`
+`gh pr diff <N> --name-only | grep -E '^(contracts/|docs/charter\.md$|services/verifier/|tools/verifier-ts/|\.claude/skills/(odc-(orchestration|pipeline)|lead)/|\.claude/agents/odc-(ui-reviewer|reviewer|navigator)\.md$|CLAUDE\.md$|REVIEW\.md$|\.github/|lefthook\.yml$|\.claude/(settings\.json$|hooks/|agents/odc-verifier-builder\.md$))'`
 
 **Properly reviewed** means all of these:
 
@@ -136,8 +138,9 @@ Check it with one command, which prints nothing when the orchestrator may merge:
   commit needs a fresh `odc-reviewer` on the new head. When the only new commit
   is a `master` merge whose conflict resolution changed no code or tests, a
   short review of `git diff <approved-sha> <head>` is enough;
-- for a **UI PR** — one that touches `apps/pulse-web/**`, `services/web/**`,
-  `docs/mockups/**`, or user-visible strings in `apps/pulse/**` — also an
+- for a **UI PR** — one that touches `apps/pulse-web/**`, `apps/poll-agent-web/**`,
+  `services/web/**`, `docs/mockups/**`, or user-visible strings in
+  `apps/pulse/**` or `apps/poll-agent/**` — also an
   APPROVE or APPROVE WITH NITS from a fresh `odc-ui-reviewer` (a senior UI and
   design reviewer that checks the screens in the real browser) on the same
   sha. Start it in a review worktree at the PR head, like `odc-reviewer`, and

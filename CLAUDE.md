@@ -5,9 +5,10 @@ Two documents govern the ODC core: `docs/charter.md` (principles) and
 `docs/implementation-plan.md` (services and build order). When code and
 charter conflict, the charter wins; stop and flag it.
 
-**One deliberate exception:** `apps/pulse` and `apps/pulse-web` are
-**charter-exempt** by operator decision — see `apps/pulse/CLAUDE.md` and
-`memory/pulse.md`. Do not apply charter rules there, and do not relax them
+**Deliberate exceptions:** `apps/pulse`, `apps/pulse-web`, `apps/poll-agent`
+and `apps/poll-agent-web` are **charter-exempt** by operator decision — see
+`apps/pulse/CLAUDE.md`, `apps/poll-agent/CLAUDE.md`, `memory/pulse.md` and
+`memory/poll-agent.md`. Do not apply charter rules there, and do not relax them
 anywhere else.
 
 ## Repo map
@@ -26,9 +27,11 @@ services/        # charter-governed core
   verifier/      # Go CLI; built from contracts/ ONLY, in a fresh context
   web/           # human client (Phase 2, not started)
   mcp/           # thin protocol wrapper (Phase 3)
-apps/            # charter-EXEMPT product workstream
+apps/            # charter-EXEMPT product workstreams
   pulse/         # API server: identity, voting, authoring, storage
   pulse-web/     # React conversation client; nginx fronts the API
+  poll-agent/    # Poll Agent API server
+  poll-agent-web/ # Poll Agent React client
 tests/           # cross-package test workspaces (not runtime owners)
   pulse-integration/ # real-HTTP suites for Pulse and its browser client
 tools/           # fixtures-gen, rehearsal, verifier-ts (second verifier)
