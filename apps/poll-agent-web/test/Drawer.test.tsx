@@ -53,15 +53,21 @@ describe("Drawer", () => {
         name: "Minimize AI drawer",
       });
       expect(minimize.getAttribute("title")).toBe("Minimize AI drawer");
-      expect(minimize.querySelector('[aria-hidden="true"]')?.textContent).toBe(
-        "›",
+      const icon = minimize.querySelector(
+        'svg[aria-hidden="true"][data-panel-icon="right"][data-panel-open="true"]',
       );
+      expect(icon).toBeTruthy();
+      const heading = screen.getByRole("heading", { name: "Side panel" });
+      expect(
+        heading.compareDocumentPosition(minimize) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
     } finally {
       input.remove();
     }
   });
 
-  it("opens on the left and uses a minimize chevron only when docked", async () => {
+  it("opens on the left and uses a split-panel toggle on the far left when docked", async () => {
     const user = userEvent.setup();
     const { rerender } = render(<Harness side="left" />);
     const trigger = screen.getByRole("button", { name: "Toggle" });
@@ -77,7 +83,16 @@ describe("Drawer", () => {
     const minimize = screen.getByRole("button", {
       name: "Minimize comments drawer",
     });
-    expect(minimize.textContent).toBe("‹");
+    expect(
+      minimize.querySelector(
+        'svg[aria-hidden="true"][data-panel-icon="left"][data-panel-open="true"]',
+      ),
+    ).toBeTruthy();
+    const heading = screen.getByRole("heading", { name: "Side panel" });
+    expect(
+      minimize.compareDocumentPosition(heading) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     await user.click(minimize);
     expect(panel.closest(".is-open")).toBeNull();
     expect(document.activeElement).toBe(trigger);
