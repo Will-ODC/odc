@@ -65,7 +65,7 @@ other paths.
    | a migration, schema or grant         | `odc-storage`             |
    | `contracts/`                         | `odc-contracts`           |
    | an endpoint or cross-package client  | `odc-service-boundaries`  |
-   | any code (tests owed for the change) | `odc-testing`             |
+   | any code (tests owed for the change) | `odc-testing` (preloaded) |
    | UI code or copy                      | `odc-ui` (code side only) |
    | CI, hooks, `.github/`                | `odc-pipeline`            |
 
