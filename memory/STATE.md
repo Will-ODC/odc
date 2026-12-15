@@ -193,7 +193,8 @@ Optional, from ADR-0034 owed item 4: `docs/security/attacks/check-unknown-batchi
 - Guard tests fail closed on setup errors and require the intended diagnostic
   for negative cases (#497).
 - Review/merge routing updates landed in #483/#493; the current rules live in
-  `.claude/skills/odc-orchestration`, `odc-code-review` and `odc-pipeline`.
+  `.claude/skills/odc-orchestration`, `odc-pipeline`, `.claude/agents/odc-reviewer.md`
+  and root `REVIEW.md`.
 
 ## Standing decisions — one line each
 

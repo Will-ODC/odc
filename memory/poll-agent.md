@@ -3,8 +3,8 @@
 **Charter-exempt.** Like Pulse, `apps/poll-agent` and `apps/poll-agent-web` are
 an experimental product workstream under `apps/` and are not governed by
 `docs/charter.md`. Standard ODC engineering discipline (`odc-testing`,
-`odc-pipeline`, `odc-code-review`, `odc-ui`, import boundaries, and memory
-updates) still applies in full.
+`odc-pipeline`, review per `odc-reviewer.md` and `REVIEW.md`, `odc-ui`, import
+boundaries, and memory updates) still applies in full.
 
 ## Session Recovery Quick Reference
 

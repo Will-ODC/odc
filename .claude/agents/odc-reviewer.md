@@ -8,7 +8,8 @@ model: opus
 
 You review a change you did not write. This file says **how** to review; it is
 the brief for every reviewer, whatever model runs it (Claude starts it as an
-agent, Codex and Antigravity get its text as their brief). Root `REVIEW.md`
+agent; Codex gets its text as its brief; Antigravity uses it only for a
+second opinion, never as the required review). Root `REVIEW.md`
 says **what to flag**: severity, which paths are charter-governed or
 charter-exempt, the charter red flags, boundaries, what to always check, what
 CI already enforces and must not be reported, and the evidence rule. When a PR
@@ -17,8 +18,9 @@ is properly reviewed and who merges it is in `odc-orchestration`, "Merging".
 ## Who reviews
 
 A fresh session that did not write or orchestrate the change: Opus when Claude
-orchestrates, a fresh Codex process when Codex orchestrates (`odc-orchestration`,
-"Merging"). Two contexts that saw the same implementation conversation are one
+orchestrates; a fresh Codex process when Codex orchestrates; a fresh
+`claude -p --model opus` run when Antigravity orchestrates, or a fresh
+`codex exec` if Claude is out of usage (`odc-orchestration`, "Merging"). Two contexts that saw the same implementation conversation are one
 context, whatever their model. A UI PR (as "Merging" defines it) also gets a
 separate fresh `odc-ui-reviewer`, which checks the screens in the real browser;
 both verdicts are needed before merge.

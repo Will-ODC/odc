@@ -75,7 +75,7 @@ behind a decision, or one of the few deferred entries its index names.
 | Any schema, migration, or grant                    | `.claude/skills/odc-storage`                           |
 | Writing code of any kind                           | `.claude/skills/odc-testing`                           |
 | Branches, CI, guards, merging                      | `.claude/skills/odc-pipeline`                          |
-| Reviewing a diff                                   | `.claude/skills/odc-code-review`                       |
+| Reviewing a diff                                   | `.claude/agents/odc-reviewer.md` + root `REVIEW.md`    |
 | User-facing screens or copy                        | `.claude/skills/odc-ui`                                |
 | Which model to dispatch, and how to brief it       | `.claude/skills/odc-orchestration`                     |
 | Threat models and phase-gate audits                | `docs/security/README.md`, then the dated audit        |
