@@ -18,13 +18,13 @@ import {
   type PollSession,
 } from "./domain.js";
 import {
+  createCookieCallerIdentityResolver,
   EMBED_SESSION_COOKIE,
-  getOrAssignVoterId,
-  readCallerVoterId,
   readEmbedSessionToken,
   resolveAllowedEmbedOrigins,
   signEmbedId,
   verifyEmbedSessionCookie,
+  type CallerIdentityResolver,
 } from "./http-auth.js";
 import {
   createDefaultEmbedService,
@@ -103,7 +103,8 @@ export interface ServerDeps {
   moderation?: ModerationService;
   allowedEmbedOrigins?: string[];
   cookieSecret?: string;
-  /** Test-only escape hatch; production/dev always use the HttpOnly cookie. */
+  callerIdentityResolver?: CallerIdentityResolver;
+  /** Test-only header override for the default cookie resolver. */
   allowHeaderVoterId?: boolean;
 }
 
@@ -116,7 +117,9 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   const allowedEmbedOrigins = resolveAllowedEmbedOrigins(
     deps.allowedEmbedOrigins,
   );
-  const allowHeaderVoterId = deps.allowHeaderVoterId ?? false;
+  const callerIdentity =
+    deps.callerIdentityResolver ??
+    createCookieCallerIdentityResolver(deps.allowHeaderVoterId);
   const cookieSecret =
     deps.cookieSecret?.trim() ||
     process.env.POLL_AGENT_COOKIE_SECRET?.trim() ||
@@ -154,7 +157,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         if (!session) {
           return reply.code(404).send({ error: "Session not found" });
         }
-        if (readCallerVoterId(req, allowHeaderVoterId) !== session.voterId) {
+        if (callerIdentity.readVoterId(req) !== session.voterId) {
           return reply.code(403).send({ error: "Forbidden" });
         }
         return await handler(session, req, reply);
@@ -288,7 +291,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!(await store.getPoll(req.params.pollId))) {
         return reply.code(404).send({ error: "Poll not found" });
       }
-      const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
+      const voterId = callerIdentity.getOrAssignVoterId(req, reply);
       const session = await store.createSession(req.params.pollId, voterId);
       if (!session) {
         return reply.code(404).send({ error: "Poll not found" });
@@ -304,7 +307,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!session) {
         return reply.code(404).send({ error: "Session not found" });
       }
-      if (readCallerVoterId(req, allowHeaderVoterId) !== session.voterId) {
+      if (callerIdentity.readVoterId(req) !== session.voterId) {
         return reply.code(403).send({ error: "Forbidden" });
       }
       return { session: toPublicSession(session) };
@@ -564,7 +567,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!poll) {
         return reply.code(404).send({ error: "Poll not found" });
       }
-      const voterId = readCallerVoterId(req, allowHeaderVoterId) ?? "";
+      const voterId = callerIdentity.readVoterId(req) ?? "";
       return getPollCards(poll.id, voterId);
     },
   );
@@ -577,7 +580,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         return reply.code(404).send({ error: "Poll not found" });
       }
       reply.header("Cache-Control", "no-store");
-      const voterId = readCallerVoterId(req, allowHeaderVoterId);
+      const voterId = callerIdentity.readVoterId(req);
       const ballot = voterId
         ? await store.getVoterBallot(poll.id, voterId)
         : null;
@@ -606,7 +609,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     if (!comments) {
       return reply.code(404).send({ error: "Poll not found" });
     }
-    const voterId = readCallerVoterId(req, allowHeaderVoterId);
+    const voterId = callerIdentity.readVoterId(req);
     const endorsedCommentIds = voterId
       ? await store.getEndorsedCommentIds(req.params.pollId, voterId)
       : [];
@@ -680,7 +683,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!(await store.hasComment(req.params.pollId, req.params.commentId))) {
         return reply.code(404).send({ error: "Comment not found" });
       }
-      const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
+      const voterId = callerIdentity.getOrAssignVoterId(req, reply);
       const updated = await store.endorseComment(
         req.params.pollId,
         req.params.commentId,

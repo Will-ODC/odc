@@ -30,6 +30,10 @@ describe("Poll Agent HTTP API", () => {
       });
       assert.equal(createRes.statusCode, 201);
       const cookie = extractCookie(createRes.headers["set-cookie"]);
+      assert.match(
+        String(createRes.headers["set-cookie"]),
+        /^poll_voter_id=[\da-f-]{36}; Path=\/; HttpOnly; SameSite=Lax$/,
+      );
       const { session: created } = createRes.json() as {
         session: { id: string; state: string; usage?: unknown };
       };
@@ -42,6 +46,7 @@ describe("Poll Agent HTTP API", () => {
         headers: { cookie },
       });
       assert.equal(getRes.statusCode, 200);
+      assert.equal(getRes.headers["set-cookie"], undefined);
 
       const msgRes = await app.inject({
         method: "POST",
@@ -126,6 +131,106 @@ describe("Poll Agent HTTP API", () => {
     }
   });
 
+  it("keeps voter-specific reads anonymous without issuing cookies", async (t) => {
+    const app = buildServer();
+    t.after(() => app.close());
+    for (const route of ["cards", "my-vote", "comments"]) {
+      const res = await app.inject(`/api/polls/park-upgrade/${route}`);
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.headers["set-cookie"], undefined);
+      if (route === "my-vote") assert.equal(res.json().ballot, null);
+      if (route === "comments")
+        assert.deepEqual(res.json().endorsedCommentIds, []);
+    }
+  });
+
+  it("honors the opt-in voter header for session creation and ownership", async (t) => {
+    const app = buildServer({ allowHeaderVoterId: true });
+    t.after(() => app.close());
+    const headers = { "x-voter-id": "test-voter" };
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/polls/park-upgrade/sessions",
+      headers,
+    });
+    assert.equal(created.statusCode, 201);
+    assert.equal(created.headers["set-cookie"], undefined);
+    const { session } = created.json() as { session: { id: string } };
+    const url = `/api/sessions/${session.id}`;
+    assert.equal((await app.inject({ url, headers })).statusCode, 200);
+    assert.equal((await app.inject(url)).statusCode, 403);
+  });
+
+  it("uses an injected resolver for session ownership, ballots, and endorsements", async (t) => {
+    const app = buildServer({
+      callerIdentityResolver: {
+        readVoterId(req) {
+          const caller = req.headers["x-test-caller"];
+          return typeof caller === "string" ? caller : undefined;
+        },
+        getOrAssignVoterId(req) {
+          return this.readVoterId(req) ?? "assigned-caller";
+        },
+      },
+    });
+    t.after(() => app.close());
+    const pollUrl = "/api/polls/park-upgrade";
+    const created = await app.inject({
+      method: "POST",
+      url: `${pollUrl}/sessions`,
+    });
+    assert.equal(created.statusCode, 201);
+    assert.equal(created.headers["set-cookie"], undefined);
+    const { session } = created.json() as { session: { id: string } };
+    const url = `/api/sessions/${session.id}`;
+    const owner = { "x-test-caller": "assigned-caller" };
+    const other = {
+      "x-test-caller": "other-caller",
+      cookie: "poll_voter_id=assigned-caller",
+    };
+    assert.equal((await app.inject({ url, headers: owner })).statusCode, 200);
+    const denied = await app.inject({ url, headers: other });
+    assert.equal(denied.statusCode, 403);
+    assert.equal(denied.headers["set-cookie"], undefined);
+
+    const pairs = [{ optionId: "playground", value: 1 }];
+    const deniedBallot = await app.inject({
+      method: "POST",
+      url: `${url}/ballot`,
+      headers: other,
+      payload: { pairs },
+    });
+    assert.equal(deniedBallot.statusCode, 403);
+    assert.equal(deniedBallot.headers["set-cookie"], undefined);
+
+    const saved = await app.inject({
+      method: "POST",
+      url: `${url}/ballot`,
+      headers: owner,
+      payload: { pairs },
+    });
+    assert.equal(saved.statusCode, 200);
+    const myVote = await app.inject({
+      url: `${pollUrl}/my-vote`,
+      headers: owner,
+    });
+    assert.equal(myVote.statusCode, 200);
+    assert.deepEqual(myVote.json().ballot, pairs);
+
+    const endorsed = await app.inject({
+      method: "POST",
+      url: `${pollUrl}/comments/c-park-1/endorse`,
+    });
+    assert.equal(endorsed.statusCode, 200);
+    assert.equal(endorsed.headers["set-cookie"], undefined);
+    const comments = await app.inject({
+      url: `${pollUrl}/comments`,
+      headers: owner,
+    });
+    assert.equal(comments.statusCode, 200);
+    assert.deepEqual(comments.json().endorsedCommentIds, ["c-park-1"]);
+  });
+
   it("enforces all documented error codes (400, 403, 404, 409, 429) and ignores x-voter-id by default", async () => {
     const app = buildServer({ store: new InMemoryPollStore() });
     try {
@@ -191,7 +296,7 @@ describe("Poll Agent HTTP API", () => {
       ]) {
         const res = await app.inject({
           ...req,
-          headers: { "x-voter-id": "spoofed" },
+          headers: { "x-voter-id": cookie.slice("poll_voter_id=".length) },
         });
         assert.equal(res.statusCode, 403);
       }
