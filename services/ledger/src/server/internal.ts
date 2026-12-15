@@ -32,7 +32,7 @@ export interface InternalDeps {
   /** Absent in a process with no running batcher: close then answers 503. */
   closeIssue?: CloseIssue | undefined;
   /**
-   * True while a stored sign request has no appended run. An operator append
+   * True while a stored sign request has no appended run. Another append
    * would move the tail past the one position that batch is signed for and
    * strand its ballots, so /appends answers 503 until it is appended.
    */
@@ -59,18 +59,24 @@ export function closeMessage(
   );
 }
 
-/**
- * Types the internal port refuses outright (API.md, ADR-0043 decision 2).
- * `vote_cast` is unreachable here (403 for both callers first); kept as a guard.
- */
-const NOT_ACCEPTED = new Set(["vote_cast", "participant_registered"]);
-
 /** What each caller may append (API.md); anything else is 403 first. */
 function mayAppend(caller: Caller, event: UnhashedEvent): boolean {
   if (caller === "identity") {
     return event.type === "participant_registered" && event.version === 2;
   }
   return event.type === "genesis" || event.type === "issue_created";
+}
+
+/**
+ * Types the internal port never writes (API.md, ADR-0043 decision 2): ballots
+ * arrive only in batches, and registrations only as version 2. No admitted
+ * caller reaches this today (mayAppend refuses them first); kept as a guard.
+ */
+function notAccepted(event: UnhashedEvent): boolean {
+  return (
+    event.type === "vote_cast" ||
+    (event.type === "participant_registered" && event.version !== 2)
+  );
 }
 
 const NOT_ALLOWED = { error: "caller_not_allowed" } as const;
@@ -123,10 +129,13 @@ class StaleTail extends Error {
 }
 
 /**
- * The internal port: the operator's conditional append and close call, over
- * mutual TLS only (ADR-0053). The caller is the verified client certificate's
- * URI SAN, never a header; operator requests still carry a signature checked
- * against keys on the log. Bind it to a private network too.
+ * The internal port: conditional appends (operator events, and identity's v2
+ * registrations) and the operator's close call, over mutual TLS only
+ * (ADR-0053). The caller is the verified client certificate's URI SAN, never
+ * a header. A v2 registration's signature is public and replayable, so only
+ * the certificate makes identity its sole submitter; operator requests still
+ * carry a signature checked against keys on the log. Bind it to a private
+ * network too.
  */
 export function buildInternalApp(deps: InternalDeps): FastifyInstance {
   const { ledger, closeIssue, batchPending } = deps;
@@ -153,7 +162,7 @@ export function buildInternalApp(deps: InternalDeps): FastifyInstance {
     if (!mayAppend(caller(req), event)) {
       return reply.code(403).send(NOT_ALLOWED);
     }
-    if (NOT_ACCEPTED.has(event.type)) {
+    if (notAccepted(event)) {
       return reply.code(422).send({ error: "type_not_accepted" });
     }
     try {

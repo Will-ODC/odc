@@ -1,9 +1,10 @@
 // POST /appends over real HTTP (API.md "Internal port").
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { verifyExport, type Event } from "../../src/chain/index.js";
 import { REGISTRAR, TestChain, testKey } from "../chain/support/builders.js";
 import { eventRow, insertRaw, skip, ZERO_HASH } from "../db/harness.js";
-import { call } from "../support/mtls.js";
+import { call, type As } from "../support/mtls.js";
 import { getBytes, postJson, unhashed } from "./harness.js";
 import { withServers } from "./write-harness.js";
 
@@ -80,27 +81,160 @@ test("two_submitters_racing_for_one_tail_get_one_201_one_409", { skip }, () =>
   }),
 );
 
-test("ballots_and_registrations_are_refused", { skip }, () =>
-  withServers(async ({ submit }) => {
+test(
+  "ballots_and_registrations_outside_the_callers_row_are_403",
+  { skip },
+  () =>
+    withServers(async ({ pub, submit }) => {
+      const chain = new TestChain();
+      const g = chain.add(chain.genesis());
+      await submit(g);
+      const issue = chain.add(chain.issue());
+      await submit(issue);
+      const vote = chain.vote(issue.hash, 0, "2026-07-21T00:10:00.000Z");
+      const key = testKey(0x07);
+      const v1 = chain.participant(key);
+      const cases: [Event, As][] = [
+        // operator: never a ballot or a registration, even a valid v2.
+        [vote, "operator"],
+        [chain.participantV2(key, g.hash), "operator"],
+        // identity: v2 registrations only; 403 before the stale-tail check.
+        [vote, "identity"],
+        [v1, "identity"],
+        [{ ...v1, version: 3 }, "identity"],
+        [chain.issue({}, { seq: 1 }), "identity"],
+      ];
+      for (const [e, as] of cases) {
+        const res = await submit(e, as);
+        assert.equal(res.status, 403, `${as} ${e.type} v${e.version}`);
+        assert.deepEqual(await res.json(), { error: "caller_not_allowed" });
+      }
+      assert.deepEqual(await getBytes(`${pub}/export`), chain.exportBytes());
+    }),
+);
+
+test(
+  "registration_v2_can_retry_at_a_new_tail_and_append_twice",
+  { skip },
+  () => {
+    const logs: string[] = [];
+    return withServers(
+      async ({ pub, internal, submit }) => {
+        const chain = new TestChain();
+        const g = chain.add(chain.genesis());
+        assert.equal((await submit(g)).status, 201);
+        const key = testKey(0x07);
+        const original = chain.participantV2(key, g.hash);
+        const issue = chain.add(chain.issue());
+        assert.equal((await submit(issue)).status, 201);
+
+        const stale = await submit(original, "identity");
+        assert.equal(stale.status, 409);
+        assert.deepEqual(await stale.json(), {
+          error: "stale_tail",
+          head: { seq: issue.seq, hash: issue.hash },
+        });
+
+        const first = chain.add(chain.participantV2(key, g.hash));
+        assert.deepEqual(first.payload, original.payload);
+        const event = unhashed(first);
+        const publicWrite = await postJson(`${pub}/appends`, { event });
+        assert.equal(publicWrite.status, 404);
+        assert.deepEqual(await publicWrite.json(), { error: "not_found" });
+
+        const account = "private-account-marker";
+        const extra = await postJson(
+          `${internal}/appends`,
+          { event, account },
+          "identity",
+        );
+        assert.equal(extra.status, 400);
+        assert.deepEqual(await extra.json(), { error: "bad_request" });
+
+        const duplicate = chain.add(chain.participantV2(key, g.hash));
+        assert.deepEqual(duplicate.payload, first.payload);
+        for (const e of [first, duplicate]) {
+          const res = await submit(e, "identity");
+          assert.equal(res.status, 201);
+          assert.deepEqual(await res.json(), { seq: e.seq, hash: e.hash });
+        }
+
+        const page = await fetch(`${pub}/events?since=${issue.seq}`);
+        assert.equal(page.status, 200);
+        assert.deepEqual(await page.json(), {
+          events: [first, duplicate],
+          next: null,
+          head: duplicate.hash,
+        });
+        const bytes = await getBytes(`${pub}/export`);
+        assert.deepEqual(bytes, chain.exportBytes());
+        assert.ok(verifyExport(bytes).ok);
+
+        const output = logs.join("");
+        assert.match(output, /request completed/);
+        for (const value of [account, key.pk, String(first.payload.sig)]) {
+          assert.ok(!output.includes(value), "request data leaked into logs");
+        }
+      },
+      {
+        logger: {
+          level: "info",
+          stream: { write: (line: string) => logs.push(line) },
+        },
+      },
+    );
+  },
+);
+
+test("invalid_and_unsigned_v2_registrations_are_422_rejected", { skip }, () =>
+  withServers(async ({ pub, submit }) => {
     const chain = new TestChain();
-    await submit(chain.add(chain.genesis()));
-    const issue = chain.add(chain.issue());
-    await submit(issue);
-    const vote = chain.vote(issue.hash, 0, "2026-07-21T00:10:00.000Z");
+    const g = chain.add(chain.genesis());
+    assert.equal((await submit(g)).status, 201);
     const key = testKey(0x07);
-    // Neither is the operator's to send: 403 before the type check.
-    for (const e of [vote, chain.participant(key, { version: 2 })]) {
-      const res = await submit(e);
-      assert.equal(res.status, 403, e.type);
-      assert.deepEqual(await res.json(), { error: "caller_not_allowed" });
+    const reg = chain.participantV2(key, g.hash);
+    const otherKey = testKey(0x08);
+    const otherGenesis = new TestChain().genesis({ contracts: "other-chain" });
+    const cases = [
+      {
+        name: "wrong payload key",
+        event: { ...reg, payload: { key: key.pk, sig: reg.payload.sig! } },
+        reason: /ES-18/,
+      },
+      {
+        name: "extra payload key",
+        event: { ...reg, payload: { ...reg.payload, account: "private" } },
+        reason: /ES-18/,
+      },
+      {
+        name: "missing signature",
+        event: { ...reg, payload: { pubkey: key.pk } },
+        reason: /ES-18/,
+      },
+      {
+        name: "wrong signing key",
+        event: { ...reg, payload: { ...reg.payload, pubkey: otherKey.pk } },
+        reason: /ET-10a/,
+      },
+      {
+        name: "other genesis",
+        event: chain.participantV2(key, otherGenesis.hash),
+        reason: /ET-10a/,
+      },
+      {
+        name: "v1 preimage",
+        event: chain.participant(key, { version: 2 }),
+        reason: /ET-10a/,
+      },
+    ];
+    for (const { name, event, reason } of cases) {
+      const res = await submit(event, "identity");
+      assert.equal(res.status, 422, name);
+      const body = (await res.json()) as { error: string; reason: string };
+      assert.equal(body.error, "rejected", name);
+      assert.match(body.reason, reason, name);
     }
-    // identity: an operator event at a stale seq is 403, not 409.
-    const stale = await submit(chain.issue({}, { seq: 1 }), "identity");
-    assert.equal(stale.status, 403);
-    // identity's v2 registration: not enabled yet (ADR-0043 decision 2).
-    const v2 = await submit(chain.participant(key, { version: 2 }), "identity");
-    assert.equal(v2.status, 422);
-    assert.deepEqual(await v2.json(), { error: "type_not_accepted" });
+    assert.deepEqual(await getBytes(`${pub}/export`), chain.exportBytes());
   }),
 );
 
