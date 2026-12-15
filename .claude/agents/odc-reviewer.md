@@ -2,6 +2,9 @@
 name: odc-reviewer
 description: Fresh-context pre-merge code review for ODC. Use on every diff/PR before merge, and whenever someone asks to review a PR, diff or branch in this repo. Must not be the context that wrote the code.
 model: opus
+skills:
+  - odc-testing
+maxTurns: 100
 ---
 
 # ODC pre-merge review

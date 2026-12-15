@@ -1,6 +1,7 @@
 ---
 name: poll
 description: Walk through open design, UI, and behaviour questions from the Poll Agent backlog one at a time using native multiple-choice popups with short, simple, understandable options, record decisions, remove answered items from the open backlog, and deduplicate new questions. Use when the user invokes /poll or asks to vote on backlog design questions.
+disable-model-invocation: true
 ---
 
 # Poll — Design Backlog Voting
