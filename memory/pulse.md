@@ -100,7 +100,8 @@ or shared voter store wiring.
    the current session and anonymous ballot boundaries. Consider sharing
    the database account-generation check where callers already use the
    same semantics. Step 7 web (#820) is merged; the step 8 security audit
-   (operator's call) is the remaining gate.
+   is merged (#908, `e2561b79`); see "Production deploy 2026-12-15" for
+   what remains before switch-on.
 2. **Revisit picture ownership when another owner kind requires it.**
    Existing code has a shared visibility check. The next relevant picture
    feature can make shared storage dependencies explicit and verify poll
@@ -114,8 +115,8 @@ and the step 6/#810 nits. Three review rounds (fresh Claude Opus
 `odc-reviewer` and `odc-ui-reviewer`, both APPROVE WITH NITS on `9888def`);
 fixes by Codex. ADR-0052 decision 1 and the mockup now quote the server's
 409 `email_required` text (dated 2026-12-13 wording note). Password sign-in
-stays off in production (`PULSE_PASSWORD_SIGN_IN` unset) until the step 8
-audit. Open nits: about 8 px extra space above New password in the Account
+stays off in production (`PULSE_PASSWORD_SIGN_IN` unset); the step 8 audit
+merged in #908 (see "Production deploy 2026-12-15"). Open nits: about 8 px extra space above New password in the Account
 set/change panel (a dropped `.account__panel .signin__form` margin rule);
 the hidden `announced` "Signed in" status in `App.tsx` is not cleared on
 sign-out from Account or Choose a password (as on master elsewhere);
@@ -153,7 +154,7 @@ the same CI runs.
 ## Where it stands (2026-12-05)
 
 Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
-**Open Pulse-related PRs (2026-12-06):** drafts #739/#740 (#685 step 4b server/web; the hold until 4a is live was lifted 2026-12-15 because 4a (#714) is now live in production per ADR-0048; being rebased and re-reviewed; merge #739 then #740). #756, #757 and #758 merged (see below). **Operator direction 2026-12-06: ODC core work resumes alongside Pulse (the 2026-11-30 pause is over).** **Parallel lane:** a separate Codex orchestrator owns #536 and #537 in `apps/pulse-web` (#500 merged in #763) (PostedBanner, CopyLink, Conversation, VoteCard); its UI PRs need a Claude `odc-ui-reviewer` before merge. Flaky `pulse-web` focus tests: #759 fixed in #762, #770 in #771; #773 fixed in #774 (`a621145`). #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Deploy:** live since 2026-11-29; see "Production deploy 2026-12-15". `PULSE_MAIL_FROM` uses Resend's test sender until `onlinedemocracy.org` is verified in Resend. #748, #749, #752 and #754 merged (see below). **Top priority (operator, 2026-11-29/30): better sign-in, email + password first.** Order: password sign-in (ADR-0052), then Google, then add-an-email-while-signed-in, then Facebook. ADR-0051 step 2 merged in #757 and ADR-0052 is accepted (#758). Build order: steps 3 (password module, #761, follow-up #764), 4a (migration 021, stores, #765), 4b (sign-up, #777), 4c (`POST /api/sign-in/password`, #781) and 5 (mockup, #767, operator-accepted 2026-12-06) are done; steps 6, 4d and 7 merged (#790, #810, #820); next 8 security audit (gate: before production switch-on); then ADR-0051 resumes at step 3. **Carried to 4b/4d (#765 review):** a password set, change or remove on an existing account must advance the session generation in the same transaction; no store operation does that yet. Password reset and sign-up depend on verifying `onlinedemocracy.org` in Resend; until then only the operator can sign up with a password. **#427 is closed:** thumbnails in #756, server context on `GET /api/polls` rows in #769, two-line excerpts in #768. Next migration: **024** (022 is vote-choice integrity, #852; 023 is public ballot pairing, #871). Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
+**Open Pulse-related PRs (2026-12-06):** drafts #739/#740 (#685 step 4b server/web; the hold until 4a is live was lifted 2026-12-15 because 4a (#714) is now live in production per ADR-0048; both merged 2026-12-15, see "Production deploy 2026-12-15"). #756, #757 and #758 merged (see below). **Operator direction 2026-12-06: ODC core work resumes alongside Pulse (the 2026-11-30 pause is over).** **Parallel lane:** a separate Codex orchestrator owns #536 and #537 in `apps/pulse-web` (#500 merged in #763) (PostedBanner, CopyLink, Conversation, VoteCard); its UI PRs need a Claude `odc-ui-reviewer` before merge. Flaky `pulse-web` focus tests: #759 fixed in #762, #770 in #771; #773 fixed in #774 (`a621145`). #742, #730 and #746 merged (see below). The split is about 50/50 Claude/Codex (operator, 2026-11-27). PR #718 (orchestration skill) merged as `76517a6`. **Deploy:** live since 2026-11-29; see "Production deploy 2026-12-15". `PULSE_MAIL_FROM` uses Resend's test sender until `onlinedemocracy.org` is verified in Resend. #748, #749, #752 and #754 merged (see below). **Top priority (operator, 2026-11-29/30): better sign-in, email + password first.** Order: password sign-in (ADR-0052), then Google, then add-an-email-while-signed-in, then Facebook. ADR-0051 step 2 merged in #757 and ADR-0052 is accepted (#758). Build order: steps 3 (password module, #761, follow-up #764), 4a (migration 021, stores, #765), 4b (sign-up, #777), 4c (`POST /api/sign-in/password`, #781) and 5 (mockup, #767, operator-accepted 2026-12-06) are done; steps 6, 4d and 7 merged (#790, #810, #820); step 8 security audit merged in #908 (`e2561b79`); then ADR-0051 resumes at step 3. **Carried to 4b/4d (#765 review):** a password set, change or remove on an existing account must advance the session generation in the same transaction; no store operation does that yet. Password reset and sign-up depend on verifying `onlinedemocracy.org` in Resend; until then only the operator can sign up with a password. **#427 is closed:** thumbnails in #756, server context on `GET /api/polls` rows in #769, two-line excerpts in #768. Next migration: **024** (022 is vote-choice integrity, #852; 023 is public ballot pairing, #871). Future, no ticket to build yet: #729 (epic, smart-contract milestone payouts for contributions; blocked on an ADR for chain, currency, key custody, refund rule and legal position). New ticket #707 (open polls from the main page without a reload; no urgency). #711 (`Contributions.test.tsx` "forgets a sign-in error once the same person has signed in again" flaky in CI) is fixed and closed in #723. #425 Next/Previous is on hold (operator, 2026-11-19).
 
 - **Sign-in (pillar 1) is built.** Magic-link sign-in and redeem; open sign-up
   with community as an optional label (ADR-0030); a community picker when an
@@ -290,8 +291,8 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
   tries (orchestrator defaults 5 per 15 minutes and 20 per 24 hours; the link
   still works); O5 the sign-in page leads with email + password, the link only
   as a small fallback. Sign-up claims have their own cap so planted sign-ups
-  cannot block the fallback. Off behind `PULSE_PASSWORD_SIGN_IN` until a
-  security audit. Build order is under "Where it stands" above.
+  cannot block the fallback. Off behind `PULSE_PASSWORD_SIGN_IN`; the
+  security audit merged in #908. Build order is under "Where it stands" above.
   Merged 2026-12-06: #777 (`21b192d`, ADR-0052 step 4b: password sign-up,
   confirmed on the original browser); #783 (`0b87cb4`, #782: the "Email me
   once" opt-in shows only when signing in from a poll, operator decision
@@ -391,12 +392,22 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
 - The web service still had automatic deploys on and deployed master
   `ae458838` by itself on 2026-12-14 after #901 merged; the operator turned it
   off. Both services now have automatic deploys off.
-- `PULSE_PASSWORD_SIGN_IN` is unset (off) in production. Switch-on still
-  needs: #902 (step 8 audit, started 2026-12-15), the Railway hash/verify
-  timing in `apps/pulse/DEPLOY.md`, and `onlinedemocracy.org` verified in
-  Resend.
-- #739 (server) then #740 (web), #685 step 4b: ship in a later deploy with no
-  migrations. Plan: normal Deploy Latest Commit, api then web, no removal.
+- `PULSE_PASSWORD_SIGN_IN` is unset (off) in production. The step 8 audit
+  (#902) merged as #908 (`e2561b79`; report
+  `docs/security/password-audit-2026-12-15.md`). Verdict REQUEST CHANGES only
+  because of S1 [SHOULD], a runbook gap (#906); switch-on is not blocked by
+  code. Nits N1-N3 are #907; P1 is pre-existing per ADR-0052 decision 6.
+  Remaining before switch-on: #906 (runbook), the Railway hash/verify timing
+  in `apps/pulse/DEPLOY.md`, `onlinedemocracy.org` verified in Resend, and
+  confirming backup encryption and retention.
+- #685 step 4b merged 2026-12-15: #739 (server, `8776e761`) and #740 (web,
+  `43685e59`), after fresh odc-reviewer approvals and, for #740, a browser
+  odc-ui-reviewer approval. Operator-approved copy in #740: the signed-out
+  gate says "You can vote on anonymous-vote questions without signing in.";
+  the public note says "current profile name" and links "How public votes
+  work" to /trust. Follow-up nits: #909. Not yet in production. Plan: the
+  next deploy is api then web, Deploy Latest Commit, no removal (no
+  migrations).
 - #903: The Account page mentions creating a password, but with
   `PULSE_PASSWORD_SIGN_IN` off there is no way to set one; the owner account
   can never set one (ADR-0052 decision 12). The operator hit it 2026-12-15.
@@ -449,7 +460,8 @@ public hostname, before inviting anyone.
    "Verified voter" rule (app plus migration 019, locale-free, shown on the
    profile name field); #708 (`1939bac`) the public vote list (sealed
    cursor, hidden filter, live names, capped per-address limiter) and
-   removing your own public vote. Creation still refuses `"public"`. Step 3
+   removing your own public vote. Creation refused `"public"` then; it accepts it since #739
+   (2026-12-15). Step 3
    merged in #710 (`3e6bf64`, 2026-11-19): MCP `get_public_votes` and
    `votePrivacy`, nginx `$http_host`, and a public-proxy smoke test in the
    `pulse-images` CI job. Step 4a merged in #714 (`789c567`, 2026-11-25): the
@@ -461,9 +473,9 @@ public hostname, before inviting anyone.
    does not claim creators can choose yet); `/api/my-votes` rows carry
    `votePrivacy` (additive, both stores, `API.md`); two server messages
    reworded; ADR-0048 decision 4 quote updated; the dev server seeds a public
-   poll at `?poll=public-vote-demo`. Production creation still refuses
-   `"public"`. **Next: step 4b** (the API accepts `"public"` at creation and
-   the creation form shows the option; UI review). ADR-0048 says 4b deploys
+   poll at `?poll=public-vote-demo`. Production creation refused
+   `"public"` then. **Step 4b** (the API accepts `"public"` at creation and
+   the creation form shows the option) merged 2026-12-15 (#739, #740). ADR-0048 says 4b deploys
    only after 4a is live in production. 4a (#714) has been live since the
    2026-12-15 deploy, so the hold on 4b is lifted (#739, #740).
    **Leftover #714 nit (the other four closed in #738):** keep `role="status"`
