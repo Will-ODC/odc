@@ -24,18 +24,40 @@ export function parseCookies(
   return result;
 }
 
-export function readCallerVoterId(
-  req: FastifyRequest,
-  allowHeaderVoterId: boolean,
-): string | undefined {
-  if (allowHeaderVoterId) {
-    const headerVoter = req.headers["x-voter-id"];
-    if (typeof headerVoter === "string" && headerVoter.trim().length > 0) {
-      return headerVoter.trim();
+export interface CallerIdentityResolver {
+  /** Read the current voter without creating an identity. */
+  readVoterId(req: FastifyRequest): string | undefined;
+  /** Resolve a voter for a route that may assign a new identity. */
+  getOrAssignVoterId(req: FastifyRequest, reply: FastifyReply): string;
+}
+
+export function createCookieCallerIdentityResolver(
+  allowHeaderVoterId = false,
+): CallerIdentityResolver {
+  function readVoterId(req: FastifyRequest): string | undefined {
+    if (allowHeaderVoterId) {
+      const headerVoter = req.headers["x-voter-id"];
+      if (typeof headerVoter === "string" && headerVoter.trim().length > 0) {
+        return headerVoter.trim();
+      }
     }
+    return parseCookies(req.headers.cookie)[VOTER_COOKIE];
   }
-  const cookies = parseCookies(req.headers.cookie);
-  return cookies[VOTER_COOKIE];
+
+  return {
+    readVoterId,
+    getOrAssignVoterId(req, reply) {
+      const existing = readVoterId(req);
+      if (existing) return existing;
+
+      const fresh = randomUUID();
+      reply.header(
+        "Set-Cookie",
+        `${VOTER_COOKIE}=${encodeURIComponent(fresh)}; Path=/; HttpOnly; SameSite=Lax`,
+      );
+      return fresh;
+    },
+  };
 }
 
 export function readEmbedSessionToken(req: FastifyRequest): string | undefined {
@@ -58,22 +80,6 @@ export function verifyEmbedSessionCookie(
   const a = Buffer.from(raw, "utf8");
   const b = Buffer.from(signEmbedId(embedId, secret), "utf8");
   return a.length === b.length && timingSafeEqual(a, b) ? embedId : null;
-}
-
-export function getOrAssignVoterId(
-  req: FastifyRequest,
-  reply: FastifyReply,
-  allowHeaderVoterId: boolean,
-): string {
-  const existing = readCallerVoterId(req, allowHeaderVoterId);
-  if (existing) return existing;
-
-  const fresh = randomUUID();
-  reply.header(
-    "Set-Cookie",
-    `${VOTER_COOKIE}=${encodeURIComponent(fresh)}; Path=/; HttpOnly; SameSite=Lax`,
-  );
-  return fresh;
 }
 
 const DEFAULT_ALLOWED_EMBED_ORIGINS = [

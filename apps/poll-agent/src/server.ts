@@ -6,10 +6,10 @@ import Fastify, {
 } from "fastify";
 import { z } from "zod";
 import { getPollCards } from "./cards.js";
+import { registerCommentRoutes } from "./comment-routes.js";
 import {
   COLLECTIVE_ACTION_FRAMING,
   DefaultModerationService,
-  type CommentSort,
   type ModerationService,
 } from "./comments.js";
 import {
@@ -18,13 +18,13 @@ import {
   type PollSession,
 } from "./domain.js";
 import {
+  createCookieCallerIdentityResolver,
   EMBED_SESSION_COOKIE,
-  getOrAssignVoterId,
-  readCallerVoterId,
   readEmbedSessionToken,
   resolveAllowedEmbedOrigins,
   signEmbedId,
   verifyEmbedSessionCookie,
+  type CallerIdentityResolver,
 } from "./http-auth.js";
 import {
   createDefaultEmbedService,
@@ -33,6 +33,10 @@ import {
 } from "./ll-lamb-embed.js";
 import { createDefaultLlmAdapter, type LlmAdapter } from "./llm.js";
 import { handleMcpRequest } from "./mcp.js";
+import {
+  applyConversationTurn,
+  reviseSessionProposal,
+} from "./session-turn.js";
 import type { PollStore } from "./store.js";
 
 type SessionRoute = { Params: { sessionId: string } };
@@ -66,15 +70,6 @@ const BallotBodySchema = z.object({
     .max(100),
 });
 
-const CommentSortSchema = z.enum(["balanced", "trending", "random"]);
-
-const CreateCommentBodySchema = z.object({
-  content: z.string().trim().min(3).max(600),
-  optionId: z.string().trim().min(1).max(80).nullable().optional(),
-  anonymous: z.boolean().optional(),
-  authorLabel: z.string().trim().min(1).max(40).optional(),
-});
-
 function toPublicSession(session: PollSession) {
   // Per Q-004: voters use our API credits, so token/cost usage stays server-side only.
   return {
@@ -103,7 +98,8 @@ export interface ServerDeps {
   moderation?: ModerationService;
   allowedEmbedOrigins?: string[];
   cookieSecret?: string;
-  /** Test-only escape hatch; production/dev always use the HttpOnly cookie. */
+  callerIdentityResolver?: CallerIdentityResolver;
+  /** Test-only header override for the default cookie resolver. */
   allowHeaderVoterId?: boolean;
 }
 
@@ -116,7 +112,9 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   const allowedEmbedOrigins = resolveAllowedEmbedOrigins(
     deps.allowedEmbedOrigins,
   );
-  const allowHeaderVoterId = deps.allowHeaderVoterId ?? false;
+  const callerIdentity =
+    deps.callerIdentityResolver ??
+    createCookieCallerIdentityResolver(deps.allowHeaderVoterId);
   const cookieSecret =
     deps.cookieSecret?.trim() ||
     process.env.POLL_AGENT_COOKIE_SECRET?.trim() ||
@@ -154,7 +152,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         if (!session) {
           return reply.code(404).send({ error: "Session not found" });
         }
-        if (readCallerVoterId(req, allowHeaderVoterId) !== session.voterId) {
+        if (callerIdentity.readVoterId(req) !== session.voterId) {
           return reply.code(403).send({ error: "Forbidden" });
         }
         return await handler(session, req, reply);
@@ -288,7 +286,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!(await store.getPoll(req.params.pollId))) {
         return reply.code(404).send({ error: "Poll not found" });
       }
-      const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
+      const voterId = callerIdentity.getOrAssignVoterId(req, reply);
       const session = await store.createSession(req.params.pollId, voterId);
       if (!session) {
         return reply.code(404).send({ error: "Poll not found" });
@@ -304,7 +302,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!session) {
         return reply.code(404).send({ error: "Session not found" });
       }
-      if (readCallerVoterId(req, allowHeaderVoterId) !== session.voterId) {
+      if (callerIdentity.readVoterId(req) !== session.voterId) {
         return reply.code(403).send({ error: "Forbidden" });
       }
       return { session: toPublicSession(session) };
@@ -362,63 +360,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           .send({ error: "Vote already recorded for this session" });
       }
 
-      // Server-side invariant: never trust an LLM-returned optionId without checking poll.options
-      // (or allowing explicit "__new__" with a valid newOptionLabel).
-      const isNewProposal =
-        llmResult.proposal?.optionId === "__new__" &&
-        typeof llmResult.proposal.newOptionLabel === "string" &&
-        llmResult.proposal.newOptionLabel.trim().length >= 2 &&
-        llmResult.proposal.newOptionLabel.trim().length <= 80;
-      const matchedOption =
-        !isNewProposal && llmResult.proposal
-          ? poll.options.find((opt) => opt.id === llmResult.proposal?.optionId)
-          : undefined;
-
-      const assistantReply =
-        llmResult.proposal && !matchedOption && !isNewProposal
-          ? "I couldn't match that to a valid poll option yet. Could you clarify your main priority?"
-          : llmResult.reply;
-
-      session.messages.push(pendingUserMessage, {
-        role: "assistant",
-        content: assistantReply,
-        createdAt: new Date().toISOString(),
-        ...(llmResult.attachments && llmResult.attachments.length > 0
-          ? { attachments: llmResult.attachments }
-          : {}),
-      });
-      session.turnCount += 1;
-
-      session.usage = {
-        inputTokens: session.usage.inputTokens + llmResult.usage.inputTokens,
-        outputTokens: session.usage.outputTokens + llmResult.usage.outputTokens,
-        estimatedCostUsd: Number(
-          (
-            session.usage.estimatedCostUsd + llmResult.usage.estimatedCostUsd
-          ).toFixed(6),
-        ),
-        model: llmResult.usage.model,
-      };
-
-      if (isNewProposal && llmResult.proposal?.newOptionLabel) {
-        session.proposal = {
-          optionId: "__new__",
-          optionLabel: llmResult.proposal.newOptionLabel.trim(),
-          summary: llmResult.proposal.summary,
-          isNewOption: true,
-        };
-        session.state = "confirming";
-      } else if (matchedOption && llmResult.proposal) {
-        session.proposal = {
-          optionId: matchedOption.id,
-          optionLabel: matchedOption.label,
-          summary: llmResult.proposal.summary,
-        };
-        session.state = "confirming";
-      } else {
-        session.proposal = null;
-        session.state = "conversing";
-      }
+      applyConversationTurn(session, poll, pendingUserMessage, llmResult);
 
       return { session: toPublicSession(session) };
     },
@@ -441,14 +383,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       }
 
       if (parsed.data.action === "revise") {
-        session.proposal = null;
-        session.state = "conversing";
-        session.messages.push({
-          role: "assistant",
-          content:
-            "No problem — tell me what I missed so I can categorize your view accurately.",
-          createdAt: new Date().toISOString(),
-        });
+        reviseSessionProposal(session);
         return { session: toPublicSession(session), results: null };
       }
 
@@ -564,7 +499,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       if (!poll) {
         return reply.code(404).send({ error: "Poll not found" });
       }
-      const voterId = readCallerVoterId(req, allowHeaderVoterId) ?? "";
+      const voterId = callerIdentity.readVoterId(req) ?? "";
       return getPollCards(poll.id, voterId);
     },
   );
@@ -577,7 +512,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
         return reply.code(404).send({ error: "Poll not found" });
       }
       reply.header("Cache-Control", "no-store");
-      const voterId = readCallerVoterId(req, allowHeaderVoterId);
+      const voterId = callerIdentity.readVoterId(req);
       const ballot = voterId
         ? await store.getVoterBallot(poll.id, voterId)
         : null;
@@ -585,113 +520,12 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     },
   );
 
-  app.get<{
-    Params: { pollId: string };
-    Querystring: { sort?: unknown };
-  }>("/api/polls/:pollId/comments", async (req, reply) => {
-    const rawSort =
-      req.query.sort === undefined
-        ? "balanced"
-        : typeof req.query.sort === "string"
-          ? req.query.sort.trim() || "balanced"
-          : null;
-    const parsedSort = CommentSortSchema.safeParse(rawSort);
-    if (!parsedSort.success) {
-      return reply
-        .code(400)
-        .send({ error: "sort must be balanced, trending, or random" });
-    }
-    const sort: CommentSort = parsedSort.data;
-    const comments = await store.listComments(req.params.pollId, sort);
-    if (!comments) {
-      return reply.code(404).send({ error: "Poll not found" });
-    }
-    const voterId = readCallerVoterId(req, allowHeaderVoterId);
-    const endorsedCommentIds = voterId
-      ? await store.getEndorsedCommentIds(req.params.pollId, voterId)
-      : [];
-    reply.header("Cache-Control", "no-store");
-    return {
-      pollId: req.params.pollId,
-      sort,
-      framing: COLLECTIVE_ACTION_FRAMING,
-      comments,
-      endorsedCommentIds,
-    };
+  registerCommentRoutes(app, {
+    store,
+    commentModeration: moderation,
+    callerIdentity,
+    framing: COLLECTIVE_ACTION_FRAMING,
   });
-
-  app.post<{ Params: { pollId: string } }>(
-    "/api/polls/:pollId/comments",
-    async (req, reply) => {
-      const poll = await store.getPoll(req.params.pollId);
-      if (!poll) {
-        return reply.code(404).send({ error: "Poll not found" });
-      }
-      const parsed = CreateCommentBodySchema.safeParse(req.body);
-      if (!parsed.success) {
-        return reply.code(400).send({
-          error:
-            "Invalid comment payload (comment must be 3 to 600 characters)",
-        });
-      }
-      if (
-        parsed.data.optionId &&
-        !poll.options.some((opt) => opt.id === parsed.data.optionId)
-      ) {
-        return reply.code(400).send({ error: "Option not found on this poll" });
-      }
-      const anonymous = parsed.data.anonymous ?? false;
-      const textToScreen =
-        !anonymous && parsed.data.authorLabel
-          ? `${parsed.data.authorLabel}\n${parsed.data.content}`
-          : parsed.data.content;
-      let decision;
-      try {
-        decision = await moderation.screenComment(textToScreen);
-      } catch {
-        return reply.code(503).send({
-          error: "Moderation service temporarily unavailable; please retry",
-        });
-      }
-      if (!decision.allowed) {
-        return reply.code(422).send({
-          error: decision.reason,
-          category: decision.category,
-        });
-      }
-      const comment = await store.addComment(poll.id, {
-        content: parsed.data.content,
-        optionId: parsed.data.optionId ?? null,
-        anonymous,
-        ...(parsed.data.authorLabel !== undefined
-          ? { authorLabel: parsed.data.authorLabel }
-          : {}),
-      });
-      return reply.code(201).send({ comment });
-    },
-  );
-
-  app.post<{ Params: { pollId: string; commentId: string } }>(
-    "/api/polls/:pollId/comments/:commentId/endorse",
-    async (req, reply) => {
-      if (!(await store.getPoll(req.params.pollId))) {
-        return reply.code(404).send({ error: "Poll not found" });
-      }
-      if (!(await store.hasComment(req.params.pollId, req.params.commentId))) {
-        return reply.code(404).send({ error: "Comment not found" });
-      }
-      const voterId = getOrAssignVoterId(req, reply, allowHeaderVoterId);
-      const updated = await store.endorseComment(
-        req.params.pollId,
-        req.params.commentId,
-        voterId,
-      );
-      if (!updated) {
-        return reply.code(404).send({ error: "Comment not found" });
-      }
-      return updated;
-    },
-  );
 
   app.post("/api/mcp", async (req, reply) => {
     const rawOrigin =

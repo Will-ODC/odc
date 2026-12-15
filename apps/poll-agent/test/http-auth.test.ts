@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import Fastify from "fastify";
 import {
+  createCookieCallerIdentityResolver,
   parseCookies,
   resolveAllowedEmbedOrigins,
   signEmbedId,
@@ -17,6 +19,50 @@ describe("parseCookies", () => {
 
   it("returns an empty object for a missing header", () => {
     assert.deepEqual(parseCookies(undefined), {});
+  });
+});
+
+describe("createCookieCallerIdentityResolver", () => {
+  it("reads voter cookies and only gives a nonblank header precedence when enabled", async (t) => {
+    const app = Fastify();
+    t.after(() => app.close());
+    const cookieOnly = createCookieCallerIdentityResolver();
+    const headerOverride = createCookieCallerIdentityResolver(true);
+    app.get("/", async (req) => ({
+      cookieOnly: cookieOnly.readVoterId(req) ?? null,
+      headerOverride: headerOverride.readVoterId(req) ?? null,
+    }));
+
+    const cookie = "poll_voter_id=cookie%20voter";
+    const overridden = await app.inject({
+      url: "/",
+      headers: { cookie, "x-voter-id": "  header-voter  " },
+    });
+    assert.deepEqual(overridden.json(), {
+      cookieOnly: "cookie voter",
+      headerOverride: "header-voter",
+    });
+
+    const blankOverride = await app.inject({
+      url: "/",
+      headers: { cookie, "x-voter-id": "   " },
+    });
+    assert.deepEqual(blankOverride.json(), {
+      cookieOnly: "cookie voter",
+      headerOverride: "cookie voter",
+    });
+
+    const embedOnly = await app.inject({
+      url: "/",
+      headers: {
+        cookie: `poll_embed_session=${signEmbedId("embed-session_123", "secret")}`,
+      },
+    });
+    assert.deepEqual(embedOnly.json(), {
+      cookieOnly: null,
+      headerOverride: null,
+    });
+    assert.equal(embedOnly.headers["set-cookie"], undefined);
   });
 });
 

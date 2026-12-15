@@ -5,6 +5,7 @@ import {
   type CommentSort,
   type PollComment,
 } from "./comments.js";
+import { SessionRegistry } from "./session-registry.js";
 import type { PollStore } from "./store.js";
 import {
   getVoteMethod,
@@ -642,7 +643,7 @@ export function buildComment(poll: Poll, input: NewCommentInput): PollComment {
 
 export class InMemoryPollStore implements PollStore {
   private readonly polls = new Map<string, Poll>();
-  private readonly sessions = new Map<string, PollSession>();
+  private readonly sessions = new SessionRegistry();
   // Map<pollId, Map<voterId, VotePair[]>> — one ADR-0021 ballot per voter per poll.
   private readonly votes = new Map<string, Map<string, VotePair[]>>();
   private readonly comments = new Map<string, PollComment[]>();
@@ -710,9 +711,7 @@ export class InMemoryPollStore implements PollStore {
   ): PollSession | undefined {
     const poll = this.polls.get(pollId);
     if (!poll) return undefined;
-    const session = newSession(poll, voterId, maxTurns);
-    this.sessions.set(session.id, session);
-    return session;
+    return this.sessions.register(newSession(poll, voterId, maxTurns));
   }
 
   getSession(sessionId: string): PollSession | undefined {
@@ -725,8 +724,7 @@ export class InMemoryPollStore implements PollStore {
   }
 
   recordBallot(sessionId: string, pairs: VotePair[]): PollSession {
-    const session = this.sessions.get(sessionId);
-    if (!session) throw new Error("Session not found");
+    const session = this.sessions.require(sessionId);
     const poll = this.polls.get(session.pollId);
     if (!poll) throw new Error("Poll not found");
     const valid = validateBallot(poll, pairs);

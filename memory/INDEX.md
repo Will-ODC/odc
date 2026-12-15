@@ -32,22 +32,25 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   v2 registrations from Identity (#788). Signer docs merged (#787, #809,
   #813). Next are the ledger signer client (ADR-0053 step 3) and seals in
   parts (#803). Signer and identity code are unbuilt. → `memory/STATE.md`
-- **Pulse:** Railway is chosen; pre-pilot code fixes are merged, no Railway
-  deploy yet (operator's Railway setup, DNS and DEPLOY.md live checks remain).
+- **Pulse:** Railway is chosen; pre-pilot code fixes are merged; live on
+  Railway since 2026-11-29; upgraded to master `ae458838` 2026-12-15
+  (migrations through 023; auto-deploys off; DNS, Resend verification and DEPLOY.md live checks remain).
   Pictures on main-page items (ADR-0049/0050) and #427 (thumbnails, excerpts)
   are merged. **Top priority: better sign-in, email + password first.**
   ADR-0052 (password sign-in) is accepted (#758): steps 3, 4a, 4b, 4c, the
   step 5 mockup, step 6 screens, 4d management and step 7 web are merged
-  (#761, #765, #777, #781, #767, #790, #810, #820); next 8 audit (must pass
-  before production switch-on). Off in production (`PULSE_PASSWORD_SIGN_IN` unset).
+  (#761, #765, #777, #781, #767, #790, #810, #820); the step 8 audit is
+  merged (#908; verdict REQUEST CHANGES only for a runbook gap, #906; nits
+  #907). Off in production (`PULSE_PASSWORD_SIGN_IN` unset); switch-on waits
+  on #906, Railway hash timing, Resend verification and backup checks.
   ADR-0051 step 2 merged (#757). Backend refactor: #852, #856, #871
-  (public ballot pairing, migration 023; rollout pending) and #873 (shared
+  (public ballot pairing, migration 023; rolled out 2026-12-15) and #873 (shared
   PostgreSQL store setup) merged; next sign-in consolidation after the audit.
-  Anonymous or public-vote polls: ADR-0048 steps 1-4a merged, 4b waits on 4a
-  being live. A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
+  Anonymous or public-vote polls: ADR-0048 steps 1-4a merged, 4b merged 2026-12-15
+  (#739, #740; not yet in production; follow-ups #909). A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
   an ADR-0050 amendment first. ODC core work resumed (operator, 2026-12-06); role-based dispatch across Claude, Codex, and Antigravity replaced the 2026-12-07 rule (operator, 2026-12-14, #883; see `.claude/skills/odc-orchestration/SKILL.md`).
   → `memory/pulse.md`
-- **Poll Agent:** Inline comments (`#882`), collapsible left rail (`#885`), async `PollStore` + durable PostgreSQL `PgPollStore` (`#886`/`#888`, 74 backend tests), instant AI summary with 8 s timeout + Retry (`#889`), and sibling full-height nav/AI sidebars with `delivery.v1` AI kickoff (`#891`, 100 web tests) landed. Symmetric panel toggles and the AI topic bar landed in `#892`. Next: real PostgreSQL smoke run, Pulse sign-in (`Q-045`), AI-streamlined poll creation (`Q-047`), proposed-solutions card (`Q-048`), and comment timestamps/collapse (`#860`). → `memory/poll-agent.md`
+- **Poll Agent:** Inline comments (`#882`), collapsible left rail (`#885`), async `PollStore` + durable PostgreSQL `PgPollStore` (`#886`/`#888`), instant AI summary with 8 s timeout + Retry (`#889`), sibling full-height nav/AI sidebars with `delivery.v1` AI kickoff (`#891`), symmetric panel toggles + AI topic bar (`#892`), and all four backend refactor waves (`#910` `CallerIdentityResolver`, `#912` `SessionRegistry`, `#913` `session-turn.ts`, `#914` `comment-routes.ts`; 93 backend tests) landed. PR `#905` (`#860` comment timestamps + collapse, 108 web tests) is CI-green and code-APPROVED, awaiting browser UI review. Next: merge `#905`, web refactor waves (PRs 2/4/6/8), real PostgreSQL smoke run, Pulse sign-in (`Q-045`), AI-streamlined poll creation (`Q-047`), and proposed-solutions card (`Q-048`). → `memory/poll-agent.md`
 
 ## Load order
 
