@@ -1,6 +1,6 @@
 ---
 name: odc-orchestration
-description: How the orchestrator works for the operator in the ODC monorepo — which questions go to the operator and how they are asked, working toward a stated goal, wrapping up at 90% usage and handing off to Codex — and how to dispatch work — which engine runs which task by its role (Claude for architecture, contracts, verifiers, required reviews and security; Codex for scoped implementation, tests and second reviews; Antigravity for orchestration in Antigravity, real-browser UI checks and design), balanced by usage, how to write a subagent brief that works, how to run agents in parallel without corrupting one working tree, and how to run lead sessions that each own one feature and run their own implementers. Use this skill whenever delegating, starting or acting as a lead, spawning a subagent, planning a multi-step task, choosing between Claude (Opus or Sonnet), Codex and Antigravity, or deciding whether to do something yourself.
+description: How the orchestrator works for the operator in the ODC monorepo — which questions go to the operator and how they are asked, working toward a stated goal, wrapping up at 90% usage and handing off to Codex — and how to dispatch work — which engine runs which task by its role (Claude for architecture, contracts, verifiers, required reviews and security; Codex for scoped implementation, tests, second reviews and browser UI reviews with Astra; Antigravity for orchestration in Antigravity, real-browser UI checks and design), balanced by usage, how to write a subagent brief that works, how to run agents in parallel without corrupting one working tree, and how to run lead sessions that each own one feature and run their own implementers. Use this skill whenever delegating, starting or acting as a lead, spawning a subagent, planning a multi-step task, choosing between Claude (Opus or Sonnet), Codex and Antigravity, or deciding whether to do something yourself.
 ---
 
 # ODC Orchestration
@@ -187,17 +187,21 @@ the verdict, the sparse-worktree line for a verifier PR), or leaves the PR
 open and marked unreviewed in the hand-off for the next Claude session. It
 never merges on a Gemini review.
 
-A UI PR also needs the `odc-ui-reviewer` review, which checks the screens in
-a real browser: a fresh Antigravity run through its built-in browser
-subagent inside an Antigravity session (not headless `agy -p --sandbox`,
-which is untested for browser work), or Claude with the desktop browser
-tools. Either way it is a context that did not write
-or orchestrate the change, follows `.claude/agents/odc-ui-reviewer.md`, and
-names the sha. Codex has no browser here, so under a Codex orchestrator a UI
-PR waits for an Antigravity or Claude session to run that review. Any PR whose
-reviews Codex cannot run stays open and is marked unreviewed in the hand-off
-for the next Claude session. Every report names the model and sha of each
-review. After a Codex merge, Codex walks the `odc-pipeline` merge checklist
+A UI PR also needs a fresh `odc-ui-reviewer` in a real browser. Any
+orchestrator may dispatch one of these reviewers:
+
+- **Codex Astra** in a fresh session with browser tools. Confirm that the
+  reviewer can open and interact with the served PR in the browser.
+- **Antigravity** through its built-in browser subagent in an Antigravity
+  session (headless `agy -p --sandbox` is untested for browser work).
+- **Claude** with the desktop browser tools.
+
+The reviewer must have neither written nor orchestrated the change. Follow
+`.claude/agents/odc-ui-reviewer.md` on the current PR head, including phone
+and desktop checks and screenshot evidence. If browser access fails, route
+to another eligible reviewer. Leave the PR open and record any missing
+review in the hand-off. Every report names the model and sha of each review.
+After a Codex merge, Codex walks the `odc-pipeline` merge checklist
 itself (memory on `master` included), since it cannot start `odc-navigator`;
 if it cannot, it lists the owed memory update in the hand-off for the next
 Claude session.
@@ -248,8 +252,7 @@ running tests and guards, and second reviews. Lookups and inventory use the
 same command with `-s read-only`.
 
 Claude keeps orchestration decisions; the required fresh `odc-reviewer`
-review while Claude orchestrates (the `odc-ui-reviewer` review goes to
-Antigravity or Claude, per "Merging"); anything in `contracts/`
+review while Claude orchestrates (see "Merging" for UI reviewers); anything in `contracts/`
 and every ADR, which stay with Opus `odc-architect`; the merge checklist in
 `odc-pipeline`, memory included, which stays with `odc-navigator`; and any
 step the Codex sandbox cannot do. After Codex finishes, the orchestrator runs
@@ -485,8 +488,8 @@ and Antigravity, and tells the orchestrator which way to shift shared units.
   git to read other paths.
 - **Codex** (`codex exec`, `codex review`). Scoped feature implementation,
   backend and frontend; refactors; bug fixes; writing and running unit and
-  integration tests; independent second reviews (`codex review`). See "Use
-  Codex where it helps".
+  integration tests; independent second reviews (`codex review`). Codex Astra
+  can also run `odc-ui-reviewer` with browser access under "Merging".
 - **Antigravity** (Gemini, `agy`). Orchestrating a session opened in
   Antigravity; real-browser UI checks and the `odc-ui-reviewer` role through
   its built-in browser subagent in an Antigravity session (not headless
@@ -527,7 +530,7 @@ Codex is low on usage (see "Dispatch by role").
 | Pre-merge review (fresh context)                               | **Opus**                               | `odc-reviewer`                   |
 | Pre-merge review when Codex orchestrates ("Merging")           | **Codex**                              | fresh `codex exec`               |
 | Pre-merge review when Antigravity orchestrates ("Merging")     | **Opus** (Codex if Claude is out)      | `claude -p` / fresh `codex exec` |
-| UI and design review of a UI PR (fresh context)                | **Antigravity** / Opus                 | `odc-ui-reviewer`                |
+| UI and design review of a UI PR (fresh context)                | **Antigravity** / Opus / Codex Astra   | `odc-ui-reviewer`                |
 | Visual mockups; quick diagnosis of a live page                 | **Antigravity** / Opus                 | `odc-design` / (browser)         |
 | Second, independent review of a UI or complex PR               | **Codex**                              | `codex review`                   |
 | Phase-gate security audit (fresh context)                      | **Opus**                               | `odc-security-auditor`           |
