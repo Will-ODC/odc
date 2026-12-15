@@ -33,6 +33,10 @@ import {
 } from "./ll-lamb-embed.js";
 import { createDefaultLlmAdapter, type LlmAdapter } from "./llm.js";
 import { handleMcpRequest } from "./mcp.js";
+import {
+  applyConversationTurn,
+  reviseSessionProposal,
+} from "./session-turn.js";
 import type { PollStore } from "./store.js";
 
 type SessionRoute = { Params: { sessionId: string } };
@@ -365,63 +369,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
           .send({ error: "Vote already recorded for this session" });
       }
 
-      // Server-side invariant: never trust an LLM-returned optionId without checking poll.options
-      // (or allowing explicit "__new__" with a valid newOptionLabel).
-      const isNewProposal =
-        llmResult.proposal?.optionId === "__new__" &&
-        typeof llmResult.proposal.newOptionLabel === "string" &&
-        llmResult.proposal.newOptionLabel.trim().length >= 2 &&
-        llmResult.proposal.newOptionLabel.trim().length <= 80;
-      const matchedOption =
-        !isNewProposal && llmResult.proposal
-          ? poll.options.find((opt) => opt.id === llmResult.proposal?.optionId)
-          : undefined;
-
-      const assistantReply =
-        llmResult.proposal && !matchedOption && !isNewProposal
-          ? "I couldn't match that to a valid poll option yet. Could you clarify your main priority?"
-          : llmResult.reply;
-
-      session.messages.push(pendingUserMessage, {
-        role: "assistant",
-        content: assistantReply,
-        createdAt: new Date().toISOString(),
-        ...(llmResult.attachments && llmResult.attachments.length > 0
-          ? { attachments: llmResult.attachments }
-          : {}),
-      });
-      session.turnCount += 1;
-
-      session.usage = {
-        inputTokens: session.usage.inputTokens + llmResult.usage.inputTokens,
-        outputTokens: session.usage.outputTokens + llmResult.usage.outputTokens,
-        estimatedCostUsd: Number(
-          (
-            session.usage.estimatedCostUsd + llmResult.usage.estimatedCostUsd
-          ).toFixed(6),
-        ),
-        model: llmResult.usage.model,
-      };
-
-      if (isNewProposal && llmResult.proposal?.newOptionLabel) {
-        session.proposal = {
-          optionId: "__new__",
-          optionLabel: llmResult.proposal.newOptionLabel.trim(),
-          summary: llmResult.proposal.summary,
-          isNewOption: true,
-        };
-        session.state = "confirming";
-      } else if (matchedOption && llmResult.proposal) {
-        session.proposal = {
-          optionId: matchedOption.id,
-          optionLabel: matchedOption.label,
-          summary: llmResult.proposal.summary,
-        };
-        session.state = "confirming";
-      } else {
-        session.proposal = null;
-        session.state = "conversing";
-      }
+      applyConversationTurn(session, poll, pendingUserMessage, llmResult);
 
       return { session: toPublicSession(session) };
     },
@@ -444,14 +392,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       }
 
       if (parsed.data.action === "revise") {
-        session.proposal = null;
-        session.state = "conversing";
-        session.messages.push({
-          role: "assistant",
-          content:
-            "No problem — tell me what I missed so I can categorize your view accurately.",
-          createdAt: new Date().toISOString(),
-        });
+        reviseSessionProposal(session);
         return { session: toPublicSession(session), results: null };
       }
 
