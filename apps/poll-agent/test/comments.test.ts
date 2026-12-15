@@ -132,25 +132,28 @@ describe("Comments HTTP API and MCP get_comments", () => {
         url: "/api/polls/park-upgrade/comments?sort=balanced",
       });
       assert.equal(listRes.statusCode, 200);
+      assert.equal(listRes.headers["cache-control"], "no-store");
+      assert.equal(listRes.headers["set-cookie"], undefined);
       const listBody = listRes.json() as {
         sort: string;
         framing: string;
         comments: PollComment[];
+        endorsedCommentIds: string[];
       };
       assert.equal(listBody.sort, "balanced");
       assert.ok(listBody.framing.includes("collective action"));
       assert.ok(listBody.comments.length >= 3);
+      assert.deepEqual(listBody.endorsedCommentIds, []);
 
       // Invalid sort -> 400; unknown poll -> 404.
-      assert.equal(
-        (
-          await app.inject({
-            method: "GET",
-            url: "/api/polls/park-upgrade/comments?sort=bogus",
-          })
-        ).statusCode,
-        400,
-      );
+      const invalidSort = await app.inject({
+        method: "GET",
+        url: "/api/polls/park-upgrade/comments?sort=bogus",
+      });
+      assert.equal(invalidSort.statusCode, 400);
+      assert.deepEqual(invalidSort.json(), {
+        error: "sort must be balanced, trending, or random",
+      });
       assert.equal(
         (
           await app.inject({
@@ -173,6 +176,7 @@ describe("Comments HTTP API and MCP get_comments", () => {
         },
       });
       assert.equal(anonRes.statusCode, 201);
+      assert.equal(anonRes.headers["set-cookie"], undefined);
       const anonComment = (anonRes.json() as { comment: PollComment }).comment;
       assert.equal(anonComment.anonymous, true);
       assert.equal(anonComment.authorLabel, "Anonymous");
@@ -201,22 +205,23 @@ describe("Comments HTTP API and MCP get_comments", () => {
         payload: { content: "I will hurt anyone who votes against this." },
       });
       assert.equal(blocked.statusCode, 422);
+      assert.equal(blocked.headers["set-cookie"], undefined);
       assert.equal(
         (blocked.json() as { category: string }).category,
         "violence_or_harm",
       );
 
       // Short content / unknown optionId -> 400; unknown poll -> 404.
-      assert.equal(
-        (
-          await app.inject({
-            method: "POST",
-            url: "/api/polls/park-upgrade/comments",
-            payload: { content: "hi" },
-          })
-        ).statusCode,
-        400,
-      );
+      const shortComment = await app.inject({
+        method: "POST",
+        url: "/api/polls/park-upgrade/comments",
+        payload: { content: "hi" },
+      });
+      assert.equal(shortComment.statusCode, 400);
+      assert.equal(shortComment.headers["set-cookie"], undefined);
+      assert.deepEqual(shortComment.json(), {
+        error: "Invalid comment payload (comment must be 3 to 600 characters)",
+      });
       assert.equal(
         (
           await app.inject({
@@ -325,6 +330,7 @@ describe("Comments HTTP API and MCP get_comments", () => {
       });
       assert.equal(endorse1.statusCode, 200);
       const cookie = String(endorse1.headers["set-cookie"]).split(";")[0] ?? "";
+      assert.match(cookie, /^poll_voter_id=/);
       assert.equal(
         (endorse1.json() as { endorsed: boolean; comment: PollComment })
           .endorsed,
@@ -342,6 +348,8 @@ describe("Comments HTTP API and MCP get_comments", () => {
         headers: { cookie },
       });
       assert.equal(hydratedRes.statusCode, 200);
+      assert.equal(hydratedRes.headers["cache-control"], "no-store");
+      assert.equal(hydratedRes.headers["set-cookie"], undefined);
       assert.deepEqual(
         (hydratedRes.json() as { endorsedCommentIds: string[] })
           .endorsedCommentIds,
@@ -391,5 +399,42 @@ describe("Comments HTTP API and MCP get_comments", () => {
     } finally {
       await app.close();
     }
+  });
+
+  it("uses the injected identity resolver for comment reads and writes", async (t) => {
+    const calls: string[] = [];
+    const app = buildServer({
+      callerIdentityResolver: {
+        readVoterId() {
+          calls.push("read");
+          return "injected-voter";
+        },
+        getOrAssignVoterId() {
+          calls.push("assign");
+          return "injected-voter";
+        },
+      },
+    });
+    t.after(() => app.close());
+    const url = "/api/polls/park-upgrade/comments";
+
+    const created = await app.inject({
+      method: "POST",
+      url,
+      payload: { content: "Please add more lights near the park entrance." },
+    });
+    assert.equal(created.statusCode, 201);
+    const { comment } = created.json<{ comment: PollComment }>();
+
+    const endorsed = await app.inject({
+      method: "POST",
+      url: `${url}/${comment.id}/endorse`,
+    });
+    assert.equal(endorsed.statusCode, 200);
+
+    const listed = await app.inject({ method: "GET", url });
+    assert.equal(listed.statusCode, 200);
+    assert.deepEqual(listed.json().endorsedCommentIds, [comment.id]);
+    assert.deepEqual(calls, ["assign", "read"]);
   });
 });
