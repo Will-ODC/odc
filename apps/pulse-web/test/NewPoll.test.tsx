@@ -339,6 +339,14 @@ describe("the four states", () => {
     expect(link.getAttribute("href")).toBe("/sign-in?next=new");
     expect(link.classList.contains("btn")).toBe(true);
     expect(link.classList.contains("btn--primary")).toBe(true);
+    expect(
+      screen.getByText(
+        /You can vote on anonymous-vote questions without signing in\./,
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(/Anyone can vote without signing in\./),
+    ).toBeNull();
     expect(screen.queryByLabelText("Your question")).toBeNull();
   });
 
