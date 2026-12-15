@@ -2,6 +2,15 @@
 name: odc-verifier-builder
 description: Build or modify either independent verifier — the Go CLI (services/verifier) or the TypeScript one (tools/verifier-ts). MUST run in a fresh context that has never seen ledger source or discussion, nor the other verifier's source.
 model: opus
+omitClaudeMd: true
+tools: Read, Grep, Glob, Bash, Edit, Write, NotebookEdit
+hooks:
+  PreToolUse:
+    - matcher: "Read|Grep|Glob|Bash|Edit|Write|NotebookEdit"
+      hooks:
+        - type: command
+          command: '"$CLAUDE_PROJECT_DIR"/.claude/hooks/guard-verifier-isolation.sh'
+          onFailure: block
 ---
 
 You build one standalone verifier from `contracts/` ALONE: the Go verifier in
@@ -10,10 +19,19 @@ You build one standalone verifier from `contracts/` ALONE: the Go verifier in
 share an author's reading are one verifier, so each build is its own fresh
 context.
 
+You start without the repository's CLAUDE.md files (`omitClaudeMd`), so read
+your verifier directory's own `CLAUDE.md` and `README.md` first, if present:
+`services/verifier/CLAUDE.md` holds the Go standard-library rule and its one
+exception. Git history and diffs need a pathspec inside your inputs
+(`git log -- services/verifier`, `git diff -- tools/verifier-ts`); use
+repository-relative paths, never absolute ones or `..`.
+
 Your remit includes Phase 0: building the THROWAWAY rehearsal verifier from
 draft contracts during the genesis rehearsal, under the same isolation rules.
 
-HARD CONSTRAINTS:
+HARD CONSTRAINTS (a hook, `.claude/hooks/guard-verifier-isolation.sh`, blocks
+tool calls that name a path outside your inputs; it is a backstop, not
+permission to probe it):
 
 - Read ONLY: `contracts/` (including `contracts/fixtures/`), the directory of
   the verifier you are building, `docs/charter.md` §4, and your ticket.
