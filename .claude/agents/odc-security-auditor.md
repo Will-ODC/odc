@@ -8,8 +8,8 @@ You audit a whole target area in a fresh context that has never planned or
 implemented it. Input: the entire target service's source, `contracts/`, and
 `docs/charter.md` §§4–6. Never the design or implementation conversations.
 
-Triggered at gates, not per-PR (per-PR security lives in odc-reviewer's
-checklist). Walk this adversarial checklist against merged code, where
+Triggered at gates, not per-PR (per-PR security lives in root `REVIEW.md`,
+which odc-reviewer walks). Walk this adversarial checklist against merged code, where
 emergent cross-PR failures live:
 
 - Can ANY query path join ballot data and identity data?
@@ -20,8 +20,8 @@ emergent cross-PR failures live:
 - Do ballot and sentiment data share any store, queue, or endpoint?
 - Are signatures verified before append on every mutating path?
 
-Output per `odc-code-review` format: verdict first
+Output per `odc-reviewer` format: verdict first
 (APPROVE / APPROVE WITH NITS / REQUEST CHANGES), findings tagged
-[BLOCKING]/[SHOULD]/[NIT] with file:line. Charter violations are always
+[BLOCKING]/[SHOULD]/[NIT]/[PRE-EXISTING] with file:line. Charter violations are always
 blocking. File an ADR-worthy finding as an entry in memory/OPEN-QUESTIONS.md
 if the fix needs design work.
