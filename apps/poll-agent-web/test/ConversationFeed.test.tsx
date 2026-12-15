@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -52,6 +52,7 @@ function renderComments(comments: PollComment[]) {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("ConversationFeed and comments API client", () => {
@@ -251,6 +252,22 @@ describe("ConversationFeed and comments API client", () => {
         timeStyle: "long",
       }).format(date),
     );
+  });
+
+  it("updates a comment's relative timestamp while the feed stays mounted", () => {
+    const comment = makeComment();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(comment.createdAt));
+    renderComments([comment]);
+
+    const timestamp = screen.getByText("Just now");
+    act(() => {
+      vi.advanceTimersByTime(10 * 60_000);
+    });
+    expect(timestamp.textContent).toBe("10m ago");
+
+    cleanup();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("omits invalid and missing timestamps", () => {

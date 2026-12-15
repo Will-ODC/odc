@@ -102,6 +102,12 @@ export function ConversationFeed({
   const [authorLabel, setAuthorLabel] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const interval = setInterval(() => setNow(Date.now()), MINUTE);
+    return () => clearInterval(interval);
+  }, []);
 
   useEffect(() => {
     if (!draftFromAgent?.content) return;
@@ -170,7 +176,7 @@ export function ConversationFeed({
                 dateTime={c.createdAt}
                 title={fullCommentDate.format(timestamp)}
               >
-                {formatCommentAge(timestamp, Date.now())}
+                {formatCommentAge(timestamp, now)}
               </time>
             )}
           </div>
