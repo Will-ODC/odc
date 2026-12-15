@@ -28,10 +28,10 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
 
 - **ODC core:** Phase 1. The ledger is built and wired, checked in CI by both
   verifiers. Registration v2 contracts and verification merged in #677.
-  Next: enable ledger registration writes. Signer docs merged (#787, #809
-  seals in parts, #813 mTLS). ADR-0053 (service auth, mTLS) accepted (#808,
-  #811); next its step 1 cert tool (#812), step 2 ledger internal port, then
-  unhold #788, then #803. Signer and identity code are unbuilt. → `memory/STATE.md`
+  The internal ledger port requires mutual TLS (#812, #819, #821) and accepts
+  v2 registrations from Identity (#788). Signer docs merged (#787, #809,
+  #813). Next are the ledger signer client (ADR-0053 step 3) and seals in
+  parts (#803). Signer and identity code are unbuilt. → `memory/STATE.md`
 - **Pulse:** Railway is chosen; pre-pilot code fixes are merged, no Railway
   deploy yet (operator's Railway setup, DNS and DEPLOY.md live checks remain).
   Pictures on main-page items (ADR-0049/0050) and #427 (thumbnails, excerpts)
@@ -47,7 +47,7 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   being live. A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
   an ADR-0050 amendment first. ODC core work resumed (operator, 2026-12-06); role-based dispatch across Claude, Codex, and Antigravity replaced the 2026-12-07 rule (operator, 2026-12-14, #883; see `.claude/skills/odc-orchestration/SKILL.md`).
   → `memory/pulse.md`
-- **Poll Agent:** Inline comments (`#882`), collapsible left rail (`#885`), async `PollStore` + durable PostgreSQL `PgPollStore` (`#886`/`#888`, 74 backend tests), instant AI summary with 8 s timeout + Retry (`#889`), and sibling full-height nav/AI sidebars with `delivery.v1` AI kickoff (`#891`, 100 web tests) landed. Open PR `#892` (ChatGPT-style symmetric panel toggles + grounded AI topic bar) has 6/6 CI green and `odc-reviewer` approval, awaiting fresh `odc-ui-reviewer` before merge. Next: finish `#892`, real PostgreSQL smoke run, Pulse sign-in (`Q-045`), AI-streamlined poll creation (`Q-047`), proposed-solutions card (`Q-048`), and comment timestamps/collapse (`#860`). → `memory/poll-agent.md`
+- **Poll Agent:** Inline comments (`#882`), collapsible left rail (`#885`), async `PollStore` + durable PostgreSQL `PgPollStore` (`#886`/`#888`, 74 backend tests), instant AI summary with 8 s timeout + Retry (`#889`), and sibling full-height nav/AI sidebars with `delivery.v1` AI kickoff (`#891`, 100 web tests) landed. Symmetric panel toggles and the AI topic bar landed in `#892`. Next: real PostgreSQL smoke run, Pulse sign-in (`Q-045`), AI-streamlined poll creation (`Q-047`), proposed-solutions card (`Q-048`), and comment timestamps/collapse (`#860`). → `memory/poll-agent.md`
 
 ## Load order
 

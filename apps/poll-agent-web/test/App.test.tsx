@@ -633,12 +633,22 @@ describe("Poll Agent Web UI", () => {
 
     const header = within(await screen.findByRole("banner"));
     expect(header.getByRole("link", { name: "← All polls" })).toBeTruthy();
-    expect(header.queryByRole("button", { name: "Ask AI" })).toBeNull();
     expect(header.queryByRole("button", { name: /Comments/ })).toBeNull();
     expect(screen.getByRole("heading", { name: /^Comments/ })).toBeTruthy();
-    expect(document.querySelector(".drawer-edge-left")).toBeNull();
-    const askAi = screen.getByRole("button", { name: "Ask AI" });
-    expect(askAi.matches(".drawer-edge-toggle.drawer-edge-right")).toBe(true);
+    expect(document.querySelector(".drawer-edge-toggle")).toBeNull();
+    const showNav = header.getByRole("button", { name: "Show navigation" });
+    expect(
+      showNav.querySelector(
+        'svg[aria-hidden="true"][data-panel-icon="left"][data-panel-open="false"]',
+      ),
+    ).toBeTruthy();
+    const askAi = header.getByRole("button", { name: "Ask AI" });
+    expect(askAi.matches(".panel-toggle.ai-drawer-toggle")).toBe(true);
+    expect(
+      askAi.querySelector(
+        'svg[aria-hidden="true"][data-panel-icon="right"][data-panel-open="false"]',
+      ),
+    ).toBeTruthy();
     expect(askAi.getAttribute("aria-expanded")).toBe("false");
     expect(askAi.getAttribute("aria-controls")).toBe("ai-drawer");
     expect(
@@ -2366,6 +2376,14 @@ describe("Poll Agent Web UI", () => {
         name: "LL-Lamb embedded poll chat",
       }),
     ).toBeTruthy();
+    expect(aiPanel.querySelector(".ai-context-bar")?.textContent).toBe(
+      `Topic: ${SAMPLE_POLL.title}`,
+    );
+    expect(
+      aiPanel.querySelector(
+        '.drawer-title svg.drawer-title-icon[aria-hidden="true"]',
+      ),
+    ).toBeTruthy();
     expect(embedMock).toHaveBeenCalledTimes(1);
 
     // Flip docked -> modal with focus outside: focus lands in drawer, embed does not remount.
@@ -2400,9 +2418,17 @@ describe("Poll Agent Web UI", () => {
     await user.click(
       within(aiPanel).getByRole("button", { name: "Minimize AI drawer" }),
     );
-    const edge = screen.getByRole("button", { name: "Ask AI" });
-    expect(edge.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(edge);
+    const headerToggle = within(screen.getByRole("banner")).getByRole(
+      "button",
+      { name: "Ask AI" },
+    );
+    expect(headerToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      headerToggle.querySelector(
+        'svg[aria-hidden="true"][data-panel-icon="right"][data-panel-open="false"]',
+      ),
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(headerToggle);
     expect(
       window.sessionStorage.getItem("odc_poll_agent_ai_drawer_open_v1"),
     ).toBe("0");
@@ -2545,9 +2571,10 @@ describe("Poll Agent Web UI", () => {
     expect(document.querySelector(".drawer-edge-left")).toBeNull();
     const aiDrawer = document.getElementById("ai-drawer")!;
     const rail = document.getElementById("left-nav")!;
-    const railHeader = within(rail).getByRole("heading", {
+    const railHeading = within(rail).getByRole("heading", {
       name: "Navigation",
-    }).parentElement!;
+    });
+    const railHeader = railHeading.parentElement!;
     expect(aiDrawer.parentElement?.parentElement).toBe(
       rail.parentElement?.parentElement,
     );
@@ -2558,6 +2585,15 @@ describe("Poll Agent Web UI", () => {
     const hideNav = within(railHeader).getByRole("button", {
       name: "Hide navigation",
     });
+    expect(
+      hideNav.querySelector(
+        'svg[aria-hidden="true"][data-panel-icon="left"][data-panel-open="true"]',
+      ),
+    ).toBeTruthy();
+    expect(
+      hideNav.compareDocumentPosition(railHeading) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     screen.getByRole("link", { name: "← All polls" }).focus();
     await user.tab();
     expect(document.activeElement).toBe(hideNav);
