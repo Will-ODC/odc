@@ -163,6 +163,7 @@ export class InMemoryCreationStore implements CreationStore, PollPictureStore {
           choices: input.choices,
           method: input.method,
           closesAt,
+          votePrivacy: input.votePrivacy ?? "anonymous",
         },
         now,
       );
