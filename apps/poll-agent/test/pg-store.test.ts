@@ -198,6 +198,67 @@ class FakePool implements PgPoolLike {
   }
 }
 
+for (const [name, openStore] of [
+  ["InMemoryPollStore", () => new InMemoryPollStore()],
+  ["PgPollStore", () => PgPollStore.open(new FakePool())],
+] as const) {
+  describe(`${name} sessions`, () => {
+    it("creates a live session and records votes on the same object", async () => {
+      const store = await openStore();
+      const pollId = "meeting-format";
+      const voterId = "voter-1";
+      const session = await store.createSession(pollId, voterId, 3);
+      assert.ok(session);
+      assert.equal(session.pollId, pollId);
+      assert.equal(session.voterId, voterId);
+      assert.equal(session.maxTurns, 3);
+      assert.equal(session.state, "conversing");
+      assert.equal(
+        session.messages[0]?.content,
+        (await store.getPoll(pollId))?.prompt,
+      );
+      assert.equal(await store.getSession(session.id), session);
+
+      const chatText = "I can attend remotely.";
+      session.messages.push({
+        role: "user",
+        content: chatText,
+        createdAt: new Date().toISOString(),
+      });
+      const directVote = [{ optionId: "hybrid", value: 1 }];
+      assert.equal(await store.recordVote(session.id, "hybrid"), session);
+      assert.equal(session.state, "recorded");
+      assert.equal(session.recordedOptionId, "hybrid");
+      assert.deepEqual(session.recordedBallot, directVote);
+      assert.deepEqual(await store.getVoterBallot(pollId, voterId), directVote);
+      assert.deepEqual(
+        session.messages.map(({ role }) => role),
+        ["assistant"],
+      );
+      assert.match(session.messages[0]?.content ?? "", /cleared for privacy/);
+
+      const ballot = [...directVote, { optionId: "async", value: 1 }];
+      assert.equal(await store.recordBallot(session.id, ballot), session);
+      assert.equal(await store.getSession(session.id), session);
+      assert.deepEqual(session.recordedBallot, ballot);
+      assert.deepEqual(await store.getVoterBallot(pollId, voterId), ballot);
+    });
+
+    it("returns undefined for missing lookups and rejects votes without a session", async () => {
+      const store = await openStore();
+      const ballot = [{ optionId: "hybrid", value: 1 }];
+      assert.equal(await store.createSession("missing", "voter-1"), undefined);
+      assert.equal(await store.getSession("missing"), undefined);
+      await assert.rejects(async () => store.recordVote("missing", "hybrid"), {
+        message: "Session not found",
+      });
+      await assert.rejects(async () => store.recordBallot("missing", ballot), {
+        message: "Session not found",
+      });
+    });
+  });
+}
+
 describe("PgPollStore", () => {
   it("creates the schema and seeds demo data once, in one locked transaction", async () => {
     const pool = new FakePool();

@@ -18,6 +18,7 @@ import {
   type PollSession,
   type TrendingTheme,
 } from "./domain.js";
+import { SessionRegistry } from "./session-registry.js";
 import type { PollStore } from "./store.js";
 import type { VotePair } from "./voting-methods.js";
 
@@ -144,7 +145,7 @@ function toComment(row: Record<string, unknown>): PollComment {
  * in process memory and are discarded on restart (Q-015).
  */
 export class PgPollStore implements PollStore {
-  private readonly sessions = new Map<string, PollSession>();
+  private readonly sessions = new SessionRegistry();
 
   constructor(private readonly pool: PgPoolLike) {}
 
@@ -345,9 +346,7 @@ export class PgPollStore implements PollStore {
   ): Promise<PollSession | undefined> {
     const poll = await this.getPoll(pollId);
     if (!poll) return undefined;
-    const session = newSession(poll, voterId, maxTurns);
-    this.sessions.set(session.id, session);
-    return session;
+    return this.sessions.register(newSession(poll, voterId, maxTurns));
   }
 
   getSession(sessionId: string): PollSession | undefined {
@@ -369,8 +368,7 @@ export class PgPollStore implements PollStore {
     sessionId: string,
     pairs: VotePair[],
   ): Promise<PollSession> {
-    const session = this.sessions.get(sessionId);
-    if (!session) throw new Error("Session not found");
+    const session = this.sessions.require(sessionId);
     const poll = await this.getPoll(session.pollId);
     if (!poll) throw new Error("Poll not found");
     const valid = validateBallot(poll, pairs);
