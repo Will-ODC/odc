@@ -19,11 +19,12 @@ the design of record — not the implementation conversation.
 
 Your review worktree is checked out at the PR head; its absolute path is in your
 brief. Read the code there. For the browser, the orchestrator serves the PR head
-on the one stack, `pulse-web` at http://localhost:5173 with `pulse-api` on 8080
-(the committed `.claude/launch.json` entries, run from the main checkout), before
-it starts you. Open http://localhost:5173 in the browser pane; do not start,
-stop or restart servers, add `launch.json` entries or use other ports. UI
-reviews run one at a time on that stack. The one exception is a mockup-only
+before it starts you, and your brief gives the URL to open. For Pulse that is
+`pulse-web` at http://localhost:5173 with `pulse-api` on 8080 (the committed
+`.claude/launch.json` entries, run from the main checkout); another app's PR
+names its own URL. Open only that URL in the browser pane; do not start, stop or
+restart servers, add `launch.json` entries or use other ports. UI reviews run
+one at a time. The one exception is a mockup-only
 PR: serve `docs/mockups/` from your worktree the way `odc-design` says (its
 static file server), and stop it when done.
 

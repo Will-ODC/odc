@@ -12,9 +12,10 @@ while all tests pass. Never do that.
 
 ## Out of scope: `apps/**`
 
-Pulse is charter-exempt and has no event tables: its votes are a plain, mutable
-record by design (`apps/pulse/CLAUDE.md`). **Nothing in this skill applies there**, and
-nothing here is a reason to "fix" it.
+The apps are charter-exempt and have no event tables: Pulse's votes, for
+example, are a plain, mutable record by design (`apps/pulse/CLAUDE.md`).
+**Nothing in this skill applies anywhere under `apps/**`**, and nothing here is
+a reason to "fix" it.
 
 ## Two-role pattern (every service with a DB)
 

@@ -149,9 +149,8 @@ without asking:
   design reviewer that checks the screens in the real browser) on the same
   sha. Start it in a review worktree at the PR head, like `odc-reviewer`, and
   tell it the worktree's absolute path. First put the main checkout at the PR
-  head and serve it on the one 5173/8080 stack (committed `launch.json`
-  entries); run UI reviews one at a time, and return the stack to `master`
-  afterwards;
+  head and serve it (Pulse: the 5173/8080 `launch.json` stack), give the
+  reviewer the URL, run UI reviews one at a time, and return to `master` after;
 - every CI check green;
 - no blocking or should-fix finding left open, and no open operator question
   on it. Nits may stay if the report lists them.
