@@ -28,10 +28,10 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
 
 - **ODC core:** Phase 1. The ledger is built and wired, checked in CI by both
   verifiers. Registration v2 contracts and verification merged in #677.
-  Next: enable ledger registration writes. Signer docs merged (#787, #809
-  seals in parts, #813 mTLS). ADR-0053 (service auth, mTLS) accepted (#808,
-  #811); next its step 1 cert tool (#812), step 2 ledger internal port, then
-  unhold #788, then #803. Signer and identity code are unbuilt. → `memory/STATE.md`
+  The internal ledger port requires mutual TLS (#812, #819, #821) and accepts
+  v2 registrations from Identity (#788). Signer docs merged (#787, #809,
+  #813). Next are the ledger signer client (ADR-0053 step 3) and seals in
+  parts (#803). Signer and identity code are unbuilt. → `memory/STATE.md`
 - **Pulse:** Railway is chosen; pre-pilot code fixes are merged, no Railway
   deploy yet (operator's Railway setup, DNS and DEPLOY.md live checks remain).
   Pictures on main-page items (ADR-0049/0050) and #427 (thumbnails, excerpts)
