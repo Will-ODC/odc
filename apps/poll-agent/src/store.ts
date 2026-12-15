@@ -1,5 +1,6 @@
 import type { CommentSort, PollComment } from "./comments.js";
 import type {
+  NewCommentInput,
   Poll,
   PollOption,
   PollResults,
@@ -8,41 +9,49 @@ import type {
 } from "./domain.js";
 import type { VotePair } from "./voting-methods.js";
 
+/**
+ * Either a value or a promise of one. The in-memory store answers
+ * synchronously; the Postgres store answers asynchronously. Callers always
+ * `await`, so both satisfy the same interface.
+ */
+export type Awaitable<T> = T | Promise<T>;
+
 export interface PollStore {
-  listPolls(): Poll[];
-  getPoll(pollId: string): Poll | undefined;
+  listPolls(): Awaitable<Poll[]>;
+  getPoll(pollId: string): Awaitable<Poll | undefined>;
   addOption(
     pollId: string,
     input: { label: string; description?: string },
-  ): { option: PollOption; created: boolean } | undefined;
+  ): Awaitable<{ option: PollOption; created: boolean } | undefined>;
   getTrendingThemes(
     pollId: string,
-  ): { totalVotes: number; themes: TrendingTheme[] } | undefined;
+  ): Awaitable<{ totalVotes: number; themes: TrendingTheme[] } | undefined>;
   createSession(
     pollId: string,
     voterId: string,
     maxTurns?: number,
-  ): PollSession | undefined;
-  getSession(sessionId: string): PollSession | undefined;
-  getVoterBallot(pollId: string, voterId: string): VotePair[] | null;
-  recordBallot(sessionId: string, pairs: VotePair[]): PollSession;
-  recordVote(sessionId: string, optionId: string): PollSession;
-  listComments(pollId: string, sort?: CommentSort): PollComment[] | undefined;
+  ): Awaitable<PollSession | undefined>;
+  getSession(sessionId: string): Awaitable<PollSession | undefined>;
+  getVoterBallot(pollId: string, voterId: string): Awaitable<VotePair[] | null>;
+  /** Throws `PollValidationError` when the poll's method rejects the ballot. */
+  recordBallot(sessionId: string, pairs: VotePair[]): Awaitable<PollSession>;
+  recordVote(sessionId: string, optionId: string): Awaitable<PollSession>;
+  listComments(
+    pollId: string,
+    sort?: CommentSort,
+  ): Awaitable<PollComment[] | undefined>;
   addComment(
     pollId: string,
-    input: {
-      content: string;
-      optionId?: string | null;
-      anonymous: boolean;
-      authorLabel?: string;
-    },
-  ): PollComment | undefined;
-  hasComment(pollId: string, commentId: string): boolean;
-  getEndorsedCommentIds(pollId: string, voterId: string): string[];
+    input: NewCommentInput,
+  ): Awaitable<PollComment | undefined>;
+  hasComment(pollId: string, commentId: string): Awaitable<boolean>;
+  getEndorsedCommentIds(pollId: string, voterId: string): Awaitable<string[]>;
   endorseComment(
     pollId: string,
     commentId: string,
     voterId: string,
-  ): { comment: PollComment; endorsed: boolean } | undefined;
-  getResults(pollId: string): PollResults | undefined;
+  ): Awaitable<{ comment: PollComment; endorsed: boolean } | undefined>;
+  getResults(pollId: string): Awaitable<PollResults | undefined>;
+  /** Release external resources (pool connections). Optional. */
+  close?(): Promise<void>;
 }

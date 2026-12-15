@@ -29,9 +29,11 @@ import {
   type VotePair,
 } from "./api.js";
 import { ConversationFeed } from "./ConversationFeed.js";
-import { Drawer } from "./Drawer.js";
+import { Drawer, PanelToggleIcon } from "./Drawer.js";
+import { LeftNav } from "./LeftNav.js";
 import {
   EmbedChatPane,
+  PollChatSummary,
   QuestionChips,
   preloadOnStepSdk,
 } from "./EmbedChatPane.js";
@@ -46,6 +48,7 @@ import { useMyVote } from "./useMyVote.js";
 const EMBED_TOKEN_CACHE_KEY = "odc_poll_agent_embed_token_v1";
 const SEEN_INTRO_KEY = "odc_poll_agent_seen_intro_v1";
 const AI_DRAWER_OPEN_KEY = "odc_poll_agent_ai_drawer_open_v1";
+const LEFT_NAV_OPEN_KEY = "odc_poll_agent_left_nav_open_v1";
 const DESKTOP_DRAWER_MEDIA = "(min-width: 1100px)";
 const EMBED_TOKEN_REFRESH_BUFFER_MS = 5 * 60_000;
 const MAX_EMBED_AUTH_RETRIES = 2;
@@ -188,6 +191,26 @@ function useDrawerMedia(query: string): boolean {
   return desktop;
 }
 
+function AiSparkleIcon() {
+  return (
+    <svg
+      className="drawer-title-icon"
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M8 1.75 9.35 5.65 13.25 7 9.35 8.35 8 12.25 6.65 8.35 2.75 7 6.65 5.65 8 1.75Z" />
+      <path d="M12.75 11.25v2M11.75 12.25h2" />
+    </svg>
+  );
+}
+
 export function App() {
   const [polls, setPolls] = useState<PollSummary[]>([]);
   const [view, setView] = useState<"home" | "poll">("home");
@@ -219,6 +242,14 @@ export function App() {
   const checkedPathRef = useRef(false);
   const cards = useCards(activePollId);
   const isDesktop = useDrawerMedia(DESKTOP_DRAWER_MEDIA);
+  const [railOpen, setRailOpen] = useState(() =>
+    readDrawerPreference(LEFT_NAV_OPEN_KEY),
+  );
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const navToggleRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (isDesktop) setMobileNavOpen(false);
+  }, [isDesktop]);
   const isDesktopRef = useRef(isDesktop);
   isDesktopRef.current = isDesktop;
   const [aiDrawerOpen, setAiDrawerOpen] = useState<boolean>(
@@ -1061,9 +1092,126 @@ export function App() {
     ) ?? [];
   const aiAvailable = Boolean(activePoll) && !showHome;
   const aiOpen = aiAvailable && aiDrawerOpen;
+  const navOpen = isDesktop ? railOpen : mobileNavOpen;
+  function setNavigationOpen(open: boolean) {
+    if (isDesktop) {
+      setRailOpen(open);
+      writeDrawerPreference(LEFT_NAV_OPEN_KEY, open);
+    } else {
+      setMobileNavOpen(open);
+    }
+  }
+
+  const navToggle = (!isDesktop || !railOpen) && (
+    <button
+      ref={navToggleRef}
+      type="button"
+      className="panel-toggle left-nav-toggle"
+      aria-label="Show navigation"
+      title="Show navigation"
+      aria-expanded={navOpen}
+      aria-controls="left-nav"
+      aria-haspopup={isDesktop ? undefined : "dialog"}
+      onClick={() => setNavigationOpen(true)}
+    >
+      <PanelToggleIcon side="left" open={false} />
+    </button>
+  );
+  const aiToggle = aiAvailable && !aiOpen && (
+    <button
+      ref={aiEdgeRef}
+      type="button"
+      className="panel-toggle ai-drawer-toggle"
+      aria-label="Ask AI"
+      title="Ask AI"
+      aria-expanded={false}
+      aria-controls="ai-drawer"
+      aria-haspopup={isDesktop ? undefined : "dialog"}
+      onClick={openAiDrawer}
+    >
+      <PanelToggleIcon side="right" open={false} />
+    </button>
+  );
+  const nav = (
+    <LeftNav
+      polls={polls}
+      activePollId={activePoll?.id ?? null}
+      showHome={showHome}
+      savingVote={savingVote}
+      onHome={() => {
+        if (savingVoteRef.current) return;
+        setMobileNavOpen(false);
+        setView("home");
+      }}
+      onPoll={(id) => {
+        if (savingVoteRef.current) return;
+        setMobileNavOpen(false);
+        if (id === activePollId) {
+          setView("poll");
+          focusQuestion();
+        } else {
+          goToPoll(id);
+        }
+      }}
+    />
+  );
 
   return (
-    <div className={`layout${aiOpen && isDesktop ? " ai-docked-open" : ""}`}>
+    <div
+      className={`layout${aiOpen && isDesktop ? " ai-docked-open" : ""}${isDesktop && railOpen ? " left-nav-docked-open" : ""}`}
+    >
+      {!showHome && (
+        <header className="path-header">
+          {navToggle}
+          <div className="path-header-inner">
+            <span className="brand">Poll Agent</span>
+            {polls.length <= 7 ? (
+              <div
+                className="path-dots"
+                role="img"
+                aria-label={`${answeredCount} of ${polls.length} polls answered`}
+              >
+                {polls.map(({ id }) => (
+                  <span key={id} data-state={dotState(id)} />
+                ))}
+              </div>
+            ) : (
+              <progress
+                className="path-progress"
+                aria-label="Polls answered"
+                value={answeredCount}
+                max={polls.length}
+              />
+            )}
+            <a
+              ref={browseLinkRef}
+              href="#browse"
+              aria-disabled={savingVote || undefined}
+              onClick={(event) => {
+                event.preventDefault();
+                if (savingVoteRef.current) return;
+                setView("home");
+              }}
+            >
+              ← All polls
+            </a>
+          </div>
+          {aiToggle}
+        </header>
+      )}
+      <Drawer
+        id="left-nav"
+        side="left"
+        title="Navigation"
+        closeLabel={isDesktop ? "Hide navigation" : "Close navigation"}
+        className={isDesktop ? "left-nav-rail" : "left-nav-drawer"}
+        open={navOpen}
+        docked={isDesktop}
+        onClose={() => setNavigationOpen(false)}
+        returnFocusRef={navToggleRef}
+      >
+        {nav}
+      </Drawer>
       {showHome && (
         <main className="home-shell" id="browse">
           <header className="home-header">
@@ -1080,12 +1228,17 @@ export function App() {
                   ← Back to poll
                 </button>
               )}
-              <h1 className="brand" ref={browseHeadingRef} tabIndex={-1}>
-                Poll Agent
-              </h1>
-              <p className="home-subtitle">
-                Pick an open poll and share your view in your own words.
-              </p>
+              <div className="home-heading">
+                {navToggle}
+                <div>
+                  <h1 className="brand" ref={browseHeadingRef} tabIndex={-1}>
+                    Poll Agent
+                  </h1>
+                  <p className="home-subtitle">
+                    Pick an open poll and share your view in your own words.
+                  </p>
+                </div>
+              </div>
             </div>
             <input
               type="search"
@@ -1139,53 +1292,6 @@ export function App() {
         </main>
       )}
 
-      <header className="path-header" hidden={showHome}>
-        <div className="path-header-inner">
-          <span className="brand">Poll Agent</span>
-          {polls.length <= 7 ? (
-            <div
-              className="path-dots"
-              role="img"
-              aria-label={`${answeredCount} of ${polls.length} polls answered`}
-            >
-              {polls.map(({ id }) => (
-                <span key={id} data-state={dotState(id)} />
-              ))}
-            </div>
-          ) : (
-            <progress
-              className="path-progress"
-              aria-label="Polls answered"
-              value={answeredCount}
-              max={polls.length}
-            />
-          )}
-          <a
-            ref={browseLinkRef}
-            href="#browse"
-            aria-disabled={savingVote || undefined}
-            onClick={(event) => {
-              event.preventDefault();
-              if (savingVoteRef.current) return;
-              setView("home");
-            }}
-          >
-            ← All polls
-          </a>
-        </div>
-      </header>
-      {aiAvailable && !aiOpen && (
-        <button
-          ref={aiEdgeRef}
-          type="button"
-          className="drawer-edge-toggle drawer-edge-right"
-          aria-expanded={false}
-          aria-controls="ai-drawer"
-          onClick={openAiDrawer}
-        >
-          Ask AI
-        </button>
-      )}
       <main className="poll-path" hidden={showHome}>
         {(error || ballotLookupFailed) && (
           <div className="error-banner" role="alert">
@@ -1288,177 +1394,179 @@ export function App() {
             />
           </>
         )}
-        {activePoll && (
-          <Drawer
-            id="ai-drawer"
-            ref={aiDrawerRef}
-            open={aiOpen}
-            onClose={closeAiDrawer}
-            returnFocusRef={aiEdgeRef}
-            closeLabel={isDesktop ? "Minimize AI drawer" : "Close"}
-            side="right"
-            title="Ask AI"
-            docked={isDesktop}
-            className="ai-drawer"
-          >
-            <div className="ai-drawer-body">
-              {embedAuthError && (
-                <div className="error-banner" role="alert">
-                  <span>{embedAuthError}</span>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={handleRetryEmbed}
-                  >
-                    Retry
-                  </button>
-                </div>
+      </main>
+      {activePoll && (
+        <Drawer
+          id="ai-drawer"
+          ref={aiDrawerRef}
+          open={aiOpen}
+          onClose={closeAiDrawer}
+          returnFocusRef={aiEdgeRef}
+          closeLabel={isDesktop ? "Minimize AI drawer" : "Close"}
+          side="right"
+          title="Ask AI"
+          titleIcon={<AiSparkleIcon />}
+          docked={isDesktop}
+          className="ai-drawer"
+        >
+          <div className="ai-drawer-body">
+            <div className="ai-context-bar" title={activePoll.title}>
+              <span className="ai-context-label">Topic:</span>{" "}
+              <span className="ai-context-title">{activePoll.title}</span>
+            </div>
+            {(!embedReady || embedAuthError) && (
+              <PollChatSummary poll={activePoll} isFirstVisit={isFirstVisit} />
+            )}
+            {embedAuthError && (
+              <div className="error-banner" role="alert">
+                <span>{embedAuthError}</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleRetryEmbed}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            {!embedAuthError && embedInfo === null && (
+              <div className="embed-loading" role="status">
+                Connecting AI assistant…
+              </div>
+            )}
+            {!embedAuthError &&
+              embedReady &&
+              embedInfo?.embedToken &&
+              embedInfo.appOrigin &&
+              activePoll && (
+                <EmbedChatPane
+                  key={embedAttemptRef.current}
+                  poll={activePoll}
+                  embedToken={embedInfo.embedToken}
+                  appOrigin={embedInfo.appOrigin}
+                  results={results}
+                  comments={comments}
+                  cards={cardContent}
+                  isFirstVisit={isFirstVisit}
+                  onReady={handleEmbedReady}
+                  onAuthError={handleEmbedAuthError}
+                  onTimeoutRetry={handleRetryEmbed}
+                  onSelectOption={handleSelectTrending}
+                  onProposeBallot={handleBridgeProposeBallot}
+                  onGetResults={handleGetResults}
+                  onGetComments={handleBridgeGetComments}
+                  onProposeComment={handleBridgeProposeComment}
+                  onAddAndSelectOption={handleBridgeAddAndSelect}
+                />
               )}
-              {!embedAuthError && embedInfo === null && (
-                <div className="embed-loading" role="status">
-                  Connecting AI assistant…
-                </div>
-              )}
-              {!embedAuthError &&
-                embedReady &&
-                embedInfo?.embedToken &&
-                embedInfo.appOrigin &&
-                activePoll && (
-                  <EmbedChatPane
-                    poll={activePoll}
-                    embedToken={embedInfo.embedToken}
-                    appOrigin={embedInfo.appOrigin}
-                    results={results}
-                    comments={comments}
-                    cards={cardContent}
-                    isFirstVisit={isFirstVisit}
-                    onReady={handleEmbedReady}
-                    onAuthError={handleEmbedAuthError}
-                    onSelectOption={handleSelectTrending}
-                    onProposeBallot={handleBridgeProposeBallot}
-                    onGetResults={handleGetResults}
-                    onGetComments={handleBridgeGetComments}
-                    onProposeComment={handleBridgeProposeComment}
-                    onAddAndSelectOption={handleBridgeAddAndSelect}
-                  />
-                )}
-              {showBuiltinChat && activePoll && (
-                <div className="builtin-chat-card">
-                  <section
-                    ref={conversationRef}
-                    className="messages"
-                    aria-label="Poll conversation"
-                    aria-live="polite"
-                  >
-                    {isFirstVisit && (
+            {showBuiltinChat && activePoll && (
+              <div className="builtin-chat-card">
+                <section
+                  ref={conversationRef}
+                  className="messages"
+                  aria-label="Poll conversation"
+                  aria-live="polite"
+                >
+                  {!isFirstVisit &&
+                    chatMessages.length === 0 &&
+                    !thinking &&
+                    !chatError && (
                       <div className="bubble assistant">
-                        <div>
-                          Welcome to Online Democracy Commons! Neighbors use
-                          this space to discuss local ideas and vote together.
-                        </div>
+                        Ask a question about this poll, or pick one below.
                       </div>
                     )}
-                    {!isFirstVisit &&
-                      chatMessages.length === 0 &&
-                      !thinking &&
-                      !chatError && (
-                        <div className="bubble assistant">
-                          Ask a question about this poll, or pick one below.
+                  {chatMessages.map((msg, idx) => (
+                    <div
+                      key={`${msg.role}-${idx}`}
+                      className={`bubble ${msg.role}`}
+                    >
+                      <div>{msg.content}</div>
+                      {msg.attachments && msg.attachments.length > 0 && (
+                        <div className="bubble-media">
+                          {msg.attachments.map((att) =>
+                            att.mediaType.startsWith("image/") ? (
+                              <img
+                                key={att.fileId}
+                                className="chat-media-img"
+                                src={att.url}
+                                alt={att.name}
+                              />
+                            ) : (
+                              <a
+                                key={att.fileId}
+                                className="chat-media-link"
+                                href={att.url}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                {att.name}
+                              </a>
+                            ),
+                          )}
                         </div>
                       )}
-                    {chatMessages.map((msg, idx) => (
-                      <div
-                        key={`${msg.role}-${idx}`}
-                        className={`bubble ${msg.role}`}
-                      >
-                        <div>{msg.content}</div>
-                        {msg.attachments && msg.attachments.length > 0 && (
-                          <div className="bubble-media">
-                            {msg.attachments.map((att) =>
-                              att.mediaType.startsWith("image/") ? (
-                                <img
-                                  key={att.fileId}
-                                  className="chat-media-img"
-                                  src={att.url}
-                                  alt={att.name}
-                                />
-                              ) : (
-                                <a
-                                  key={att.fileId}
-                                  className="chat-media-link"
-                                  href={att.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  {att.name}
-                                </a>
-                              ),
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-
-                    {thinking && (
-                      <div className="bubble assistant">Thinking…</div>
-                    )}
-                    {chatError && (
-                      <p className="chat-error" role="alert">
-                        {chatError}
-                      </p>
-                    )}
-                    <div ref={messagesEndRef} aria-hidden="true" />
-                  </section>
-                  <QuestionChips
-                    key={activePoll.id}
-                    disabled={!activeSession}
-                    ariaDisabled={busy || atTurnCap}
-                    hideWhenBlurred={
-                      activeSession?.state !== "recorded" &&
-                      chatMessages.length > 0
-                    }
-                    onAsk={askSuggested}
-                  />
-
-                  <form className="composer" onSubmit={handleSubmit}>
-                    <button
-                      type="button"
-                      className="btn btn-secondary new-chat"
-                      aria-disabled={!activeSession || busy}
-                      onClick={() => void handleNewChat()}
-                    >
-                      New chat
-                    </button>
-                    <div className="composer-box">
-                      <textarea
-                        className="composer-input"
-                        rows={2}
-                        aria-label="Ask anything about this poll"
-                        placeholder={
-                          atTurnCap
-                            ? "Message limit reached. Vote on the card, or start a new chat."
-                            : "Ask anything about this poll"
-                        }
-                        value={draft}
-                        onChange={(e) => setDraft(e.target.value)}
-                        onKeyDown={handleKeyDown}
-                        disabled={inputDisabled}
-                      />
-                      <button
-                        type="submit"
-                        className="btn btn-primary composer-send"
-                        disabled={inputDisabled || draft.trim().length === 0}
-                      >
-                        Send
-                      </button>
                     </div>
-                  </form>
-                </div>
-              )}
-            </div>
-          </Drawer>
-        )}
-      </main>
+                  ))}
+
+                  {thinking && (
+                    <div className="bubble assistant">Thinking…</div>
+                  )}
+                  {chatError && (
+                    <p className="chat-error" role="alert">
+                      {chatError}
+                    </p>
+                  )}
+                  <div ref={messagesEndRef} aria-hidden="true" />
+                </section>
+                <QuestionChips
+                  key={activePoll.id}
+                  disabled={!activeSession}
+                  ariaDisabled={busy || atTurnCap}
+                  hideWhenBlurred={
+                    activeSession?.state !== "recorded" &&
+                    chatMessages.length > 0
+                  }
+                  onAsk={askSuggested}
+                />
+
+                <form className="composer" onSubmit={handleSubmit}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary new-chat"
+                    aria-disabled={!activeSession || busy}
+                    onClick={() => void handleNewChat()}
+                  >
+                    New chat
+                  </button>
+                  <div className="composer-box">
+                    <textarea
+                      className="composer-input"
+                      rows={2}
+                      aria-label="Ask anything about this poll"
+                      placeholder={
+                        atTurnCap
+                          ? "Message limit reached. Vote on the card, or start a new chat."
+                          : "Ask anything about this poll"
+                      }
+                      value={draft}
+                      onChange={(e) => setDraft(e.target.value)}
+                      onKeyDown={handleKeyDown}
+                      disabled={inputDisabled}
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-primary composer-send"
+                      disabled={inputDisabled || draft.trim().length === 0}
+                    >
+                      Send
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+          </div>
+        </Drawer>
+      )}
     </div>
   );
 }

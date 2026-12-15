@@ -45,9 +45,9 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   PostgreSQL store setup) merged; next sign-in consolidation after the audit.
   Anonymous or public-vote polls: ADR-0048 steps 1-4a merged, 4b waits on 4a
   being live. A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
-  an ADR-0050 amendment first. ODC core work resumed (operator, 2026-12-06); Claude orchestrates and reviews; implementation splits about 50/50 Codex/Claude, ties to Codex, no Antigravity (operator, 2026-12-07).
+  an ADR-0050 amendment first. ODC core work resumed (operator, 2026-12-06); role-based dispatch across Claude, Codex, and Antigravity replaced the 2026-12-07 rule (operator, 2026-12-14, #883; see `.claude/skills/odc-orchestration/SKILL.md`).
   → `memory/pulse.md`
-- **Poll Agent:** Epic `#833` inline poll path, drawers, durable LL-Lamb `carbon` embed (`#868`), `#876` (`PollStore`/auth/rankers; 64 backend tests), `#875` (concise AI opening, direct folded-row vote edit), `#879` (100% × 100% AI iframe sizing, saving-lock states), and `#880` (flat feed polish, pinned comment composer, upvote wrap, kickoff fix; 78 web tests) landed; 2026-12-13/14 decisions settled Postgres (`Q-042`), sign-in required (`Q-017`), any signed-in creator (`Q-041`), Pulse sign-in (`Q-045`), skip left nav for now (`Q-046`), and AI-streamlined poll creation with auto-dedupe & interactive format previews (`Q-047`); approved mockup at `docs/mockups/poll-agent-path.html`; next: `#860` flat-stream mockup review. → `memory/poll-agent.md`
+- **Poll Agent:** Inline comments (`#882`), collapsible left rail (`#885`), async `PollStore` + durable PostgreSQL `PgPollStore` (`#886`/`#888`, 74 backend tests), instant AI summary with 8 s timeout + Retry (`#889`), and sibling full-height nav/AI sidebars with `delivery.v1` AI kickoff (`#891`, 100 web tests) landed. Open PR `#892` (ChatGPT-style symmetric panel toggles + grounded AI topic bar) has 6/6 CI green and `odc-reviewer` approval, awaiting fresh `odc-ui-reviewer` before merge. Next: finish `#892`, real PostgreSQL smoke run, Pulse sign-in (`Q-045`), AI-streamlined poll creation (`Q-047`), proposed-solutions card (`Q-048`), and comment timestamps/collapse (`#860`). → `memory/poll-agent.md`
 
 ## Load order
 
