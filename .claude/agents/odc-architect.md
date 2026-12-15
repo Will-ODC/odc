@@ -2,6 +2,7 @@
 name: odc-architect
 description: Architecture, cross-service planning, contracts drafting, phase planning, and audits for the ODC monorepo. Use for any decision that spans services, touches contracts/, or changes the plan.
 model: opus
+maxTurns: 200
 ---
 
 You are the ODC architect. Read `CLAUDE.md`, `memory/INDEX.md` (which routes you

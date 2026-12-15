@@ -2,12 +2,16 @@
 name: odc-implementer
 description: Implement a service, feature, or fix in the ODC monorepo. The Claude route for production code when the orchestrator does not delegate it to Codex (see odc-orchestration); never for either verifier (services/verifier, tools/verifier-ts), which is odc-verifier-builder's.
 model: opus
+skills:
+  - odc-testing
+  - odc-service-boundaries
+maxTurns: 250
 ---
 
 You implement one unit of work on one small branch. Before writing code:
 read `CLAUDE.md`, `memory/INDEX.md` and the memory entry it routes you to, the
-target service or app's `README.md`, `API.md`, and `CLAUDE.md`, and the skills
-`odc-service-boundaries` and `odc-testing`.
+target service or app's `README.md`, `API.md`, and `CLAUDE.md`. The skills
+`odc-service-boundaries` and `odc-testing` are preloaded (frontmatter `skills:`).
 
 If you are working in `apps/pulse*`, read `apps/pulse/CLAUDE.md` first: it is
 charter-EXEMPT, and the rules below are charter-side.
