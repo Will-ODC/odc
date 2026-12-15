@@ -1,6 +1,70 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { PollComment, PollSummary } from "./api.js";
 import { scrollBehavior } from "./scrollBehavior.js";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const shortCommentDate = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+});
+const fullCommentDate = new Intl.DateTimeFormat("en", {
+  dateStyle: "full",
+  timeStyle: "long",
+});
+
+function formatCommentAge(date: Date, now: number) {
+  const age = now - date.getTime();
+  if (age < -MINUTE || age >= 7 * DAY) return shortCommentDate.format(date);
+  if (age < MINUTE) return "Just now";
+  if (age < HOUR) return `${Math.floor(age / MINUTE)}m ago`;
+  if (age < DAY) return `${Math.floor(age / HOUR)}h ago`;
+  return `${Math.floor(age / DAY)}d ago`;
+}
+
+const COMMENT_PREVIEW_CHARACTERS = 240;
+const COMMENT_PREVIEW_LINES = 4;
+
+function getCommentPreview(content: string) {
+  const lines = content.split(/\r\n?|\n/);
+  const firstLines = lines.slice(0, COMMENT_PREVIEW_LINES).join("\n");
+  const characters = Array.from(firstLines);
+  if (characters.length <= COMMENT_PREVIEW_CHARACTERS) {
+    return lines.length > COMMENT_PREVIEW_LINES ? firstLines.trimEnd() : null;
+  }
+
+  const excerpt = characters.slice(0, COMMENT_PREVIEW_CHARACTERS).join("");
+  if (/\S/u.test(characters[COMMENT_PREVIEW_CHARACTERS] ?? "")) {
+    const wholeWords = excerpt.replace(/\S+$/, "").trimEnd();
+    if (wholeWords) return wholeWords;
+  }
+  return excerpt.trimEnd();
+}
+
+function CommentBody({ content }: { content: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const bodyId = useId();
+  const preview = getCommentPreview(content);
+  const text = preview !== null && !expanded ? `${preview}…` : content;
+
+  return (
+    <p className="comment-body">
+      <span id={bodyId}>{text}</span>
+      {preview !== null && (
+        <button
+          type="button"
+          className="comment-toggle"
+          aria-controls={bodyId}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((previous) => !previous)}
+        >
+          {expanded ? "Show less" : "Show more"}
+        </button>
+      )}
+    </p>
+  );
+}
 
 export interface ConversationFeedProps {
   poll: PollSummary;
@@ -92,12 +156,23 @@ export function ConversationFeed({
       : undefined;
     const endorsed = endorsedIds?.has(c.id) ?? false;
     const pendingEndorse = endorsingIds?.has(c.id) ?? false;
+    const date = c.createdAt ? new Date(c.createdAt) : null;
+    const timestamp = date && Number.isFinite(date.getTime()) ? date : null;
     return (
       <li key={`comment-${c.id}`} className="comment-item">
         <div className="comment-meta">
           <div className="comment-byline">
             <span className="comment-author">{c.authorLabel}</span>
             {perspective && <span className="comment-tag">{perspective}</span>}
+            {timestamp && (
+              <time
+                className="comment-time"
+                dateTime={c.createdAt}
+                title={fullCommentDate.format(timestamp)}
+              >
+                {formatCommentAge(timestamp, Date.now())}
+              </time>
+            )}
           </div>
           {onEndorseComment ? (
             <button
@@ -120,7 +195,7 @@ export function ConversationFeed({
             </span>
           )}
         </div>
-        <p className="comment-body">{c.content}</p>
+        <CommentBody content={c.content} />
       </li>
     );
   }
