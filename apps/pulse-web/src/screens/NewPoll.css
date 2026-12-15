@@ -245,6 +245,11 @@
   margin-block: var(--step);
 }
 
+/* Separate vote privacy from the poster's anonymity hint. */
+.post__settings > .post__hint + div {
+  padding-block-start: var(--step);
+}
+
 .post__link-button {
   align-self: flex-start;
   text-decoration: none;

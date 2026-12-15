@@ -30,8 +30,8 @@ import { sendOriginLikeABrowser } from "./support/origin.js";
 
 // ADR-0048 step 3 (decision 11): MCP's `get_public_votes` over the real list
 // route, on both stores, and the one per-address bucket it shares with HTTP.
-// Public-vote polls are made through the voting store, because creation
-// still refuses the setting (decision 14).
+// Public-vote polls are made directly through the voting store, so these
+// tests do not depend on the creation route (decision 14).
 
 const SECRET = "test-secret-that-is-long-enough-x";
 const CONFIRMATION_KEY = "a-confirmation-key-for-tests-0123456789";

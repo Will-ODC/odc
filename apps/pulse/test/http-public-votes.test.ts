@@ -29,8 +29,8 @@ import { databaseSkip, migratedSchema } from "./support/database.js";
 import { sendOriginLikeABrowser } from "./support/origin.js";
 
 // ADR-0048 step 2: the routes in front of the public-vote stores, run over
-// both stores. Public-vote polls are made through the voting store here,
-// because creation still refuses the setting (decision 14).
+// both stores. Public-vote polls are made directly through the voting store
+// here, so these tests do not depend on the creation route (decision 14).
 
 const SECRET = "test-secret-that-is-long-enough-x";
 const CONFIRMATION_KEY = "a-confirmation-key-for-tests-0123456789";
