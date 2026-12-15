@@ -41,7 +41,7 @@ user-facing features and critical functionality, still go to the operator.
 
 **The loop,** for each unit of work: build → commit, push, open the PR → CI
 green → the orchestrator starts the fresh-context reviews (a lead never does;
-see "What a lead never does") → the owner fixes → review again until approved
+see "What a lead never does" in `leads.md`) → the owner fixes → review again until approved
 → the orchestrator merges it (see "Merging") → next unit. Audits are never part
 of the loop. Stop a unit only for an open operator question on it, and keep
 the other units moving. Start the next unit only within the WIP limit in `odc-pipeline`: a unit in a service that still
@@ -164,7 +164,7 @@ Codex process that did not write or orchestrate the change. To start one:
 1. Make a review worktree at the PR head and run
    `pnpm install --frozen-lockfile` in it (the Codex sandbox has no network).
    For a PR that touches either verifier, make the worktree sparse exactly as
-   "Review every PR you recommend" describes; never give the reviewer a full
+   "Review every PR you recommend" in `leads.md` describes; never give the reviewer a full
    checkout. Write `git diff <base>...HEAD` to `REVIEW.diff` at its root.
    `<base>` is the PR's base branch: the parent branch for a stacked PR,
    otherwise `origin/master`. The reviewer has no network, so it cannot run
@@ -255,7 +255,7 @@ The operator's rule, verbatim:
 
 One exception (operator, 2026-11-07): when Claude usage is running out and
 Codex has more left, Codex may take over as orchestrator (see "Hand off to
-Codex as the next orchestrator").
+Codex as the next orchestrator" in `handoff.md`).
 
 A second instruction, verbatim (operator, 2026-11-08):
 
@@ -307,7 +307,7 @@ below. What does not change: either verifier, `contracts/` and ADRs stay
 strictly with Claude Opus.
 
 **Check the balance before dispatching:** `model-usage --once` (see "Wrap up
-at 90% usage") shows the live 5-hour and weekly quota left for Claude, Codex
+at 90% usage" in `handoff.md`) shows the live 5-hour and weekly quota left for Claude, Codex
 and Antigravity, and tells the orchestrator which way to shift shared units.
 
 - **Claude** (Opus or Sonnet). Architecture, `contracts/` and ADRs
@@ -326,8 +326,7 @@ and Antigravity, and tells the orchestrator which way to shift shared units.
   git to read other paths.
 - **Codex** (`codex exec`, `codex review`). Scoped feature implementation,
   backend and frontend; refactors; bug fixes; writing and running unit and
-  integration tests; independent second reviews (`codex review`). See "Use
-  Codex where it helps".
+  integration tests; independent second reviews (`codex review`). See `codex.md`.
 - **Antigravity** (Gemini, `agy`). Orchestrating a session opened in
   Antigravity; real-browser UI checks and the `odc-ui-reviewer` role through
   its built-in browser subagent in an Antigravity session (not headless
@@ -487,3 +486,10 @@ from isolation because it is cheap — an isolated build is an Opus job
 
 Lead sessions (one level between the orchestrator and the implementers) are
 in [leads.md](leads.md). Read it before offering, starting or acting as a lead.
+
+## After the fan-out
+
+You own reconciliation. Read every report; resolve contradictions between them
+yourself rather than forwarding them; run `pnpm -s format:check` over the merged
+result; and record what landed per `memory/INDEX.md` — **at merge time on
+master**, never on the feature branch.

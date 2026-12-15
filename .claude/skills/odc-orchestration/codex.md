@@ -55,7 +55,7 @@ Other Codex routes and fallbacks:
 
 - **A second review** on UI PRs and on complex PRs. In a review worktree
   checked out at the PR head (sparse for a verifier PR, as "Review every PR
-  you recommend" describes), run
+  you recommend" in `leads.md` describes), run
   `git fetch origin && codex review --base <the PR's base branch>`. Use the
   parent branch for a stacked PR and `origin/master` otherwise. It takes no
   custom instructions together with `--base`. The orchestrator triages its

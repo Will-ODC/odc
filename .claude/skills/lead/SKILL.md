@@ -11,7 +11,8 @@ skill is the way in; it adds no rules of its own.
 
 1. `git fetch origin`. If this checkout's `master` is behind `origin/master`,
    read the leads rules from `origin/master`
-   (`git show origin/master:.claude/skills/odc-orchestration/leads.md`) — the
+   (`git show origin/master:.claude/skills/odc-orchestration/leads.md`, and
+   `SKILL.md` beside it, which `leads.md` refers to) — the
    copy on disk may be stale.
 2. Work out which role this session has:
    - **The session has a lead's brief** (a goal, owned folders, any tickets, and an

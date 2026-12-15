@@ -138,10 +138,3 @@ lists every exemption), so a pulse feature can arrive as large PRs.
 shipped open sign-up and two screen bugs in about two hours. The rules on
 tickets, answers in the brief, the go channel, silence, pending cards, checking
 `gh pr list`, one-off edits, restarts and `launch.json` are what it taught.
-
-## After the fan-out
-
-You own reconciliation. Read every report; resolve contradictions between them
-yourself rather than forwarding them; run `pnpm -s format:check` over the merged
-result; and record what landed per `memory/INDEX.md` — **at merge time on
-master**, never on the feature branch.
