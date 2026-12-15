@@ -61,6 +61,10 @@ boundaries, and memory updates) still applies in full.
   - **PR #889** (`3043b01`, `#839`/`Q-021`/`Q-039`): Added an instant `PollChatSummary` card at the top of `#ai-drawer` and an alert with Retry if the embed takes more than 8 seconds to become ready. Retry resets a stalled SDK script, stays available after late errors, and the failed iframe stays hidden while the alert is active (88 web tests).
   - **PR #891** (`aa45483`, `#839`/`Q-046`): Aligned left nav and right AI sidebars as full-height siblings (`top: 0; bottom: 0`, matching 52 px top headers, zero overscroll gap above `#ai-drawer`, no duplicate hamburger, inset focus rings, 44 px mobile nav rows, white mobile drawer surface) and upgraded AI kickoff to Promise-based `delivery.v1` `send()` with `preloadedKeys`-after-ack, `keysWithHistoryRef`, `inFlightKickoffKeysRef` A→B→A dedupe & retry, hiding the redundant `PollChatSummary` once the live embed is ready (100 web tests).
   - **PR #892** (`eb96436`, `#839`/`Q-046`) aligned the panel toggles and added the active poll title above AI chat. All six checks passed on `c3bacd6`. Codex Astra approved the code and Claude Opus approved with nits in Chrome at 375, 1024, 1100 and 1440 px using the mock provider. The Home toggle stays inline below 1100 px and differs by half a pixel vertically on desktop. Long topic titles require hover to read in full.
+  - **PR #910** (`c867b72`, Refactor Plan Wave 1 Backend PR 1): Extracted injectable `CallerIdentityResolver` and cookie-backed factory into `apps/poll-agent/src/http-auth.ts` and wired `server.ts`, preserving cookie timing, optional `x-voter-id`, anonymous reads, 403 ownership, and independent HMAC embed identity (78 backend tests; fresh Codex `gpt-6.3-astra` APPROVE).
+  - **PR #912** (`98a19c8`, Refactor Plan Wave 2 Backend PR 3): Extracted zero-runtime-import `SessionRegistry` (`apps/poll-agent/src/session-registry.ts`) shared by `InMemoryPollStore` and `PgPollStore` with parity tests (82 backend tests; fresh Codex `gpt-6.3-astra` APPROVE).
+  - **PR #913** (`0787d2b`, Refactor Plan Wave 3 Backend PR 5): Extracted deterministic live-session turn and proposal-revision transitions into `apps/poll-agent/src/session-turn.ts` with 10 direct unit tests (92 backend tests; fresh Codex `gpt-6.3-astra` APPROVE WITH NITS).
+  - **PR #914** (`66fcb33`, Refactor Plan Wave 4 Backend PR 7): Extracted comment Zod schemas and `GET`/`POST`/`endorse` routes into `apps/poll-agent/src/comment-routes.ts` with explicit store, moderation, `CallerIdentityResolver`, and framing dependencies (93 backend tests; fresh Codex `gpt-6.3-astra` APPROVE).
 
 ## Pending code follow-ups & operator notes (2026-12-14)
 
@@ -68,7 +72,9 @@ boundaries, and memory updates) still applies in full.
 - **Open follow-ups & operator notes:**
   - A real PostgreSQL smoke run against the Docker Compose database is still owed. Set `POLL_AGENT_TEST_DATABASE_URL` to run the live tests.
   - Verify 48 px cropped top-bar Tab focus in the live demo.
-  - Minor doc nit: note 502 `Set-Cookie` behavior on `POST /api/embed/token` in `apps/poll-agent/API.md`.
+  - Minor doc nits in `apps/poll-agent/API.md`: note 502 `Set-Cookie` behavior on `POST /api/embed/token` and the 503 moderation-unavailable response on `POST /api/polls/:pollId/comments` (pre-existing).
+  - PR `#905` (`7b52961`, `Closes #860`, comment timestamps + long-comment collapse, 108 web tests) is 6/6 CI green and code-APPROVED by fresh Codex `gpt-6.3-astra`; awaits real-browser `odc-ui-reviewer` before merge.
+  - Web refactor waves (`PR 2` `useEmbedToken.ts`, `PR 4` `parseVoteProposal.ts`, `PR 6` `ballotEditor.ts`, `PR 8` `path-cards.css`) are queued behind PR `#905` merging.
   - `~/.poll-agent.env` is saved locally and auto-loaded by `dev-stack.sh` for live LL-Lamb runs.
   - `#860` still needs comment timestamps and collapse behavior.
   - Observed upstream LL-Lamb iframe conflict when stale cookies exist: `Token exchange failed: Your sign-in changed before the request finished`.
