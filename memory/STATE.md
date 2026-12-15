@@ -59,8 +59,11 @@ deterministic Ed25519 from a reproducible build. Charter §10 item 6 says so
 `services/ledger/API.md`): operator events by conditional
 append (409 if the tail moved; the ledger holds no key), and an operator-signed
 "close issue" call seals an issue's last batch. The v2 contract and ledger's
-embedded checker are now in #677. `POST /appends` still refuses registrations
-pending write-path implementation.
+embedded checker are now in #677.
+The internal port requires mutual TLS (#812, #819, #821). `POST /appends`
+accepts v2 registrations only from Identity (#788, `dee99ee`). Operator
+registrations and v1 from Identity return 403. Both verifiers checked the
+ledger export in CI.
 
 **Identity and the signer have docs, no code.** `services/identity/` holds only
 its README and CLAUDE.md; `services/signer/` holds README, CLAUDE.md and API.md
@@ -95,21 +98,17 @@ Fixes must preserve verifier isolation and are operator-merged. No verifier or c
 #619 merged (0d2828c); weekly/manual full checks and the core conformance seam
 are retained.
 
-1. **Enable ledger writes for `participant_registered` v2** (ADR-0043 step 5).
-   Draft the request and response contract in `services/ledger/API.md` before
-   wiring the append path. The embedded checker already verifies v2 (EV-26).
-   Identity's private linkage and fresh proof-of-possession challenge remain
-   on the identity service track.
-2. **ADR-0053 build order**: step 1 cert tool and test set (#812, in
-   review); step 2 ledger internal port (server side), then rebase and unhold
-   #788; step 3 ledger signer client (parallel with 2); 4 signer; 5 identity
-   clients; 5a operator client; 6 production runbook (waits on hosting).
-3. **Seals in parts** (ADR-0043 decision 5): signer docs done (#809); #803
+1. **ADR-0053 build order**. Steps 1 and 2 and the registration write path
+   are merged. Next is step 3, the ledger signer client, independent of #803.
+   Then come the signer (4), identity clients (5), operator client (5a) and
+   production runbook (6, waits on hosting). Identity's private linkage and
+   fresh proof-of-possession challenge remain on the identity service track.
+2. **Seals in parts** (ADR-0043 decision 5): signer docs done (#809); #803
    ledger next (its scope also drops "ledger-proposed" from `seal_id` in
    ledger API.md and adds the Declare refusal set; see its comments). #805:
    tooling warns when `ballot_batch_min` > P/2 (ledger operator path; waits on
    the ledger WIP).
-4. **Signer lead** (`services/signer/`, docs merged in #787, #809, #813) and
+3. **Signer lead** (`services/signer/`, docs merged in #787, #809, #813) and
    **identity lead** (`services/identity/`). Open signer-API points from the
    ledger: refusal codes, a cheap "batch at minimum?" read, and when the signer
    durably records the batch position if the first call times out. ADR-0043

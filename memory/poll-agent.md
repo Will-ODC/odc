@@ -60,8 +60,7 @@ boundaries, and memory updates) still applies in full.
   - **PR #888** (`6ded8ed`, `Q-042` part 2): Added durable PostgreSQL storage via `PgPollStore`, with `poll_agent_*` tables, advisory-locked seeding when empty, `REPEATABLE READ` tally snapshots, and row-locked transactions. In `dev-server.ts`, only `POLL_AGENT_DATABASE_URL` enables PostgreSQL storage, and the pool has a `pool.on('error')` handler. Added rollback coverage and optional live PostgreSQL tests (74 backend tests).
   - **PR #889** (`3043b01`, `#839`/`Q-021`/`Q-039`): Added an instant `PollChatSummary` card at the top of `#ai-drawer` and an alert with Retry if the embed takes more than 8 seconds to become ready. Retry resets a stalled SDK script, stays available after late errors, and the failed iframe stays hidden while the alert is active (88 web tests).
   - **PR #891** (`aa45483`, `#839`/`Q-046`): Aligned left nav and right AI sidebars as full-height siblings (`top: 0; bottom: 0`, matching 52 px top headers, zero overscroll gap above `#ai-drawer`, no duplicate hamburger, inset focus rings, 44 px mobile nav rows, white mobile drawer surface) and upgraded AI kickoff to Promise-based `delivery.v1` `send()` with `preloadedKeys`-after-ack, `keysWithHistoryRef`, `inFlightKickoffKeysRef` A→B→A dedupe & retry, hiding the redundant `PollChatSummary` once the live embed is ready (100 web tests).
-- **Open PR (parked at 2026-12-14 wrap-up):**
-  - **PR #892** (`poll-agent-web/chatgpt-style-panel-toggles`, head `fc17939621cc79eb12deb4f96707ad9cd9001eb1`): ChatGPT-style symmetric 18×18 inline SVG split-panel toggles anchored at exact 4 px top-left/top-right corners across docked headers and `.path-header` / `.home-header`, sparkle icon beside `Ask AI`, and `.ai-context-bar` (`Topic: <activePoll.title>`). **6/6 CI green**, fresh `odc-reviewer` **APPROVE** (100/100 web tests); **awaiting only fresh `odc-ui-reviewer`** before merge.
+  - **PR #892** (`eb96436`, `#839`/`Q-046`) aligned the panel toggles and added the active poll title above AI chat. All six checks passed on `c3bacd6`. Codex Astra approved the code and Claude Opus approved with nits in Chrome at 375, 1024, 1100 and 1440 px using the mock provider. The Home toggle stays inline below 1100 px and differs by half a pixel vertically on desktop. Long topic titles require hover to read in full.
 
 ## Pending code follow-ups & operator notes (2026-12-14)
 
@@ -83,10 +82,9 @@ boundaries, and memory updates) still applies in full.
 
 ## Next Steps (Handoff)
 
-1. Run a fresh `odc-ui-reviewer` on open PR `#892` (`fc17939621cc79eb12deb4f96707ad9cd9001eb1`, 6/6 CI green, `odc-reviewer` APPROVE) and merge once approved.
-2. Run the real PostgreSQL smoke tests against Docker Compose with `POLL_AGENT_TEST_DATABASE_URL`.
-3. Pick up sign-in reuse (`Q-045`), then AI-streamlined poll creation (`Q-047`).
-4. Use `Q-048` to decide how proposed solutions and projects build on the expandable `ArticleCard`. Finish comment timestamps and collapse behavior for `#860`.
-5. Live demo on `http://127.0.0.1:5174/` (API `8081`) — runs in `mock-llm` out of the box or with `ON_STEP_API_KEY` for live LL-Lamb.
-6. Ticket hygiene: rewrite `#833`, `#834`, `#837`–`#840`; close `#836` and `#841` if covered by `#858`/`#859` + `docs/mockups/poll-agent-path.html`.
-7. Run `/poll` on the 27 open questions in `memory/poll-agent-questions.md`, including the five candidates for pruning.
+1. Run the real PostgreSQL smoke tests against Docker Compose with `POLL_AGENT_TEST_DATABASE_URL`.
+2. Pick up sign-in reuse (`Q-045`), then AI-streamlined poll creation (`Q-047`).
+3. Use `Q-048` to decide how proposed solutions and projects build on the expandable `ArticleCard`. Finish comment timestamps and collapse behavior for `#860`.
+4. Live demo on `http://127.0.0.1:5174/` (API `8081`) — runs in `mock-llm` out of the box or with `ON_STEP_API_KEY` for live LL-Lamb.
+5. Ticket hygiene: rewrite `#833`, `#834`, `#837`–`#840`; close `#836` and `#841` if covered by `#858`/`#859` + `docs/mockups/poll-agent-path.html`.
+6. Run `/poll` on the 27 open questions in `memory/poll-agent-questions.md`, including the five candidates for pruning.

@@ -219,3 +219,6 @@ jobs:
       # Deliberately test the PR's harness and scripts, including new cases.
       # Enforcement jobs above use base scripts; this job tests proposed changes.
       - run: bash .github/scripts/guards.test.sh
+      # Claude Code hooks (.claude/hooks/): the operator-merge guard and the
+      # verifier-isolation guard. Uses a gh stub, so no network or token.
+      - run: bash .claude/hooks/hooks.test.sh
