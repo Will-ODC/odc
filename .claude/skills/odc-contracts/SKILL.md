@@ -8,6 +8,18 @@ description: Spec-writing and canonical-hashing discipline for contracts/, inclu
 The one domain where a confident agent will produce something subtly wrong,
 and where wrong is permanent by the project's own definition. Slow down here.
 
+## Changing `contracts/`
+
+Additive only. The procedure:
+
+1. Propose in `CONTRACTS-CHANGE.md`: what, why, which services affected.
+2. Bump the version; old events remain valid forever; verifiers must
+   accept all published versions.
+3. Add/extend golden fixtures for the new version.
+4. NEVER: rename/remove fields, alter hashing, reinterpret existing types.
+   If it feels necessary, stop and escalate to an `odc-architect` planning session —
+   this is an architecture decision, not an edit.
+
 ## Spec style
 
 - Normative RFC-2119 language (MUST/MUST NOT/SHOULD). No "typically" or "usually".
@@ -41,9 +53,11 @@ independently reproduced in TypeScript and Go before freeze.
 ## Genesis rehearsal (the gate to RELEASE CANDIDATE — a checklist, not a vibe)
 
 1. Build a throwaway chain against the draft contracts (one context).
-2. Export it. Verify it with a throwaway Go verifier built by
-   `odc-verifier-builder` from the drafts ALONE (fresh context).
-3. Run the tamper matrix — each case must yield INVALID at the right line:
+2. Export it. Verify it with both throwaway verifiers, Go and TypeScript, each
+   built by `odc-verifier-builder` from the drafts ALONE, in its own fresh
+   context.
+3. Run the tamper matrix — each case must yield INVALID at the right line from
+   both verifiers:
    byte flip · line deletion · line reordering · truncation · duplicated seq ·
    wrong prev_hash · re-serialized-but-equivalent line · wrong `--head`.
 4. Every ambiguity either implementation hit becomes a spec edit; then the

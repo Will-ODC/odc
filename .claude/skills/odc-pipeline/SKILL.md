@@ -31,22 +31,21 @@ shared-script lint and guard regression tests always run. Package checks use
   PR, skipping builds/scans when no image input changed; its weekly/manual
   runs always build and scan.
 
-Stages for selected packages, with builds supplied by Turbo dependencies:
-
-1. `lint` + `format --check`
-2. `typecheck`
-3. `unit` (fails fast)
-4. `api-tests` (service + throwaway DB via docker-compose)
-5. `golden-fixtures` (from `contracts/fixtures/`)
-6. `build`
+For the selected packages, the `checks` job (`format / lint / typecheck` in
+`repo.yml`) runs lint, typecheck and tests, with builds supplied by Turbo
+dependencies. CI provisions PostgreSQL for Pulse and the ledger; API tests and
+golden vectors run inside the selected test suites.
 
 Additional repository checks:
 
-- `contracts-guard` — fails if any diff touches `contracts/` without a
-  version bump and a `CONTRACTS-CHANGE.md` entry; fails on ANY edit to
-  frozen hashing rules.
+- `guard`, in its own `contracts-guard` workflow — fails if any diff touches
+  `contracts/` without a version bump and a `CONTRACTS-CHANGE.md` entry; once
+  the `contracts-v1` tag exists, fails on ANY change to `contracts/hashing.md` and on changes to existing
+  golden values under ADR-0008's per-file rules.
+- `diff-size`, `memory-index` and `guard-tests` run from `repo.yml`.
 - Core/full runs check ledger exports through both independent verifiers,
-  anchor precedence, the rehearsal's tamper cases and fixture manifests.
+  anchor precedence and the rehearsal's tamper cases. The fixture manifest is
+  checked on every PR (with the base branch's script) and on core/full runs.
 
 Merges to `master` require: green CI + one review + linear history. The
 orchestrator merges once a PR is properly reviewed; a PR on the operator-merges
@@ -58,7 +57,8 @@ No direct pushes to `master`, no exceptions, including the operator.
 ## Local hooks (lefthook)
 
 - pre-commit: format + lint on staged files only (must run < 5s)
-- pre-push: unit tests of changed services
+- pre-push: tests of changed packages and their dependents
+  (`TURBO_SCM_BASE=master pnpm turbo run test --affected`)
 - Never hook anything slower; slow hooks get bypassed and then trusted falsely.
 
 ## Reproduce the guards locally before pushing
@@ -73,7 +73,8 @@ CI. This is the standing loop for every branch:
   eyeball the diff (it is usually just `*em*` → `_em_`).
 - `BASE=origin/master HEAD=HEAD bash .github/scripts/diff-size.sh` — the scripts
   are the source of truth for the ceiling and the exemptions.
-- Touching `contracts/**`: `.github/scripts/contracts-guard.sh` (needs the touched
+- Touching `contracts/**`:
+  `BASE=origin/master HEAD=HEAD bash .github/scripts/contracts-guard.sh` (needs the touched
   spec's `Version:` bumped **and** a `CONTRACTS-CHANGE.md` entry). If fixtures
   changed, regenerate them and run `.github/scripts/fixtures-manifest.sh`. Note
   the guards diff `origin/master...HEAD`, so **commit first**, then run them.
