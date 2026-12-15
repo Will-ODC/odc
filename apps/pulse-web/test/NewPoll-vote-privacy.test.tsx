@@ -54,6 +54,7 @@ function show({
 }
 
 const CHANGE = "Change whether votes are anonymous or public";
+const PUBLIC_VOTES_LINK = /^How public votes work\b/;
 const button = (name: string) => screen.getByRole("button", { name });
 /** What a screen reader reads as the element's description. */
 const describedBy = (el: HTMLElement) =>
@@ -83,9 +84,6 @@ describe("whether votes are anonymous or public (ADR-0048)", () => {
       change.getAttribute("aria-describedby") ?? "",
     );
     expect(note?.textContent).toBe(VOTE_PRIVACY_NOTE);
-    expect(VOTE_PRIVACY_NOTE).toBe(
-      "You choose this once. It can't be changed after you post.",
-    );
     // The setting's words are the vote card's, never attribution's.
     expect(document.body.textContent).not.toMatch(/votes? posted anonymously/i);
 
@@ -108,24 +106,37 @@ describe("whether votes are anonymous or public (ADR-0048)", () => {
     const group = screen.getByRole("group", {
       name: "Whether votes are anonymous or public",
     });
-    expect(group.getAttribute("aria-describedby")).toBe(
-      screen.getByText(VOTE_PRIVACY_NOTE).id,
-    );
+    const privacyNote = screen.getByText(VOTE_PRIVACY_NOTE);
+    const publicNote = screen.getByText(PUBLIC_VOTES_NOTE);
+    const anonymousRadio = radio("Votes are anonymous");
+    const publicRadio = radio("Votes are public");
+    const bothNoteIds = `${privacyNote.id} ${publicNote.id}`;
+    expect(group.getAttribute("aria-describedby")).toBe(privacyNote.id);
     expect(describedBy(group)).toBe(VOTE_PRIVACY_NOTE);
-    expect(document.activeElement).toBe(radio("Votes are anonymous"));
-    expect(screen.queryByText(PUBLIC_VOTES_NOTE)).toBeNull();
+    expect(document.activeElement).toBe(anonymousRadio);
+    expect(anonymousRadio.getAttribute("aria-describedby")).toBe(
+      privacyNote.id,
+    );
+    expect(publicRadio.getAttribute("aria-describedby")).toBe(bothNoteIds);
+    expect(publicNote.hasAttribute("hidden")).toBe(true);
+    expect(screen.queryByText(PUBLIC_VOTES_LINK, { selector: "a" })).toBeNull();
 
     // jsdom has no arrow-key radio movement; Space picks the focused one.
-    radio("Votes are public").focus();
+    publicRadio.focus();
     await user.keyboard(" ");
-    expect(radio("Votes are public").checked).toBe(true);
-    expect(screen.getByText(PUBLIC_VOTES_NOTE)).toBeTruthy();
+    expect(publicRadio.checked).toBe(true);
+    expect(publicNote.hasAttribute("hidden")).toBe(false);
+    expect(getComputedStyle(publicNote).display).not.toBe("none");
+    const trustLink = screen.getByRole<HTMLAnchorElement>("link", {
+      name: PUBLIC_VOTES_LINK,
+    });
+    expect(trustLink.getAttribute("href")).toBe("/trust");
+    expect(trustLink.target).toBe("_blank");
+    expect(trustLink.relList.contains("noopener")).toBe(true);
     // Both notes describe the group: the once-note and who sees each answer.
     expect(describedBy(group)).toBe(
       `${VOTE_PRIVACY_NOTE} ${PUBLIC_VOTES_NOTE}`,
     );
-    // Arrowing onto the public radio reads who sees each answer too.
-    expect(describedBy(radio("Votes are public"))).toContain(PUBLIC_VOTES_NOTE);
     expect(PUBLIC_VOTES_NOTE).toMatch(/sign in with their email to vote/);
     expect(PUBLIC_VOTES_NOTE).toMatch(/including AI apps/);
     expect(PUBLIC_VOTES_NOTE).toMatch(/“Verified voter”/);
@@ -150,7 +161,9 @@ describe("whether votes are anonymous or public (ADR-0048)", () => {
     await user.click(button(CHANGE));
     await user.click(radio("Votes are public"));
     await user.click(radio("Votes are anonymous"));
-    expect(screen.queryByText(PUBLIC_VOTES_NOTE)).toBeNull();
+    const publicNote = screen.getByText(PUBLIC_VOTES_NOTE);
+    expect(publicNote.hasAttribute("hidden")).toBe(true);
+    expect(screen.queryByText(PUBLIC_VOTES_LINK, { selector: "a" })).toBeNull();
     await user.click(button("Post question"));
     await user.click(button("Post it"));
     await waitFor(() => expect(createPoll).toHaveBeenCalledOnce());

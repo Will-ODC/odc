@@ -35,6 +35,7 @@ import { useSession } from "../hooks/use-session.js";
 import { SiteBanner } from "../components/SiteBanner.js";
 import { browserStore } from "../flow/sign-in-return.js";
 import { forgetDraft, keepDraft, readDraft } from "../flow/draft-store.js";
+import { pathOf } from "../flow/route.js";
 import "./NewPoll.css";
 
 /** ADR-0037's interim wording, until authorised moderator access exists. */
@@ -43,11 +44,11 @@ export const ANONYMITY_NOTE =
 
 /** Beside the vote setting, open or not: it is picked once (ADR-0048). */
 export const VOTE_PRIVACY_NOTE =
-  "You choose this once. It can't be changed after you post.";
+  "You choose this once. It can’t be changed after you post.";
 
 /** What a public-vote question means for its voters (ADR-0048 decision 13). */
 export const PUBLIC_VOTES_NOTE =
-  "People sign in with their email to vote. Anyone who can see the question, including AI apps, sees each answer next to the voter's profile name, or “Verified voter” if they have none. Email addresses are never shown.";
+  "People sign in with their email to vote. Anyone who can see the question, including AI apps, sees each answer next to the voter’s current profile name, or “Verified voter” if they have none. Email addresses are never shown.";
 
 type KeptDraftNotice = { hasPictureDescription: boolean } | null;
 
@@ -155,7 +156,7 @@ function SignedOut({ href, kept }: { href: string; kept: KeptDraftNotice }) {
       <h1 className="post__title">Post a question</h1>
       <p className="post__lede">
         Sign in with your email to post a question. You come back here after.
-        Anyone can vote without signing in.
+        You can vote on anonymous-vote questions without signing in.
       </p>
       {kept ? (
         <p className="post__lede" role="status">
@@ -730,6 +731,7 @@ function PostForm({
                 <Choice
                   name={`${id}-vote-privacy`}
                   checked={draft.votePrivacy === "anonymous"}
+                  describedBy={`${id}-vote-privacy`}
                   onPick={() =>
                     edit((old) => ({ ...old, votePrivacy: "anonymous" }))
                   }
@@ -739,9 +741,7 @@ function PostForm({
                 <Choice
                   name={`${id}-vote-privacy`}
                   checked={draft.votePrivacy === "public"}
-                  {...(draft.votePrivacy === "public"
-                    ? { describedBy: `${id}-public-votes` }
-                    : {})}
+                  describedBy={`${id}-vote-privacy ${id}-public-votes`}
                   onPick={() =>
                     edit((old) => ({ ...old, votePrivacy: "public" }))
                   }
@@ -749,9 +749,24 @@ function PostForm({
                   Votes are public
                 </Choice>
               </div>
+              {/* Keep the public radio’s description available before selection. */}
+              <p
+                className="post__hint"
+                id={`${id}-public-votes`}
+                hidden={draft.votePrivacy !== "public"}
+              >
+                {PUBLIC_VOTES_NOTE}
+              </p>
               {draft.votePrivacy === "public" ? (
-                <p className="post__hint" id={`${id}-public-votes`}>
-                  {PUBLIC_VOTES_NOTE}
+                <p className="post__hint">
+                  <a
+                    href={pathOf({ kind: "trust" })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="How public votes work (opens in a new tab)"
+                  >
+                    How public votes work
+                  </a>
                 </p>
               ) : null}
             </fieldset>
