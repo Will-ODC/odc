@@ -1,4 +1,5 @@
-// Black-box agreement: chains built through the HTTP write path and through
+// Black-box agreement: chains built through the HTTP write path (operator
+// events and identity's v2 registrations) and through
 // the batcher (ballot batches), judged by both independent verifiers as CLIs. Neither
 // verifier's source is read; only their exit code and first output line.
 //
@@ -14,10 +15,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { verifyExport } from "../../src/chain/index.js";
+import { verifyExport, type Event } from "../../src/chain/index.js";
 import { databaseRequired } from "../../src/db/config.js";
 import { exportLines } from "../../src/db/events.js";
 import { fill, world } from "../batching/setup.js";
+import { testKey } from "../chain/support/builders.js";
 import { skip as dbSkip, withDb } from "../db/harness.js";
 import { getBytes } from "../server/harness.js";
 import { flipByte, randomChain, rng } from "../server/random.js";
@@ -83,7 +85,13 @@ test("both_verifiers_agree_with_the_ledger_on_its_export", { skip }, () => {
     const dir = await mkdtemp(join(tmpdir(), "ledger-verify-"));
     try {
       const r = rng(7);
-      await randomChain(submit, r, 8);
+      const chain = await randomChain(submit, r, 8);
+      // v2 registrations through identity's write path, one appended twice.
+      const genesis = (chain.events[0] as Event).hash;
+      for (const seed of [0x07, 0x08, 0x07]) {
+        const reg = chain.add(chain.participantV2(testKey(seed), genesis));
+        assert.equal((await submit(reg, "identity")).status, 201);
+      }
       const exported = await getBytes(`${pub}/export`);
       assert.ok(verifyExport(exported).ok);
       const clean = await judge(dir, "clean.ndjson", exported);

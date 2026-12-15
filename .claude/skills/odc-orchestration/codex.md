@@ -35,8 +35,7 @@ running tests and guards, and second reviews. Lookups and inventory use the
 same command with `-s read-only`.
 
 Claude keeps orchestration decisions; the required fresh `odc-reviewer`
-review while Claude orchestrates (the `odc-ui-reviewer` review goes to
-Antigravity or Claude, per "Merging"); anything in `contracts/`
+review while Claude orchestrates (see "Merging" for UI reviewers); anything in `contracts/`
 and every ADR, which stay with Opus `odc-architect`; the merge checklist in
 `odc-pipeline`, memory included, which stays with `odc-navigator`; and any
 step the Codex sandbox cannot do. After Codex finishes, the orchestrator runs
