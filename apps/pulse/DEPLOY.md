@@ -178,23 +178,30 @@ for the backup retention period. So:
   exposed. Rotating `PULSE_SESSION_SECRET` ends every session and resets the
   password-guessing counters, but it does nothing to the leaked hashes, and
   asking people to change their password protects only those who act. So
-  remove every stored password at once, in the Pulse schema, in one
-  transaction (2026-12-15 password audit, S1, #906):
+  remove every stored password and end every session at once, in the Pulse
+  schema, in one transaction (2026-12-15 password audit, S1, #906):
 
   ```sql
   begin;
   delete from voter_password;
   update pending_claim
      set pending_password_hash = null, pending_password_binding = null
-   where pending_password_hash is not null;
+   where pending_password_hash is not null
+     and pending_password_hash <> '';
+  update voter set session_generation = session_generation + 1;
   commit;
   ```
 
-  This locks nobody out: every account still signs in with the emailed link
-  and can choose a new password from "Forgot your password, or never set
-  one?" (ADR-0052 decision 8). Then rotate `PULSE_SESSION_SECRET`, and tell
-  people that passwords were reset, that a cracked password must be changed
-  wherever else they used it, and how to set a new one.
+  Ending sessions in the same transaction matters: setting a password needs
+  only a recent sign-in, not the old password (ADR-0052 decision 7), so a
+  session opened with a cracked password could otherwise set a new one before
+  the secret rotation takes effect. The `<> ''` skips sign-ups still being
+  hashed. This locks nobody out: every account still signs in with the
+  emailed link and can choose a new password from "Forgot your password, or
+  never set one?" (ADR-0052 decision 8). Then rotate `PULSE_SESSION_SECRET`,
+  which resets the password-guessing counters, and tell people that
+  passwords were reset, that a cracked password must be changed wherever
+  else they used it, and how to set a new one.
 
 The `password_throttle` table holds no address (its key is a keyed hash) and
 needs no special care.
