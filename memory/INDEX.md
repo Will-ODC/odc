@@ -44,8 +44,8 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   ADR-0051 step 2 merged (#757). Backend refactor: #852, #856, #871
   (public ballot pairing, migration 023; rolled out 2026-12-15) and #873 (shared
   PostgreSQL store setup) merged; next sign-in consolidation after the audit.
-  Anonymous or public-vote polls: ADR-0048 steps 1-4a merged, 4b waits on 4a
-  being live. A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
+  Anonymous or public-vote polls: ADR-0048 steps 1-4a merged, 4b (#739, #740) is
+  unheld since 4a is live in production (2026-12-15). A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
   an ADR-0050 amendment first. ODC core work resumed (operator, 2026-12-06); role-based dispatch across Claude, Codex, and Antigravity replaced the 2026-12-07 rule (operator, 2026-12-14, #883; see `.claude/skills/odc-orchestration/SKILL.md`).
   → `memory/pulse.md`
 - **Poll Agent:** Inline comments (`#882`), collapsible left rail (`#885`), async `PollStore` + durable PostgreSQL `PgPollStore` (`#886`/`#888`, 74 backend tests), instant AI summary with 8 s timeout + Retry (`#889`), and sibling full-height nav/AI sidebars with `delivery.v1` AI kickoff (`#891`, 100 web tests) landed. Symmetric panel toggles and the AI topic bar landed in `#892`. Next: real PostgreSQL smoke run, Pulse sign-in (`Q-045`), AI-streamlined poll creation (`Q-047`), proposed-solutions card (`Q-048`), and comment timestamps/collapse (`#860`). → `memory/poll-agent.md`
