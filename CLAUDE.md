@@ -115,7 +115,7 @@ Default flow per unit of work: Opus plans → implement on a small branch (about
 Codex, half Opus or Sonnet, per the skill) →
 fresh-context review per `.claude/agents/odc-reviewer.md` and root `REVIEW.md` (plus `odc-ui-reviewer`
 for UI) → the orchestrator merges on green CI, except the PRs the skill's "Merging"
-section lists, which the operator merges.
+section lists, which need the operator's approval to merge.
 
 The isolation and fresh-context rules are **unaffected by model choice** — they
 are about what a context has _seen_, not which model it runs. Two Opus contexts

@@ -49,8 +49,9 @@ Additional repository checks:
   anchor precedence, the rehearsal's tamper cases and fixture manifests.
 
 Merges to `master` require: green CI + one review + linear history. The
-orchestrator merges once a PR is properly reviewed; the operator merges the
-PRs on the operator-merges list (operator, 2026-11-07). The definition and the
+orchestrator merges once a PR is properly reviewed; a PR on the operator-merges
+list needs the operator's approval of that merge (operator, 2026-11-07;
+2026-12-14). The definition and the
 list live in `odc-orchestration`, "Merging".
 No direct pushes to `master`, no exceptions, including the operator.
 
@@ -197,8 +198,8 @@ IS the ticket.
 1. CI green, all required stages.
 2. Review verdict recorded (APPROVE or APPROVE WITH NITS, per `odc-reviewer`)
    on the head commit being merged, plus the `odc-ui-reviewer` verdict for a UI
-   PR (`odc-orchestration`, "Merging"), and the PR is not on that section's
-   operator-merges list.
+   PR (`odc-orchestration`, "Merging"), and, for a PR on that section's
+   operator-merges list, the operator's approval of this merge.
 3. Squash-merge with `gh pr merge <N> --squash --match-head-commit <approved
 sha>`; message references the issue.
 4. Update the **workstream's** memory entry (done / next / blockers):

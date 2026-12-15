@@ -22,7 +22,7 @@ check() { # name expected-exit actual-exit
     pass=$((pass + 1))
   else
     fail=$((fail + 1))
-    printf 'FAIL: %s (expected exit %s, got %s)\n' "$1" "$2" "$3"
+    printf 'FAIL: %s (expected %s, got %s)\n' "$1" "$2" "$3"
   fi
 }
 
@@ -43,16 +43,31 @@ case "$sel" in
   107) printf '.claude/settings.json\n' ;;
   108) printf '.claude/agents/odc-verifier-builder.md\n' ;;
   109) printf 'REVIEW.md\n' ;;
+  110) printf 'services/verifier/main.go\ntools/verifier-ts/src/a.ts\n' ;;
+  111) printf 'docs/charter.md\n' ;;
   "") printf 'apps/pulse/src/b.ts\n' ;;
   *) echo "no pull requests found" >&2; exit 1 ;;
 esac
 STUB
 chmod +x "$tmp/bin/gh"
 
-merge() { # command -> exit code of the merge guard
-  jq -n --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}}' |
-    PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$root" bash "$here/guard-operator-merge.sh" 2>/dev/null
-  echo $?
+# The guard reads the operator-merges grep from origin/master when it can. Give
+# it a project dir outside git holding this checkout's skill, so the tests check
+# the list on this branch, not master's.
+proj="$tmp/proj"
+mkdir -p "$proj/.claude/skills/odc-orchestration"
+cp "$root/.claude/skills/odc-orchestration/SKILL.md" "$proj/.claude/skills/odc-orchestration/"
+
+merge() { # command -> 2 (refused), ask (operator prompt) or 0 (allowed)
+  local out code
+  out=$(jq -n --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}}' |
+    PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$proj" bash "$here/guard-operator-merge.sh" 2>/dev/null)
+  code=$?
+  if [ "$code" = 0 ] && [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null)" = ask ]; then
+    echo ask
+  else
+    echo "$code"
+  fi
 }
 M="gh pr merge" # keeps the literal phrase out of command position in this file
 
@@ -74,14 +89,16 @@ $M 102 --squash
 X")"
 
 # Blocked: the list (accepted form)
-check "contracts PR is blocked" 2 "$(merge "$M 102 $OK")"
-check "contracts PR after cd" 2 "$(merge "cd /tmp/x && $M 102 $OK")"
-check "pipeline skill PR is blocked" 2 "$(merge "$M 103 $OK")"
-check "reviewer agent PR is blocked" 2 "$(merge "$M 105 $OK")"
-check "root REVIEW.md PR is blocked" 2 "$(merge "$M 109 $OK")"
-check "hook files are self-protected" 2 "$(merge "$M 104 $OK")"
-check "settings.json is self-protected" 2 "$(merge "$M 107 $OK")"
-check "verifier-builder agent is self-protected" 2 "$(merge "$M 108 $OK")"
+check "contracts PR may merge" 0 "$(merge "$M 102 $OK")"
+check "verifier PR may merge" 0 "$(merge "$M 110 $OK")"
+check "charter PR asks the operator" ask "$(merge "$M 111 $OK")"
+check "charter PR after cd asks" ask "$(merge "cd /tmp/x && $M 111 $OK")"
+check "pipeline skill PR asks" ask "$(merge "$M 103 $OK")"
+check "reviewer agent PR asks" ask "$(merge "$M 105 $OK")"
+check "root REVIEW.md PR asks" ask "$(merge "$M 109 $OK")"
+check "hook files ask (self-protected)" ask "$(merge "$M 104 $OK")"
+check "settings.json asks (self-protected)" ask "$(merge "$M 107 $OK")"
+check "verifier-builder agent asks (self-protected)" ask "$(merge "$M 108 $OK")"
 check "unknown PR fails closed" 2 "$(merge "$M 999 $OK")"
 
 # Blocked: anything but the accepted form, even for a harmless PR
@@ -102,8 +119,8 @@ check "backslash-escaped gh" 2 "$(merge "\\$M 101 $OK")"
 check "full path to gh" 2 "$(merge "/opt/homebrew/bin/$M 101 $OK")"
 check "xargs" 2 "$(merge "echo 101 | xargs $M")"
 check "case arm" 2 "$(merge "case x in x) $M 101 $OK;; esac")"
-check "line continuation is joined" 2 "$(merge "gh pr \\
-merge 102 $OK")"
+check "line continuation is joined" ask "$(merge "gh pr \\
+merge 111 $OK")"
 check "quoted subject" 2 "$(merge "$M 101 $OK -t 'x | y'")"
 check "two merges" 2 "$(merge "$M 101 $OK; $M 101 $OK")"
 check "merge on a heredoc opener line" 2 "$(merge "gh pr review 102 --approve --body-file - <<'X' && $M 102 $OK

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# PreToolUse(Bash) hook: refuse `gh pr merge` on a PR the operator must merge.
+# PreToolUse(Bash) hook: a `gh pr merge` on a PR the operator must approve goes
+# to the operator as a permission prompt.
 #
 # Design: rather than parse every shell form, accept exactly one form, the one
 # odc-orchestration "Merging" prescribes:
@@ -11,7 +12,9 @@
 # heredoc bodies are removed first, so the phrase inside a commit message, an
 # echo or a PR body does not count. Any other remaining mention of the merge
 # command is refused with the form to use. For the accepted form, the hook
-# lists the PR's files and refuses when any matches the operator-merges grep.
+# lists the PR's files; when any matches the operator-merges grep it answers
+# "ask", so Claude Code shows the operator a permission prompt naming the PR
+# and those files, and only the operator's answer lets the merge run.
 #
 # The grep has one home: `.claude/skills/odc-orchestration/SKILL.md`,
 # "Merging". The hook reads master's copy (falling back to the working tree),
@@ -25,7 +28,8 @@
 # a script file, or a command spelled to dodge the match can still merge.
 # `eval`, `source` and `sh -c` around the merge command are refused.
 #
-# Exit 2 = block (stderr goes to Claude); exit 0 = normal permission flow.
+# Exit 2 = block (stderr goes to Claude); exit 0 with an "ask" decision =
+# permission prompt for the operator; plain exit 0 = normal permission flow.
 
 set -u
 
@@ -88,8 +92,12 @@ files=$(cd "${root:-.}" && gh pr diff "$selector" --name-only 2>&1) ||
 
 hits=$(printf '%s\n' "$files" | grep -E "$regex|$self_re")
 if [ -n "$hits" ]; then
-  block "PR $selector touches paths only the operator merges (odc-orchestration, \"Merging\"):
+  reason="PR $selector needs the operator's approval to merge (odc-orchestration, \"Merging\"). It touches:
 $hits
-Report it ready to the operator instead of merging it."
+Approve only if you mean to merge this PR at this head sha."
+  jq -n --arg r "$reason" '{hookSpecificOutput: {hookEventName: "PreToolUse",
+    permissionDecision: "ask", permissionDecisionReason: $r}}' ||
+    block "could not build the approval prompt for PR $selector."
+  exit 0
 fi
 exit 0

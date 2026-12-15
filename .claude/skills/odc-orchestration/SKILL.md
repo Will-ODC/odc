@@ -115,21 +115,25 @@ so every `codex exec` or interactive `codex` prompt starts with
 ### Merging
 
 The orchestrator merges a PR once it is properly reviewed (operator,
-2026-11-07). **The operator merges** — the orchestrator reports it ready — any
-PR whose diff touches one of these (operator, 2026-11-07):
+2026-11-07). A PR touching one of these paths also needs **the operator's
+approval of that merge** (operator, 2026-12-14; before, the operator merged
+them): report it ready with its head sha. For Claude, the merge-guard hook
+turns the merge command into a permission prompt naming the PR and its files,
+and the operator's answer there is the approval. Codex and Antigravity get no
+prompt: they merge only on the operator's approval of that PR and sha in the
+conversation. `contracts/` and the verifiers left this list (2026-12-14);
+`contracts-guard`, `odc-architect` and verifier isolation still guard them.
 
-- `contracts/`, `docs/charter.md`, `services/verifier/`, `tools/verifier-ts/`;
-- the merge and review rules: `.claude/skills/odc-orchestration/`,
-  `.claude/skills/odc-pipeline/`,
-  `.claude/skills/lead/`, `.claude/agents/odc-reviewer.md`,
-  `.claude/agents/odc-ui-reviewer.md`, `.claude/agents/odc-navigator.md`, and
-  root `CLAUDE.md` and `REVIEW.md`;
-- CI and guards: `.github/`, `lefthook.yml`, and the Claude Code hooks that
-  enforce these rules: `.claude/settings.json`, `.claude/hooks/` and
-  `.claude/agents/odc-verifier-builder.md`.
+- `docs/charter.md`;
+- the merge and review rules: the `odc-orchestration`, `odc-pipeline` and
+  `lead` skills, the `odc-reviewer`, `odc-ui-reviewer` and `odc-navigator`
+  agents, and root `CLAUDE.md` and `REVIEW.md`;
+- CI and guards: `.github/`, `lefthook.yml`, `.claude/settings.json`,
+  `.claude/hooks/` and the `odc-verifier-builder` agent.
 
-Check it with one command, which prints nothing when the orchestrator may merge:
-`gh pr diff <N> --name-only | grep -E '^(contracts/|docs/charter\.md$|services/verifier/|tools/verifier-ts/|\.claude/skills/(odc-(orchestration|pipeline)|lead)/|\.claude/agents/odc-(ui-reviewer|reviewer|navigator)\.md$|CLAUDE\.md$|REVIEW\.md$|\.github/|lefthook\.yml$|\.claude/(settings\.json$|hooks/|agents/odc-verifier-builder\.md$))'`
+Check it with one command, which prints nothing when the orchestrator may merge
+without asking:
+`gh pr diff <N> --name-only | grep -E '^(docs/charter\.md$|\.claude/skills/(odc-(orchestration|pipeline)|lead)/|\.claude/agents/odc-(ui-reviewer|reviewer|navigator)\.md$|CLAUDE\.md$|REVIEW\.md$|\.github/|lefthook\.yml$|\.claude/(settings\.json$|hooks/|agents/odc-verifier-builder\.md$))'`
 
 **Properly reviewed** means all of these:
 
@@ -152,9 +156,8 @@ Check it with one command, which prints nothing when the orchestrator may merge:
 - no blocking or should-fix finding left open, and no open operator question
   on it. Nits may stay if the report lists them.
 
-GitHub does not enforce any of this: the `protect-master` ruleset requires no
-approving reviews, only green checks and an up-to-date branch. The rule above is
-the gate.
+GitHub enforces none of this (`protect-master` requires only green checks and an
+up-to-date branch); the rule above is the gate.
 
 **The same gate whoever orchestrates** (operator, 2026-11-08). When Codex is
 the orchestrator it may merge too, on the same list and the same gate. It meets
@@ -184,9 +187,7 @@ When Antigravity orchestrates, the same gate holds. It meets the
 opus` (see "Dispatch by role"), set up like the Codex reviewer above, never
 with a Gemini subagent. If Claude has hit its usage limit (`model-usage
 --once`, see "Wrap up at 90% usage" in `handoff.md`), Antigravity either runs a fresh
-`codex exec` reviewer by exactly the Codex-orchestrator steps above
-(`REVIEW.diff`, `PR.json`, `TICKET.md`, the `odc-reviewer.md` text, the sha in
-the verdict, the sparse-worktree line for a verifier PR), or leaves the PR
+`codex exec` reviewer by exactly the Codex-orchestrator steps above, or leaves the PR
 open and marked unreviewed in the hand-off for the next Claude session. It
 never merges on a Gemini review.
 
