@@ -1,7 +1,12 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchComments, postComment, type PollSummary } from "../src/api.js";
+import {
+  fetchComments,
+  postComment,
+  type PollComment,
+  type PollSummary,
+} from "../src/api.js";
 import { ConversationFeed } from "../src/ConversationFeed.js";
 
 const POLL: PollSummary = {
@@ -19,9 +24,35 @@ const POLL: PollSummary = {
   ],
 };
 
+function makeComment(overrides: Partial<PollComment> = {}): PollComment {
+  return {
+    id: "c1",
+    pollId: POLL.id,
+    optionId: "lighting",
+    authorLabel: "Maya R.",
+    anonymous: false,
+    content: "Trail lamps help everyone.",
+    endorsements: 5,
+    createdAt: "2026-12-10T01:00:00Z",
+    ...overrides,
+  };
+}
+
+function renderComments(comments: PollComment[]) {
+  render(
+    <ConversationFeed
+      poll={POLL}
+      comments={comments}
+      loading={false}
+      onPostComment={async () => ({ ok: true })}
+    />,
+  );
+}
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("ConversationFeed and comments API client", () => {
@@ -162,16 +193,7 @@ describe("ConversationFeed and comments API client", () => {
   });
 
   it("counts and lists only comments for this poll in the supplied order", () => {
-    const comment = {
-      id: "c1",
-      pollId: POLL.id,
-      optionId: "lighting",
-      authorLabel: "Maya R.",
-      anonymous: false,
-      content: "Trail lamps help everyone.",
-      endorsements: 5,
-      createdAt: "2026-12-10T01:00:00Z",
-    };
+    const comment = makeComment();
     render(
       <ConversationFeed
         poll={POLL}
@@ -203,5 +225,106 @@ describe("ConversationFeed and comments API client", () => {
       expect.stringContaining("Protect the riverside path."),
     ]);
     expect(screen.getByPlaceholderText("Add your perspective…")).toBeTruthy();
+  });
+
+  it.each([
+    ["2026-12-15T11:59:30Z", "Just now"],
+    ["2026-12-15T11:55:00Z", "5m ago"],
+    ["2026-12-15T10:00:00Z", "2h ago"],
+    ["2026-12-12T12:00:00Z", "3d ago"],
+    ["2026-12-08T12:00:00Z", null],
+  ])("renders a semantic timestamp for %s", (createdAt, relativeLabel) => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-15T12:00:00Z"));
+    renderComments([makeComment({ createdAt })]);
+
+    const date = new Date(createdAt);
+    const label =
+      relativeLabel ??
+      new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(
+        date,
+      );
+    const time = screen.getByText(label);
+    expect(time.matches(".comment-byline time")).toBe(true);
+    expect(time.getAttribute("datetime")).toBe(createdAt);
+    expect(time.getAttribute("title")).toBe(
+      new Intl.DateTimeFormat("en", {
+        dateStyle: "full",
+        timeStyle: "long",
+      }).format(date),
+    );
+  });
+
+  it("updates a comment's relative timestamp while the feed stays mounted", () => {
+    const comment = makeComment();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(comment.createdAt));
+    renderComments([comment]);
+
+    const timestamp = screen.getByText("Just now");
+    act(() => {
+      vi.advanceTimersByTime(10 * 60_000);
+    });
+    expect(timestamp.textContent).toBe("10m ago");
+
+    cleanup();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("omits invalid and missing timestamps", () => {
+    const missing = makeComment({ id: "missing" });
+    Reflect.deleteProperty(missing, "createdAt");
+    renderComments([makeComment({ createdAt: "invalid" }), missing]);
+
+    const feed = screen.getByRole("region", { name: "Comments" });
+    expect(feed.querySelector("time")).toBeNull();
+    expect(feed.textContent).not.toMatch(/Invalid Date|NaN/);
+  });
+
+  it("shows short comments in full and toggles long comments independently by keyboard", async () => {
+    const user = userEvent.setup();
+    const prefix = "Keep the trail accessible. ".repeat(8);
+    const longComment = `${prefix}Extraordinary improvements would help.`;
+    const multiline =
+      "First line\nSecond line\nThird line\nFourth line\nFifth line";
+    const short = makeComment();
+    renderComments([
+      makeComment({ id: "long", content: longComment }),
+      makeComment({ id: "multiline", content: multiline }),
+      short,
+    ]);
+
+    const [longRow, multilineRow, shortRow] = screen
+      .getAllByRole("listitem")
+      .map((row) => within(row));
+    const more = longRow!.getByRole("button", { name: "Show more" });
+    const multilineMore = multilineRow!.getByRole("button", {
+      name: "Show more",
+    });
+    const body = document.getElementById(more.getAttribute("aria-controls")!);
+    expect(body?.textContent).toBe(`${prefix}Extraordinary…`);
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(multilineRow!.queryByText(/Fifth line/)).toBeNull();
+    expect(shortRow!.getByText(short.content)).toBeTruthy();
+    expect(shortRow!.queryByRole("button")).toBeNull();
+
+    await user.tab();
+    expect(document.activeElement).toBe(more);
+    await user.keyboard("{Enter}");
+    const less = longRow!.getByRole("button", { name: "Show less" });
+    expect(less.getAttribute("aria-expanded")).toBe("true");
+    expect(body?.textContent).toBe(longComment);
+    expect(multilineMore.getAttribute("aria-expanded")).toBe("false");
+
+    await user.tab();
+    expect(document.activeElement).toBe(multilineMore);
+    await user.keyboard(" ");
+    expect(multilineRow!.getByText(/Fifth line/)).toBeTruthy();
+
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(less);
+    await user.keyboard("{Enter}");
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(body?.textContent).toBe(`${prefix}Extraordinary…`);
+    expect(multilineMore.getAttribute("aria-expanded")).toBe("true");
   });
 });
