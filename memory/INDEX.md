@@ -45,9 +45,9 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   PostgreSQL store setup) merged; next sign-in consolidation after the audit.
   Anonymous or public-vote polls: ADR-0048 steps 1-4a merged, 4b waits on 4a
   being live. A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
-  an ADR-0050 amendment first. ODC core work resumed (operator, 2026-12-06); Claude orchestrates and reviews; implementation splits about 50/50 Codex/Claude, ties to Codex, no Antigravity (operator, 2026-12-07).
+  an ADR-0050 amendment first. ODC core work resumed (operator, 2026-12-06); role-based dispatch across Claude, Codex, and Antigravity replaced the 2026-12-07 rule (operator, 2026-12-14, #883; see `.claude/skills/odc-orchestration/SKILL.md`).
   → `memory/pulse.md`
-- **Poll Agent:** Inline comments beneath the active poll (`#882`), collapsible left navigation (`#885`, `Q-046`), async `PollStore` and durable PostgreSQL `PgPollStore` (`#886`/`#888`, 74 backend tests), and an instant AI drawer summary with an 8-second timeout and Retry (`#889`, 88 web tests) landed. Next are the real PostgreSQL smoke run, Pulse sign-in (`Q-045`), AI-streamlined poll creation (`Q-047`), the proposed-solutions card decision (`Q-048`), and comment timestamps and collapse (`#860`). → `memory/poll-agent.md`
+- **Poll Agent:** Inline comments (`#882`), collapsible left rail (`#885`), async `PollStore` + durable PostgreSQL `PgPollStore` (`#886`/`#888`, 74 backend tests), instant AI summary with 8 s timeout + Retry (`#889`), and sibling full-height nav/AI sidebars with `delivery.v1` AI kickoff (`#891`, 100 web tests) landed. Open PR `#892` (ChatGPT-style symmetric panel toggles + grounded AI topic bar) has 6/6 CI green and `odc-reviewer` approval, awaiting fresh `odc-ui-reviewer` before merge. Next: finish `#892`, real PostgreSQL smoke run, Pulse sign-in (`Q-045`), AI-streamlined poll creation (`Q-047`), proposed-solutions card (`Q-048`), and comment timestamps/collapse (`#860`). → `memory/poll-agent.md`
 
 ## Load order
 
