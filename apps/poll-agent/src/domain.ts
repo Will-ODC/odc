@@ -450,6 +450,196 @@ export const SEEDED_POLLS: Poll[] = [
   },
 ];
 
+/** A ballot or comment the poll rejects; the HTTP layer maps it to 400. */
+export class PollValidationError extends Error {
+  override name = "PollValidationError";
+}
+
+/** Dedupe a proposed option against the poll, or plan a new one (no mutation). */
+export function planOption(
+  poll: Poll,
+  input: { label: string; description?: string },
+): { option: PollOption; created: boolean } {
+  const cleanLabel = input.label.trim().replace(/\s+/g, " ");
+  const norm = normalizeLabel(cleanLabel);
+  const existing = poll.options.find(
+    (opt) => normalizeLabel(opt.label) === norm,
+  );
+  if (existing) return { option: existing, created: false };
+  const cleanDesc =
+    input.description?.trim() || `Voter-added option: ${cleanLabel}.`;
+  const baseSlug = slugifyLabel(cleanLabel);
+  let id = baseSlug;
+  let suffix = 2;
+  while (poll.options.some((opt) => opt.id === id)) {
+    id = `${baseSlug}-${suffix}`;
+    suffix += 1;
+  }
+  const option: PollOption = {
+    id,
+    label: cleanLabel,
+    description: cleanDesc,
+    keywords: extractKeywords(cleanLabel, cleanDesc),
+  };
+  return { option, created: true };
+}
+
+export function computeTrending(
+  poll: Poll,
+  ballots: VotePair[][],
+): { totalVotes: number; themes: TrendingTheme[] } {
+  const methodSpec = getVoteMethod(poll.method);
+  const tally = methodSpec
+    ? methodSpec.tally(ballots, poll.options, poll.methodParams)
+    : undefined;
+  const weights = tally?.rankWeights ?? new Map<string, number>();
+  const sorted = [...poll.options].sort((a, b) => {
+    const diff = (weights.get(b.id) ?? 0) - (weights.get(a.id) ?? 0);
+    if (diff !== 0 && poll.method !== "score") return diff;
+    if (a.id === "other" && b.id !== "other") return 1;
+    if (b.id === "other" && a.id !== "other") return -1;
+    return diff;
+  });
+  return {
+    totalVotes: ballots.length,
+    themes: sorted.map((opt, idx) => ({
+      optionId: opt.id,
+      label: opt.label,
+      summary: opt.description,
+      rank: idx + 1,
+    })),
+  };
+}
+
+export function computeResults(poll: Poll, ballots: VotePair[][]): PollResults {
+  const methodSpec = getVoteMethod(poll.method);
+  if (!methodSpec) {
+    throw new Error(`Unsupported voting method "${poll.method}"`);
+  }
+  const computed = methodSpec.tally(ballots, poll.options, poll.methodParams);
+  return {
+    pollId: poll.id,
+    method: poll.method,
+    ...(poll.methodParams ? { methodParams: poll.methodParams } : {}),
+    totalVotes: computed.totalVotes,
+    counts: computed.counts,
+    methodResults: computed.methodResults,
+  };
+}
+
+export function newSession(
+  poll: Poll,
+  voterId: string,
+  maxTurns = DEFAULT_MAX_TURNS,
+): PollSession {
+  return {
+    id: randomUUID(),
+    pollId: poll.id,
+    voterId,
+    state: "conversing",
+    turnCount: 0,
+    maxTurns,
+    messages: [
+      {
+        role: "assistant",
+        content: poll.prompt,
+        createdAt: new Date().toISOString(),
+      },
+    ],
+    proposal: null,
+    recordedOptionId: null,
+    recordedBallot: null,
+    usage: {
+      inputTokens: 0,
+      outputTokens: 0,
+      estimatedCostUsd: 0,
+      model: "none",
+    },
+  };
+}
+
+/** Validate a ballot against the poll's method; returns the normalized pairs. */
+export function validateBallot(poll: Poll, pairs: VotePair[]): VotePair[] {
+  const methodSpec = getVoteMethod(poll.method);
+  if (!methodSpec) {
+    throw new PollValidationError(`Unsupported voting method "${poll.method}"`);
+  }
+  const validation = methodSpec.validate(
+    pairs,
+    poll.options,
+    poll.methodParams,
+  );
+  if (!validation.ok) throw new PollValidationError(validation.error);
+  return validation.pairs;
+}
+
+/** Mark a session recorded and discard its transcript (Q-015). */
+export function applyRecordedBallot(
+  session: PollSession,
+  poll: Poll,
+  pairs: VotePair[],
+): PollSession {
+  const labels = pairs
+    .map((p) => poll.options.find((opt) => opt.id === p.optionId)?.label)
+    .filter((l): l is string => Boolean(l));
+  session.recordedOptionId = pairs[0]?.optionId ?? null;
+  session.recordedBallot = pairs.map((pair) => ({ ...pair }));
+  session.state = "recorded";
+  session.proposal = null;
+  const privacyNotice = session.messages.some((msg) => msg.role === "user")
+    ? " Your chat messages were cleared for privacy."
+    : "";
+  // Active MVP default (Q-015): discard raw free-form transcript on record.
+  session.messages = [
+    {
+      role: "assistant",
+      content: `Saved: ${labels.join(", ")}.${privacyNotice}`,
+      createdAt: new Date().toISOString(),
+    },
+  ];
+  return session;
+}
+
+/** The single-pair ballot a direct pick records ("other" on score = min). */
+export function directVotePairs(
+  poll: Poll | undefined,
+  optionId: string,
+): VotePair[] {
+  const value =
+    optionId === "other" && poll?.method === "score"
+      ? (poll.methodParams?.minScore ?? 1)
+      : 1;
+  return [{ optionId, value }];
+}
+
+export interface NewCommentInput {
+  content: string;
+  optionId?: string | null;
+  anonymous: boolean;
+  authorLabel?: string;
+}
+
+export function buildComment(poll: Poll, input: NewCommentInput): PollComment {
+  const optionId = input.optionId?.trim() || null;
+  if (optionId && !poll.options.some((opt) => opt.id === optionId)) {
+    throw new PollValidationError(
+      `Invalid option "${optionId}" for poll "${poll.id}"`,
+    );
+  }
+  return {
+    id: randomUUID(),
+    pollId: poll.id,
+    optionId,
+    authorLabel: input.anonymous
+      ? "Anonymous"
+      : input.authorLabel?.trim() || "Neighbor",
+    anonymous: input.anonymous,
+    content: input.content.trim(),
+    endorsements: 0,
+    createdAt: new Date().toISOString(),
+  };
+}
+
 export class InMemoryPollStore implements PollStore {
   private readonly polls = new Map<string, Poll>();
   private readonly sessions = new Map<string, PollSession>();
@@ -477,6 +667,10 @@ export class InMemoryPollStore implements PollStore {
     }
   }
 
+  private ballots(pollId: string): VotePair[][] {
+    return Array.from(this.votes.get(pollId)?.values() ?? []);
+  }
+
   listPolls(): Poll[] {
     return Array.from(this.polls.values());
   }
@@ -491,72 +685,22 @@ export class InMemoryPollStore implements PollStore {
   ): { option: PollOption; created: boolean } | undefined {
     const poll = this.polls.get(pollId);
     if (!poll) return undefined;
-
-    const cleanLabel = input.label.trim().replace(/\s+/g, " ");
-    const norm = normalizeLabel(cleanLabel);
-    const existing = poll.options.find(
-      (opt) => normalizeLabel(opt.label) === norm,
-    );
-    if (existing) {
-      return { option: existing, created: false };
-    }
-
-    const cleanDesc =
-      input.description?.trim() || `Voter-added option: ${cleanLabel}.`;
-    const baseSlug = slugifyLabel(cleanLabel);
-    let id = baseSlug;
-    let suffix = 2;
-    while (poll.options.some((opt) => opt.id === id)) {
-      id = `${baseSlug}-${suffix}`;
-      suffix += 1;
-    }
-
-    const option: PollOption = {
-      id,
-      label: cleanLabel,
-      description: cleanDesc,
-      keywords: extractKeywords(cleanLabel, cleanDesc),
-    };
+    const planned = planOption(poll, input);
+    if (!planned.created) return planned;
     const otherIdx = poll.options.findIndex((opt) => opt.id === "other");
     if (otherIdx >= 0) {
-      poll.options.splice(otherIdx, 0, option);
+      poll.options.splice(otherIdx, 0, planned.option);
     } else {
-      poll.options.push(option);
+      poll.options.push(planned.option);
     }
-    return { option, created: true };
+    return planned;
   }
 
   getTrendingThemes(
     pollId: string,
   ): { totalVotes: number; themes: TrendingTheme[] } | undefined {
     const poll = this.polls.get(pollId);
-    if (!poll) return undefined;
-    const methodSpec = getVoteMethod(poll.method);
-    const pollVotes = this.votes.get(poll.id) ?? new Map<string, VotePair[]>();
-    const tally = methodSpec
-      ? methodSpec.tally(
-          Array.from(pollVotes.values()),
-          poll.options,
-          poll.methodParams,
-        )
-      : undefined;
-    const weights = tally?.rankWeights ?? new Map<string, number>();
-    const sorted = [...poll.options].sort((a, b) => {
-      const diff = (weights.get(b.id) ?? 0) - (weights.get(a.id) ?? 0);
-      if (diff !== 0 && poll.method !== "score") return diff;
-      if (a.id === "other" && b.id !== "other") return 1;
-      if (b.id === "other" && a.id !== "other") return -1;
-      return diff;
-    });
-    return {
-      totalVotes: pollVotes.size,
-      themes: sorted.map((opt, idx) => ({
-        optionId: opt.id,
-        label: opt.label,
-        summary: opt.description,
-        rank: idx + 1,
-      })),
-    };
+    return poll ? computeTrending(poll, this.ballots(poll.id)) : undefined;
   }
 
   createSession(
@@ -566,31 +710,7 @@ export class InMemoryPollStore implements PollStore {
   ): PollSession | undefined {
     const poll = this.polls.get(pollId);
     if (!poll) return undefined;
-
-    const session: PollSession = {
-      id: randomUUID(),
-      pollId: poll.id,
-      voterId,
-      state: "conversing",
-      turnCount: 0,
-      maxTurns,
-      messages: [
-        {
-          role: "assistant",
-          content: poll.prompt,
-          createdAt: new Date().toISOString(),
-        },
-      ],
-      proposal: null,
-      recordedOptionId: null,
-      recordedBallot: null,
-      usage: {
-        inputTokens: 0,
-        outputTokens: 0,
-        estimatedCostUsd: 0,
-        model: "none",
-      },
-    };
+    const session = newSession(poll, voterId, maxTurns);
     this.sessions.set(session.id, session);
     return session;
   }
@@ -609,55 +729,17 @@ export class InMemoryPollStore implements PollStore {
     if (!session) throw new Error("Session not found");
     const poll = this.polls.get(session.pollId);
     if (!poll) throw new Error("Poll not found");
-
-    const methodSpec = getVoteMethod(poll.method);
-    if (!methodSpec) {
-      throw new Error(`Unsupported voting method "${poll.method}"`);
-    }
-    const validation = methodSpec.validate(
-      pairs,
-      poll.options,
-      poll.methodParams,
-    );
-    if (!validation.ok) {
-      throw new Error(validation.error);
-    }
-
+    const valid = validateBallot(poll, pairs);
     const pollVotes = this.votes.get(poll.id) ?? new Map<string, VotePair[]>();
-    pollVotes.set(session.voterId, validation.pairs);
+    pollVotes.set(session.voterId, valid);
     this.votes.set(poll.id, pollVotes);
-
-    const primaryOptionId = validation.pairs[0]?.optionId ?? null;
-    const labels = validation.pairs
-      .map((p) => poll.options.find((opt) => opt.id === p.optionId)?.label)
-      .filter((l): l is string => Boolean(l));
-
-    session.recordedOptionId = primaryOptionId;
-    session.recordedBallot = validation.pairs.map((pair) => ({ ...pair }));
-    session.state = "recorded";
-    session.proposal = null;
-    const privacyNotice = session.messages.some((msg) => msg.role === "user")
-      ? " Your chat messages were cleared for privacy."
-      : "";
-    // Active MVP default (Q-015): discard raw free-form transcript on record.
-    session.messages = [
-      {
-        role: "assistant",
-        content: `Saved: ${labels.join(", ")}.${privacyNotice}`,
-        createdAt: new Date().toISOString(),
-      },
-    ];
-    return session;
+    return applyRecordedBallot(session, poll, valid);
   }
 
   recordVote(sessionId: string, optionId: string): PollSession {
     const session = this.sessions.get(sessionId);
     const poll = session && this.polls.get(session.pollId);
-    const value =
-      optionId === "other" && poll?.method === "score"
-        ? (poll.methodParams?.minScore ?? 1)
-        : 1;
-    return this.recordBallot(sessionId, [{ optionId, value }]);
+    return this.recordBallot(sessionId, directVotePairs(poll, optionId));
   }
 
   listComments(
@@ -668,34 +750,10 @@ export class InMemoryPollStore implements PollStore {
     return sortComments(this.comments.get(pollId) ?? [], sort);
   }
 
-  addComment(
-    pollId: string,
-    input: {
-      content: string;
-      optionId?: string | null;
-      anonymous: boolean;
-      authorLabel?: string;
-    },
-  ): PollComment | undefined {
+  addComment(pollId: string, input: NewCommentInput): PollComment | undefined {
     const poll = this.polls.get(pollId);
     if (!poll) return undefined;
-    const optionId = input.optionId?.trim() || null;
-    if (optionId && !poll.options.some((opt) => opt.id === optionId)) {
-      throw new Error(`Invalid option "${optionId}" for poll "${poll.id}"`);
-    }
-    const cleanAuthor = input.anonymous
-      ? "Anonymous"
-      : input.authorLabel?.trim() || "Neighbor";
-    const comment: PollComment = {
-      id: randomUUID(),
-      pollId: poll.id,
-      optionId,
-      authorLabel: cleanAuthor,
-      anonymous: input.anonymous,
-      content: input.content.trim(),
-      endorsements: 0,
-      createdAt: new Date().toISOString(),
-    };
+    const comment = buildComment(poll, input);
     const list = this.comments.get(poll.id) ?? [];
     list.push(comment);
     this.comments.set(poll.id, list);
@@ -749,24 +807,6 @@ export class InMemoryPollStore implements PollStore {
 
   getResults(pollId: string): PollResults | undefined {
     const poll = this.polls.get(pollId);
-    if (!poll) return undefined;
-    const methodSpec = getVoteMethod(poll.method);
-    if (!methodSpec) {
-      throw new Error(`Unsupported voting method "${poll.method}"`);
-    }
-    const pollVotes = this.votes.get(poll.id) ?? new Map<string, VotePair[]>();
-    const computed = methodSpec.tally(
-      Array.from(pollVotes.values()),
-      poll.options,
-      poll.methodParams,
-    );
-    return {
-      pollId: poll.id,
-      method: poll.method,
-      ...(poll.methodParams ? { methodParams: poll.methodParams } : {}),
-      totalVotes: computed.totalVotes,
-      counts: computed.counts,
-      methodResults: computed.methodResults,
-    };
+    return poll ? computeResults(poll, this.ballots(poll.id)) : undefined;
   }
 }

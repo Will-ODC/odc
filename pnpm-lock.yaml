@@ -40,6 +40,9 @@ importers:
       fastify:
         specifier: ^5.11.3
         version: 5.12.5
+      pg:
+        specifier: ^8.13.0
+        version: 8.23.1
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -47,6 +50,9 @@ importers:
       '@types/node':
         specifier: ^20.14.0
         version: 20.19.43
+      '@types/pg':
+        specifier: ^8.11.0
+        version: 8.23.1
 
   apps/poll-agent-web:
     dependencies:

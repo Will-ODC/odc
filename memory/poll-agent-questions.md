@@ -54,6 +54,11 @@ words, simple, concise, and immediately understandable.
   - Dark mode default
   - _Active MVP default:_ Match device + manual toggle
 
+- **Q-048** (`proposed-solutions-card`) — How should proposed solutions and projects build on the expandable ArticleCard in the main column?
+  - Evolve ArticleCard with Brief/Solution tag
+  - Separate section above comments
+  - Link from poll options
+
 ### Agent Behaviour & Categorization
 
 - **Q-008** (`unclear-response`) — What if a user's answer doesn't clearly match any option?
@@ -197,5 +202,5 @@ words, simple, concise, and immediately understandable.
 - **Q-017** (`voter-identity-mvp`, 2026-12-13) — **Sign-in required** _(decided: voters will need to sign in. Open: whether to reuse Pulse's sign-in system — including Google sign-in and email confirmation — is tracked in `Q-045`)_
 - **Q-041** (`user-created-polls`, 2026-12-13) — **Any signed-in voter** _(open community poll creation once sign-in is wired)_
 - **Q-045** (`sign-in-architecture`, 2026-12-14) — **Reuse Pulse sign-in (email + Google)**
-- **Q-046** (`left-nav-contents`, 2026-12-14) — **Skip left nav bar for now** _(Home with all polls navigable from main column, Reddit-style; revisit "My polls" recommended feed later)_
+- **Q-046** (`left-nav-contents`, 2026-12-14) — **Simple, clean left navigation rail** _(later operator update: Home, Current poll, and a Polls quick-jump list. Landed in PR #885. Revisit the "My polls" recommended feed later.)_
 - **Q-047** (`poll-form-fields`, 2026-12-14) — **AI-streamlined poll creation instead of a form** _(automatic deduplication against recent polls and fun Workleap-style interactive format previews such as drag-and-drop rank)_
