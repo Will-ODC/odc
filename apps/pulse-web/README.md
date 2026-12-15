@@ -161,8 +161,9 @@ sign in with email. Results list public answers by current profile name or
 can change or remove their public vote while the poll is open. The card checks
 the account again before removing a vote and restores the current account’s
 answer if the account changed. Signing out keeps the public poll open and
-clears the saved answer from view. The creation form still publishes
-anonymous-vote polls only.
+clears the saved answer from view. The posting form offers anonymous votes
+(the default) or public votes, chosen once when the poll is posted (#685
+step 4b).
 
 ## Saved answers (#484)
 
