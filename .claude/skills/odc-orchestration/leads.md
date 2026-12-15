@@ -1,0 +1,140 @@
+# Leads
+
+Part of the `odc-orchestration` skill. A quoted section name refers to
+`SKILL.md` unless the section is in this file.
+
+## Leads: one level between the orchestrator and the implementers
+
+Decided by the operator 2026-10-08. Use this when an initiative has two or more
+whole features that live in **separate folders** and the operator's direction
+is broad rather than step by step. One feature, or features that share files:
+stay flat and use `SKILL.md`.
+
+**Three levels.** The **orchestrator** is the session the operator talks to. It
+turns the operator's direction into one goal per lead. A **lead** owns one
+feature and one set of folders, and decides how to build it. **Implementers**
+and helpers are subagents the lead starts, routed by the routing table in `SKILL.md`.
+
+**A lead must be its own session, not a subagent.** A subagent cannot start
+subagents, so a lead started with the Agent tool could not run implementers.
+The orchestrator offers each lead with `spawn_task`; the operator starting it
+is the go-ahead. Each lead works in its own worktree. The two sessions talk with
+`SendMessage` (find the other with `ListAgents`).
+
+### The orchestrator, before offering leads
+
+1. **Fetch first.** `git fetch origin`, and branch every lead's worktree from
+   `origin/master`, not the local `master`. The skills a session loads come
+   from its own checkout; a stale checkout hands the lead stale rules.
+2. **Name the branches.** A new feature has an issue and uses
+   `<area>/<issue>-<short>`; a step already planned in memory or an ADR gets no
+   ticket and uses `<area>/<short>` (`odc-pipeline`, "Planned steps get no
+   ticket"). Never guess "the next free number".
+3. **Ask the operator's questions now,** per "How every question is asked",
+   and put the answers in the brief. Re-issuing a lead's card with the
+   answers in it is cheaper than relaying them afterwards.
+
+### The lead's brief
+
+The five sections of "Writing a brief that actually works", plus:
+
+- the goal in the operator's words, and every answer the operator has given;
+- its tickets, if any, and branch names;
+- the folders it owns, and the folders other leads own right now;
+- **how a go reaches it** — the operator answering in the lead's own session,
+  or the orchestrator relaying a go that quotes the operator. Name one or both.
+  In the pilot a relayed go was ignored because the brief did not say;
+- if it will check screens in the browser, that it may add a temporary
+  `.claude/launch.json` entry (see step 3 below), since that file sits outside
+  its folders;
+- the orchestrator's session name to report to.
+
+### What a lead does, in order
+
+1. **Read** what the brief names, then **send a synopsis and stop.** It is for
+   the operator, so it is a few lines in plain words, no jargon: what will be
+   built, what a user will notice, which folders change, and how the work will
+   split into PRs. Write each decision the way "How every question is asked"
+   says, so it can be asked as a popup.
+   Show it in the lead's own session and send it to the orchestrator. **Build
+   nothing until a go arrives by the channel the brief names. Silence is not a
+   yes:** never write "my pick goes ahead unless told otherwise".
+2. **Build the whole feature** on one local branch, with implementer and helper
+   subagents. The lead is the one context in its worktree that commits, and it
+   commits as it goes; its subagents get the git guardrails in "Parallel agents in one working tree".
+3. **Check it itself:** the unit's tests, `pnpm -s format:check`, and for any
+   screen, the real browser — green jsdom tests are not proof a screen works.
+   `preview_start` reads `.claude/launch.json` from the checkout the session
+   was opened in, and its entries `cd` by relative path, so as written they
+   start that checkout's servers, not the lead's worktree. Add a temporary
+   entry that `cd`s to the worktree's absolute path, use it, then restore the
+   file. Never commit that entry.
+4. **Bring it up to date with `origin/master`,** then split it into small PRs.
+   The operator allowed a lead to deliver one feature as several PRs at once
+   (2026-10-08); that is the one exception to the WIP limit in `odc-pipeline`.
+   Everything else there holds: a PR that does not need another branches off
+   `master`, and only a PR that needs an unmerged one stacks on it, two or
+   three deep at most. Push; get CI green.
+5. **Report to the orchestrator and stop,** in a few lines: the PRs
+   (`#301 → PR #307`), how they fit together, anything stale it saw, and any
+   decision, written as options the way step 1 says.
+
+**What a lead never does:** merge anything, or start a reviewer or auditor. The
+orchestrator starts reviews (below); audits stay the operator's call. A lead
+also stops and sends the question up — rather than deciding — on a charter
+conflict, any change under `contracts/`, a file in another lead's folders, or
+anything the operator owns. After a restart it re-reads its brief and does not
+go past it.
+
+### The orchestrator, while leads run
+
+- **After offering `spawn_task` cards, check every one is still pending.** A new
+  card can silently push an older one off the list.
+- **Relay short, ask in popups** (operator, 2026-10-20: "faster and simpler").
+  Cut each synopsis or report to two or three lines and put every decision into
+  `AskUserQuestion`, one per popup, per "How every question is asked". Do not
+  paste a lead's full text or a prose list of decisions.
+- **Keep one list of open questions.** The operator may answer inside a lead's
+  session; update the list from what leads report as answered.
+- **Do not wait for a message.** A lead with no commits may have built
+  everything, and a lead may finish without reporting. Check `gh pr list` and
+  the lead's worktree.
+- **Grant cross-folder edits narrowly.** They tend to appear at the end, when
+  CI runs another folder's tests. Grant one only when no other lead holds those
+  files, and say it is one-off.
+- **After any lead restarts, re-check the open PRs for overlap.** A restarted
+  lead in the pilot edited a plan file beyond what was approved.
+- **Review every PR you recommend** (operator, 2026-10-20: "confirm you have been
+  doing code review on all PRs?", then "do it"). Once a PR's CI is green, start
+  a fresh-context `odc-reviewer` on it, routed by the routing table, in its own
+  review worktree with the PR's diff at the root as `REVIEW.diff`. For a PR that
+  touches either verifier, the review worktree is sparse: only `contracts/`,
+  that verifier, `docs/charter.md` and `.claude/`, so the reviewer never sees
+  `services/ledger/`, the other verifier, or (for the TS one)
+  `tools/fixtures-gen/` and `tools/rehearsal/`. For the TS verifier, run
+  `pnpm install` before narrowing so `node_modules` exists, and keep
+  `.github/`, because the eslint config imports `.github/scripts/`. Send each
+  finding to the lead that owns the PR, and review the fix again. A PR the
+  orchestrator wrote itself needs a reviewer that did not write it either.
+  **This covers every PR the orchestrator will recommend for merging,** not
+  only lead PRs: one from Codex or another session that lands during the run
+  is reviewed the same way (operator, 2026-10-20; #399 and #403–#406 were
+  reviewed only because the operator asked).
+- **Re-check a PR after `master` is merged into it.** Whoever merges `master`
+  in (the orchestrator, or the lead that owns the PR) runs the unit's tests,
+  lint, typecheck and `pnpm -s format:check` on the merged result before
+  pushing. What review the merged head then needs is set in "Merging". In the
+  2026-10-20 run, merging `master` into an approved PR broke three tests from a
+  PR merged an hour earlier.
+- **When the leads report,** check their PRs do not collide — settle a clash
+  between two leads by message — and tell the operator which PRs are ready to
+  merge, in what order, with each review's verdict. Merge them per
+  "Merging"; a PR in the operator's exception list waits for the operator.
+
+Diff size: `apps/pulse*` is exempt from the `diff-size.sh` ceiling (the script
+lists every exemption), so a pulse feature can arrive as large PRs.
+
+**Where these rules came from.** The first pilot (2026-10-09): two pulse leads
+shipped open sign-up and two screen bugs in about two hours. The rules on
+tickets, answers in the brief, the go channel, silence, pending cards, checking
+`gh pr list`, one-off edits, restarts and `launch.json` are what it taught.
