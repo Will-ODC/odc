@@ -14,9 +14,18 @@ import { performance } from "node:perf_hooks";
 
 const dist = process.argv[2];
 const databaseUrl = process.env.PULSE_DATABASE_URL;
+// The probe creates a schema (audit_xxxx) and leaves it behind. It must
+// never be pointed at a real database, so it refuses to run unless told the
+// database is disposable.
+if (process.env.PULSE_AUDIT_DISPOSABLE_DB !== "1") {
+  console.error(
+    "refusing to run: set PULSE_AUDIT_DISPOSABLE_DB=1 to confirm PULSE_DATABASE_URL points at a disposable PostgreSQL",
+  );
+  process.exit(2);
+}
 if (!dist || !databaseUrl) {
   console.error(
-    "usage: PULSE_DATABASE_URL=... node probe.mjs <apps/pulse/dist>",
+    "usage: PULSE_AUDIT_DISPOSABLE_DB=1 PULSE_DATABASE_URL=... node probe.mjs <apps/pulse/dist>",
   );
   process.exit(2);
 }
@@ -79,10 +88,22 @@ async function serve(passwordSignIn) {
   return app;
 }
 
+// Client addresses come only from the documentation ranges (RFC 5737):
+// 198.51.100.0/24, then 203.0.113.0/24. Each request gets an unused one, so
+// no per-IP limit trips by accident. 203.0.113.77 is kept for the per-IP
+// limit check below.
+const PER_IP_CHECK = "203.0.113.77";
+const IP_POOL = [
+  ...Array.from({ length: 254 }, (_, i) => `198.51.100.${i + 1}`),
+  ...Array.from({ length: 254 }, (_, i) => `203.0.113.${i + 1}`),
+].filter((ip) => ip !== PER_IP_CHECK);
 let ipCounter = 0;
 const freshIp = () => {
+  const ip = IP_POOL[ipCounter];
+  if (ip === undefined)
+    throw new Error("probe ran out of documentation-range client addresses");
   ipCounter += 1;
-  return `198.51.${Math.floor(ipCounter / 250)}.${(ipCounter % 250) + 1}`;
+  return ip;
 };
 
 function client(app) {
@@ -365,7 +386,7 @@ info(
     "the fallback link still sends while password sign-in is paused",
   );
   // Per-IP limit: 20 per 15 minutes from one client address.
-  const ip = "203.0.113.77";
+  const ip = PER_IP_CHECK;
   const ipStatuses = [];
   for (let i = 0; i < 21; i++)
     ipStatuses.push(
