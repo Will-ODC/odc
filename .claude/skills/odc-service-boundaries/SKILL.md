@@ -10,14 +10,14 @@ description: Rules for creating services, adding endpoints, consuming other serv
 `apps/pulse`, `apps/pulse-web`, `apps/poll-agent` and `apps/poll-agent-web` are
 charter-exempt workstreams.
 **Nothing in `apps/**` may read or write into `services/**`, `contracts/**` or
-`tools/**`** — no imports, no shared types, no shared storage. Pulse owns its
+`tools/**`** — no imports, no shared types, no shared storage. Each app owns its
 storage and stands alone. If it ever publishes to the ledger it does so through the ledger's public
 HTTP API like any other outside client. This runs in both directions: nothing in
 `services/**` or `tools/**` may depend on `apps/**` either.
 
 This skill is the single home for import-boundary rules. Lint enforces the
-source-import part statically (not a sandbox; Go is out of scope). The only
-cross-app exception is `tests/pulse-integration/`, for test code only: it
+source-import part statically (not a sandbox; Go is out of scope). Imports between sibling apps are
+rejected too. The only cross-app exception is `tests/pulse-integration/`, for test code only: it
 may import both Pulse apps, never `services/**`, `contracts/**` or `tools/**`. Run
 `pnpm test:boundaries`; scope and limits are in [ADR-0042](../../../docs/decisions/0042-import-boundary-enforcement.md).
 

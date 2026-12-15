@@ -22,7 +22,7 @@ brief. Read the code there. For the browser, the orchestrator serves the PR head
 before it starts you, and your brief gives the URL to open. For Pulse that is
 `pulse-web` at http://localhost:5173 with `pulse-api` on 8080 (the committed
 `.claude/launch.json` entries, run from the main checkout); another app's PR
-names its own URL. Open only that URL in the browser pane; do not start, stop or
+names its own URL. Use only that origin (host and port) in the browser pane; do not start, stop or
 restart servers, add `launch.json` entries or use other ports. UI reviews run
 one at a time. The one exception is a mockup-only
 PR: serve `docs/mockups/` from your worktree the way `odc-design` says (its

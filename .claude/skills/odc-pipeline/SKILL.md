@@ -40,7 +40,8 @@ Additional repository checks:
 
 - `guard`, in its own `contracts-guard` workflow — fails if any diff touches
   `contracts/` without a version bump and a `CONTRACTS-CHANGE.md` entry; once
-  the `contracts-v1` tag exists, fails on ANY change to `contracts/hashing.md`.
+  the `contracts-v1` tag exists, fails on ANY change to `contracts/hashing.md` and on changes to existing
+  golden values under ADR-0008's per-file rules.
 - `diff-size`, `memory-index` and `guard-tests` run from `repo.yml`.
 - Core/full runs check ledger exports through both independent verifiers,
   anchor precedence and the rehearsal's tamper cases. The fixture manifest is
