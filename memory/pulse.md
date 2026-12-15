@@ -74,8 +74,8 @@ now seeds inside one transaction. Rolled out 2026-12-15 with the preflight and b
 data yet). Any later deploy with real data keeps the rule: run the
 counts-only preflight in `apps/pulse/DEPLOY.md` ("Migration 023 preflight",
 linked from the README 023 section), back up, rehearse, and schedule a
-window; 023-style locks on `vote` and `public_vote` block reads as well as
-writes.
+window; 023 takes access-exclusive locks on `vote` and `public_vote`, which block
+reads as well as writes.
 
 **Merged — shared PostgreSQL store setup.**
 [PR #873](https://github.com/Will-ODC/odc/pull/873) landed as `78e64bc`.
@@ -384,7 +384,7 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
 
 - Railway api was running `1a199fbd` (#752, 2026-11-29; migrations through
   020). On 2026-12-15 the operator removed the active api deployment and
-  deployed master `ae458838`; migrations 021, 022 and 023 ran in production.
+  redeployed at master `ae458838`; migrations 021, 022 and 023 ran in production.
   The deploy succeeded; email-link sign-in works (operator). Production data is
   not important yet, so no backup was taken and the 022/023 preflights were
   skipped (the migrations check counts themselves).
@@ -409,7 +409,7 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
    prerequisites.
 2. **Published starting questions** for `/questions`, and comments (#297).
    The explainer video (#339) comes later.
-3. **Railway and DNS.** Railway is live (2026-12-15). Configure DNS for
+3. **Railway and DNS.** Railway is live (since 2026-11-29). Configure DNS for
    `onlinedemocracy.org` before the pilot.
 4. **A sending domain verified with Resend** (SPF/DKIM). DNS work, not code.
 5. **The proxy-hop and rate-limit prerequisites** in `apps/pulse/DEPLOY.md`.
@@ -420,7 +420,7 @@ Per-PR history is in `git log origin/master -- apps/pulse apps/pulse-web`.
    ordinary traffic.
 
 All pre-pilot code fixes (#681-#684, #691) are merged; Railway is live (api
-and web deployed 2026-12-15; see "Production deploy 2026-12-15"). The pilot
+and web upgraded to master 2026-12-15; see "Production deploy 2026-12-15"). The pilot
 waits for the rest of 3-6 above: DNS for `onlinedemocracy.org`, Resend
 verification, and the live checks in `apps/pulse/DEPLOY.md` (HSTS, client rate limits) on the
 public hostname, before inviting anyone.

@@ -32,9 +32,9 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   v2 registrations from Identity (#788). Signer docs merged (#787, #809,
   #813). Next are the ledger signer client (ADR-0053 step 3) and seals in
   parts (#803). Signer and identity code are unbuilt. → `memory/STATE.md`
-- **Pulse:** Railway is chosen; pre-pilot code fixes are merged; deployed to
-  Railway 2026-12-15 (master `ae458838`, migrations through 023; auto-deploys
-  off; DNS, Resend verification and DEPLOY.md live checks remain).
+- **Pulse:** Railway is chosen; pre-pilot code fixes are merged; live on
+  Railway since 2026-11-29; upgraded to master `ae458838` 2026-12-15
+  (migrations through 023; auto-deploys off; DNS, Resend verification and DEPLOY.md live checks remain).
   Pictures on main-page items (ADR-0049/0050) and #427 (thumbnails, excerpts)
   are merged. **Top priority: better sign-in, email + password first.**
   ADR-0052 (password sign-in) is accepted (#758): steps 3, 4a, 4b, 4c, the
