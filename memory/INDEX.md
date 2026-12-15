@@ -32,8 +32,9 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   v2 registrations from Identity (#788). Signer docs merged (#787, #809,
   #813). Next are the ledger signer client (ADR-0053 step 3) and seals in
   parts (#803). Signer and identity code are unbuilt. → `memory/STATE.md`
-- **Pulse:** Railway is chosen; pre-pilot code fixes are merged, no Railway
-  deploy yet (operator's Railway setup, DNS and DEPLOY.md live checks remain).
+- **Pulse:** Railway is chosen; pre-pilot code fixes are merged; deployed to
+  Railway 2026-12-15 (master `ae458838`, migrations through 023; auto-deploys
+  off; DNS, Resend verification and DEPLOY.md live checks remain).
   Pictures on main-page items (ADR-0049/0050) and #427 (thumbnails, excerpts)
   are merged. **Top priority: better sign-in, email + password first.**
   ADR-0052 (password sign-in) is accepted (#758): steps 3, 4a, 4b, 4c, the
@@ -41,7 +42,7 @@ Do not apply charter rules to `apps/**`, and do not relax them anywhere else.
   (#761, #765, #777, #781, #767, #790, #810, #820); next 8 audit (must pass
   before production switch-on). Off in production (`PULSE_PASSWORD_SIGN_IN` unset).
   ADR-0051 step 2 merged (#757). Backend refactor: #852, #856, #871
-  (public ballot pairing, migration 023; rollout pending) and #873 (shared
+  (public ballot pairing, migration 023; rolled out 2026-12-15) and #873 (shared
   PostgreSQL store setup) merged; next sign-in consolidation after the audit.
   Anonymous or public-vote polls: ADR-0048 steps 1-4a merged, 4b waits on 4a
   being live. A Codex lane owns #536/#537 in `apps/pulse-web` (#500 merged in #763). #586 needs
