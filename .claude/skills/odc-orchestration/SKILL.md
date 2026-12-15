@@ -183,7 +183,7 @@ When Antigravity orchestrates, the same gate holds. It meets the
 `odc-reviewer` requirement with a fresh Claude run through `claude -p --model
 opus` (see "Dispatch by role"), set up like the Codex reviewer above, never
 with a Gemini subagent. If Claude has hit its usage limit (`model-usage
---once`, see "Wrap up at 90% usage"), Antigravity either runs a fresh
+--once`, see "Wrap up at 90% usage" in `handoff.md`), Antigravity either runs a fresh
 `codex exec` reviewer by exactly the Codex-orchestrator steps above
 (`REVIEW.diff`, `PR.json`, `TICKET.md`, the `odc-reviewer.md` text, the sha in
 the verdict, the sparse-worktree line for a verifier PR), or leaves the PR
@@ -219,177 +219,15 @@ warning when usage runs out; the note is what the next session starts from.
 This is the local note only: repo `memory/` still changes at merge time through
 the `odc-pipeline` checklist.
 
-### Use Codex where it helps
+### Delegates and hand-off
 
-When Claude orchestrates, Codex (the `codex` CLI) is a different model that has
-seen nothing of this run, so it adds independence (operator, 2026-11-07). Use
-it where the CLI is installed (`command -v codex`), as `codex review` or
-`codex exec`.
+These live in sibling files; read the one you need before acting:
 
-**Use the CLI, not the Codex MCP server.** Codex CLI 0.167 removed
-`codex mcp-server`, so an MCP entry that launches it fails with "Connection
-closed" and no `mcp__codex__*` tools appear (2026-11-10). Every Codex route in
-this skill is a CLI command or an interactive terminal tab. To check Codex is
-usable, run `codex login status`, then a one-line `codex exec -s read-only`
-prompt.
-
-#### Delegate to Codex for about half the work
-
-To spread token usage, a Claude orchestrator delegates about half of the
-delegated work to Codex (the 2026-11-14 split in "The standing instruction",
-adjusted by usage) with
-`codex exec -c model="<slug>" -s workspace-write -C <worktree> "<brief>" < /dev/null`.
-Keep the `< /dev/null`: run in the background without it, `codex exec` waits
-for input forever. The prompt starts with a `Title:` line, Codex gets its own
-worktree (run `pnpm install --frozen-lockfile` in it first: the sandbox has
-no network), and the brief includes the git guardrails from "Writing a brief
-that actually works". Codex does not load `CLAUDE.md` or `.claude/agents/`,
-so the brief also gives the text of the role it stands in for:
-`.claude/agents/odc-implementer.md` for implementation, fixes and tests,
-`.claude/agents/odc-navigator.md` for lookups, test runs and simple fixes. Use this route for implementation and fixes, writing tests,
-running tests and guards, and second reviews. Lookups and inventory use the
-same command with `-s read-only`.
-
-Claude keeps orchestration decisions; the required fresh `odc-reviewer`
-review while Claude orchestrates (the `odc-ui-reviewer` review goes to
-Antigravity or Claude, per "Merging"); anything in `contracts/`
-and every ADR, which stay with Opus `odc-architect`; the merge checklist in
-`odc-pipeline`, memory included, which stays with `odc-navigator`; and any
-step the Codex sandbox cannot do. After Codex finishes, the orchestrator runs
-steps that need network access, `git push`, or tests that open ports.
-
-Any work that touches `services/verifier/` or `tools/verifier-ts/` — a
-build, a fix, a test, a rename — goes to `odc-verifier-builder`, never to
-Codex. The only Codex exception is a review in a sparse worktree, as
-"Merging" and the second-review bullet below describe.
-
-When Codex hits its usage limit, the orchestrator falls back to Claude
-routing (Opus or Sonnet, per the table) and tells the operator (operator,
-2026-11-08: "claude carry on work").
-
-Other Codex routes and fallbacks:
-
-- **A second review** on UI PRs and on complex PRs. In a review worktree
-  checked out at the PR head (sparse for a verifier PR, as "Review every PR
-  you recommend" describes), run
-  `git fetch origin && codex review --base <the PR's base branch>`. Use the
-  parent branch for a stacked PR and `origin/master` otherwise. It takes no
-  custom instructions together with `--base`. The orchestrator triages its
-  findings into [BLOCKING] / [SHOULD] / [NIT] and sends them to the owner like
-  any other finding. `codex review` follows no ODC checklist, so it adds to the
-  required reviews and never counts as one.
-- **If Codex rejects its configured model** ("not supported when using Codex
-  with a ChatGPT account"), pass a listed one with `-c model="<slug>"`. This
-  lists them:
-  `codex debug models | jq -r '.models[] | select(.visibility != "hide") | .slug'`. Do not edit the operator's `~/.codex/config.toml`.
-- **Taking over as orchestrator** at 90% usage (below).
-
-### Use Antigravity as a third delegate
-
-Google Antigravity (the `agy` CLI, Gemini) is a delegate beside Codex
-(operator, 2026-12-06). Its role (operator, 2026-12-14; see "Dispatch by
-role") is orchestrating sessions opened in Antigravity, real-browser UI
-checks and the `odc-ui-reviewer` role, mockups (`odc-design`) and live-page
-diagnosis. It takes units the table routes to Codex only when Codex is low on
-usage. Like Codex, it has seen nothing of this run, so it can also give a
-second review.
-Its default model is Neon: pass `--model gemini-4-neon-high` unless the
-operator names another tier (`agy models` lists them).
-
-Run it headless in its own worktree:
-`cd <worktree> && agy -p "<brief>" --model gemini-4-neon-high --sandbox --output-format json < /dev/null > <out>.json`
-
-- **Omit `--mode`.** In print mode `plan` and `accept-edits` deny every shell
-  command, and the run ends with an empty response.
-- **It reads only inside the worktree, and never the worktree's `.git`
-  file.** One denied read ends the run. Paste anything else into the brief
-  (the PR body, the ticket). For a review, write the diff to `REVIEW.diff` at
-  the worktree root and tell it never to open `.git` or run git.
-- **Check the result:** the JSON has `status`, `response` and
-  `denied_actions`; an empty `response` or any denied action means the run
-  did not finish. Continue a run with `agy --resume <conversation_id> -p "…"`.
-- It loads neither `CLAUDE.md` nor `.claude/agents/`, so the brief names the
-  role file to read and follows "Writing a brief that actually works", with
-  the git guardrails and a `Title:` line. The orchestrator commits, pushes
-  and runs anything the sandbox cannot.
-- The same exceptions as Codex apply: never `contracts/`, an ADR or either
-  verifier. Its second reviews add to the required fresh `odc-reviewer`
-  review and never replace it; only a fresh run briefed with
-  `.claude/agents/odc-ui-reviewer.md` counts as the `odc-ui-reviewer` review
-  ("Merging"). Post its verdicts on the PR so they are recorded.
-- **The headless command above is for code, text and reviews of a diff.**
-  Real-browser work (the `odc-ui-reviewer` review, live-page diagnosis) runs
-  through Antigravity's built-in browser subagent in an Antigravity session,
-  not `agy -p --sandbox`, which is untested for browser work.
-
-### Wrap up at 90% usage
-
-Check usage at each checkpoint of a long run: a push, a PR, CI going green, a
-lead's report. On the operator's Mac, run `model-usage --once`
-(`~/.local/bin/model-usage`): it prints the live remaining 5-hour and weekly
-quota for Claude, Codex and Antigravity in one snapshot. Elsewhere, Claude's
-own usage is `mcp__ccd_session_mgmt__get_usage` (a deferred tool: load it with
-`ToolSearch` first). At about 90% (operator, 2026-10-20):
-
-1. Tell every lead and subagent to stop starting new work, finish or park the
-   current step, and report.
-2. Bring in any changes left in subagent worktrees, then commit the work in
-   progress to its branch. Only the orchestrator or the lead commits, and
-   subagents keep their git guardrails. Push it.
-3. Bring the hand-off note (kept current at each merge, see "Merging") up to
-   date so the next session can continue: the goal, sessions,
-   branches, PRs, open questions, merge order and the next step. Use the
-   Claude memory directory. Each lead writes its own memory file; only the
-   orchestrator edits the `MEMORY.md` index line. Repo `memory/` changes only
-   at merge time on `master`.
-4. **Hand off to the engine with the most quota left** (operator,
-   2026-11-07; widened to Antigravity 2026-12-14). Run `model-usage --once`
-   and pick, of Codex and Antigravity, the one with the most quota left,
-   counting each by the lower of its 5-hour and weekly remaining. See below.
-5. Tell the operator in two or three lines where the work stopped and what
-   the next session starts with. Then stop.
-
-### Hand off to Codex as the next orchestrator
-
-When Claude usage is running out, orchestration goes to whichever remaining
-engine `model-usage --once` shows with the most quota left (step 4 above).
-The steps below are for Codex. If Antigravity has more, write the same
-hand-off and ask the operator to open an Antigravity session on it, pointing
-at the same files; it then orchestrates as "Dispatch by role" and "Merging"
-describe for Antigravity. The Codex route works only where the `codex` CLI is
-installed and signed in, and the session has the terminal tools (the
-operator's Mac). If `command -v codex` finds nothing, or the terminal tools
-are missing (any cloud session), skip it.
-
-- **Ask the operator in one popup,** naming the engine and its quota from
-  `model-usage --once`: "Claude usage is at about 90%. Codex has the most
-  quota left (<5-hour>/<weekly>) and can carry on as the orchestrator from the
-  hand-off notes." Options: "Hand off to Codex (Recommended): Codex continues
-  in a terminal tab." / "Stop here: the next Claude session continues." If
-  `model-usage` is not available, say so in the popup; Claude cannot see the
-  other engines' usage without it.
-- **Write the hand-off** in the memory file from step 3: the goal, the
-  operator's answers so far, open questions, branches and PRs with their
-  state, and the next step.
-- **Start Codex in a terminal tab the operator can talk to,** not with
-  `codex exec`, which cannot ask the operator anything. Open the tab with
-  `mcp__terminal__open_terminal_tab` (deferred: load it with `ToolSearch`), cd
-  to the repo, and run `codex "<prompt>"`, which starts an interactive session
-  with that prompt. The prompt tells Codex to read, in order: root
-  `CLAUDE.md`, this skill, `memory/INDEX.md`, and the hand-off file by its
-  absolute path. It also tells Codex that writing the hand-off file (outside
-  the repo) and `git push` may need the operator's approval in Codex's
-  sandbox; the operator approves them in the tab.
-- **Codex runs flat.** It does not start or talk to Claude lead sessions.
-  Leads stopped in step 1 stay stopped; their state is in the hand-off, and
-  the next Claude session resumes them.
-- **Codex follows the same rules:** operator questions as this skill says (in
-  plain text, one at a time, with numbered options, the recommended one
-  first), merging only as "Merging" allows, and the git guardrails for
-  anything it spawns. It runs each required review as "Merging" describes for
-  a Codex orchestrator, or leaves the PR open and marked unreviewed for the
-  next Claude session.
-- **Tell the operator** which terminal tab Codex is running in.
+- [codex.md](codex.md): delegating to Codex.
+- [antigravity.md](antigravity.md): delegating to Antigravity.
+- [handoff.md](handoff.md): wrapping up at 90% usage and handing off to
+  Codex or Antigravity as the next orchestrator. Check usage at each
+  checkpoint of a long run.
 
 ### How every question is asked
 
@@ -494,7 +332,7 @@ and Antigravity, and tells the orchestrator which way to shift shared units.
   Antigravity; real-browser UI checks and the `odc-ui-reviewer` role through
   its built-in browser subagent in an Antigravity session (not headless
   `agy -p --sandbox`); visual mockups (`odc-design`); quick
-  diagnosis of a live page. See "Use Antigravity as a third delegate".
+  diagnosis of a live page. See `antigravity.md`.
 
 **When Antigravity orchestrates,** its built-in `invoke_subagent` runs
 Gemini, not Claude. Every Claude role above, the required `odc-reviewer`
@@ -542,7 +380,7 @@ Codex is low on usage (see "Dispatch by role").
 | Running tests or guards and reporting the output               | **Codex** ~half / Sonnet               | `codex exec` / `odc-navigator`   |
 | Simple implementation: a one-behaviour fix with a clear spec   | **Codex** ~half / Sonnet               | `codex exec` / `odc-navigator`   |
 | Merge mechanics and the merge checklist, memory included       | **Sonnet** (Claude orchestrator)       | `odc-navigator`                  |
-| Taking over as orchestrator when Claude usage runs out         | **Codex** / Antigravity (most quota)   | (hand-off — see above)           |
+| Taking over as orchestrator when Claude usage runs out         | **Codex** / Antigravity (most quota)   | (hand-off — see `handoff.md`)    |
 
 **The line between "simple" and "complex" implementation.** Codex takes
 about half of both, with one exception: `contracts/` work and ADRs never go
@@ -645,145 +483,7 @@ are one context. Conversely a Sonnet dispatch does **not** earn an exemption
 from isolation because it is cheap — an isolated build is an Opus job
 (`odc-verifier-builder`) regardless.
 
-## Leads: one level between the orchestrator and the implementers
+## Leads
 
-Decided by the operator 2026-10-08. Use this when an initiative has two or more
-whole features that live in **separate folders** and the operator's direction
-is broad rather than step by step. One feature, or features that share files:
-stay flat and use the sections above.
-
-**Three levels.** The **orchestrator** is the session the operator talks to. It
-turns the operator's direction into one goal per lead. A **lead** owns one
-feature and one set of folders, and decides how to build it. **Implementers**
-and helpers are subagents the lead starts, routed by the table above.
-
-**A lead must be its own session, not a subagent.** A subagent cannot start
-subagents, so a lead started with the Agent tool could not run implementers.
-The orchestrator offers each lead with `spawn_task`; the operator starting it
-is the go-ahead. Each lead works in its own worktree. The two sessions talk with
-`SendMessage` (find the other with `ListAgents`).
-
-### The orchestrator, before offering leads
-
-1. **Fetch first.** `git fetch origin`, and branch every lead's worktree from
-   `origin/master`, not the local `master`. The skills a session loads come
-   from its own checkout; a stale checkout hands the lead stale rules.
-2. **Name the branches.** A new feature has an issue and uses
-   `<area>/<issue>-<short>`; a step already planned in memory or an ADR gets no
-   ticket and uses `<area>/<short>` (`odc-pipeline`, "Planned steps get no
-   ticket"). Never guess "the next free number".
-3. **Ask the operator's questions now,** per "How every question is asked",
-   and put the answers in the brief. Re-issuing a lead's card with the
-   answers in it is cheaper than relaying them afterwards.
-
-### The lead's brief
-
-The five sections above, plus:
-
-- the goal in the operator's words, and every answer the operator has given;
-- its tickets, if any, and branch names;
-- the folders it owns, and the folders other leads own right now;
-- **how a go reaches it** — the operator answering in the lead's own session,
-  or the orchestrator relaying a go that quotes the operator. Name one or both.
-  In the pilot a relayed go was ignored because the brief did not say;
-- if it will check screens in the browser, that it may add a temporary
-  `.claude/launch.json` entry (see step 3 below), since that file sits outside
-  its folders;
-- the orchestrator's session name to report to.
-
-### What a lead does, in order
-
-1. **Read** what the brief names, then **send a synopsis and stop.** It is for
-   the operator, so it is a few lines in plain words, no jargon: what will be
-   built, what a user will notice, which folders change, and how the work will
-   split into PRs. Write each decision the way "How every question is asked"
-   says, so it can be asked as a popup.
-   Show it in the lead's own session and send it to the orchestrator. **Build
-   nothing until a go arrives by the channel the brief names. Silence is not a
-   yes:** never write "my pick goes ahead unless told otherwise".
-2. **Build the whole feature** on one local branch, with implementer and helper
-   subagents. The lead is the one context in its worktree that commits, and it
-   commits as it goes; its subagents get the git guardrails above.
-3. **Check it itself:** the unit's tests, `pnpm -s format:check`, and for any
-   screen, the real browser — green jsdom tests are not proof a screen works.
-   `preview_start` reads `.claude/launch.json` from the checkout the session
-   was opened in, and its entries `cd` by relative path, so as written they
-   start that checkout's servers, not the lead's worktree. Add a temporary
-   entry that `cd`s to the worktree's absolute path, use it, then restore the
-   file. Never commit that entry.
-4. **Bring it up to date with `origin/master`,** then split it into small PRs.
-   The operator allowed a lead to deliver one feature as several PRs at once
-   (2026-10-08); that is the one exception to the WIP limit in `odc-pipeline`.
-   Everything else there holds: a PR that does not need another branches off
-   `master`, and only a PR that needs an unmerged one stacks on it, two or
-   three deep at most. Push; get CI green.
-5. **Report to the orchestrator and stop,** in a few lines: the PRs
-   (`#301 → PR #307`), how they fit together, anything stale it saw, and any
-   decision, written as options the way step 1 says.
-
-**What a lead never does:** merge anything, or start a reviewer or auditor. The
-orchestrator starts reviews (below); audits stay the operator's call. A lead
-also stops and sends the question up — rather than deciding — on a charter
-conflict, any change under `contracts/`, a file in another lead's folders, or
-anything the operator owns. After a restart it re-reads its brief and does not
-go past it.
-
-### The orchestrator, while leads run
-
-- **After offering `spawn_task` cards, check every one is still pending.** A new
-  card can silently push an older one off the list.
-- **Relay short, ask in popups** (operator, 2026-10-20: "faster and simpler").
-  Cut each synopsis or report to two or three lines and put every decision into
-  `AskUserQuestion`, one per popup, per "How every question is asked". Do not
-  paste a lead's full text or a prose list of decisions.
-- **Keep one list of open questions.** The operator may answer inside a lead's
-  session; update the list from what leads report as answered.
-- **Do not wait for a message.** A lead with no commits may have built
-  everything, and a lead may finish without reporting. Check `gh pr list` and
-  the lead's worktree.
-- **Grant cross-folder edits narrowly.** They tend to appear at the end, when
-  CI runs another folder's tests. Grant one only when no other lead holds those
-  files, and say it is one-off.
-- **After any lead restarts, re-check the open PRs for overlap.** A restarted
-  lead in the pilot edited a plan file beyond what was approved.
-- **Review every PR you recommend** (operator, 2026-10-20: "confirm you have been
-  doing code review on all PRs?", then "do it"). Once a PR's CI is green, start
-  a fresh-context `odc-reviewer` on it, routed by the table above, in its own
-  review worktree with the PR's diff at the root as `REVIEW.diff`. For a PR that
-  touches either verifier, the review worktree is sparse: only `contracts/`,
-  that verifier, `docs/charter.md` and `.claude/`, so the reviewer never sees
-  `services/ledger/`, the other verifier, or (for the TS one)
-  `tools/fixtures-gen/` and `tools/rehearsal/`. For the TS verifier, run
-  `pnpm install` before narrowing so `node_modules` exists, and keep
-  `.github/`, because the eslint config imports `.github/scripts/`. Send each
-  finding to the lead that owns the PR, and review the fix again. A PR the
-  orchestrator wrote itself needs a reviewer that did not write it either.
-  **This covers every PR the orchestrator will recommend for merging,** not
-  only lead PRs: one from Codex or another session that lands during the run
-  is reviewed the same way (operator, 2026-10-20; #399 and #403–#406 were
-  reviewed only because the operator asked).
-- **Re-check a PR after `master` is merged into it.** Whoever merges `master`
-  in (the orchestrator, or the lead that owns the PR) runs the unit's tests,
-  lint, typecheck and `pnpm -s format:check` on the merged result before
-  pushing. What review the merged head then needs is set in "Merging". In the
-  2026-10-20 run, merging `master` into an approved PR broke three tests from a
-  PR merged an hour earlier.
-- **When the leads report,** check their PRs do not collide — settle a clash
-  between two leads by message — and tell the operator which PRs are ready to
-  merge, in what order, with each review's verdict. Merge them per
-  "Merging"; a PR in the operator's exception list waits for the operator.
-
-Diff size: `apps/pulse*` is exempt from the `diff-size.sh` ceiling (the script
-lists every exemption), so a pulse feature can arrive as large PRs.
-
-**Where these rules came from.** The first pilot (2026-10-09): two pulse leads
-shipped open sign-up and two screen bugs in about two hours. The rules on
-tickets, answers in the brief, the go channel, silence, pending cards, checking
-`gh pr list`, one-off edits, restarts and `launch.json` are what it taught.
-
-## After the fan-out
-
-You own reconciliation. Read every report; resolve contradictions between them
-yourself rather than forwarding them; run `pnpm -s format:check` over the merged
-result; and record what landed per `memory/INDEX.md` — **at merge time on
-master**, never on the feature branch.
+Lead sessions (one level between the orchestrator and the implementers) are
+in [leads.md](leads.md). Read it before offering, starting or acting as a lead.

@@ -6,12 +6,12 @@ user-invocable: true
 
 # /lead
 
-The rules live in `.claude/skills/odc-orchestration`, section "Leads". This
+The rules live in `.claude/skills/odc-orchestration/leads.md`. This
 skill is the way in; it adds no rules of its own.
 
 1. `git fetch origin`. If this checkout's `master` is behind `origin/master`,
-   read the Leads section from `origin/master`
-   (`git show origin/master:.claude/skills/odc-orchestration/SKILL.md`) — the
+   read the leads rules from `origin/master`
+   (`git show origin/master:.claude/skills/odc-orchestration/leads.md`) — the
    copy on disk may be stale.
 2. Work out which role this session has:
    - **The session has a lead's brief** (a goal, owned folders, any tickets, and an
@@ -25,7 +25,7 @@ skill is the way in; it adds no rules of its own.
      If the work is one feature, or the features share files, say so and stay
      flat instead of starting leads.
 3. The orchestrator has every green lead PR reviewed, per "Review every PR you
-   recommend" in the Leads section (operator, 2026-10-20), including PRs from
+   recommend" in `leads.md` (operator, 2026-10-20), including PRs from
    Codex or other sessions it will recommend, and re-checks a PR after merging
    `master` into it. The orchestrator merges per "Merging" in
    `odc-orchestration`; leads never merge.
