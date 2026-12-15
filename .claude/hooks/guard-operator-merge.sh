@@ -92,9 +92,15 @@ files=$(cd "${root:-.}" && gh pr diff "$selector" --name-only 2>&1) ||
 
 hits=$(printf '%s\n' "$files" | grep -E "$regex|$self_re")
 if [ -n "$hits" ]; then
-  reason="PR $selector needs the operator's approval to merge (odc-orchestration, \"Merging\"). It touches:
+  # In bypassPermissions mode an "ask" may not reach the operator, so refuse.
+  mode=$(printf '%s' "$input" | jq -r '.permission_mode // empty' 2>/dev/null)
+  [ "$mode" = bypassPermissions ] &&
+    block "PR $selector needs the operator's approval, which cannot be asked in bypassPermissions mode. Report it ready to the operator instead:
+$hits"
+  sha=$(printf '%s' "$cmd" | sed -E 's/.*--match-head-commit[[:space:]]+([0-9a-f]+).*/\1/')
+  reason="PR $selector at head $sha needs the operator's approval to merge (odc-orchestration, \"Merging\"). It touches:
 $hits
-Approve only if you mean to merge this PR at this head sha."
+Approve only if you mean to merge PR $selector at $sha."
   jq -n --arg r "$reason" '{hookSpecificOutput: {hookEventName: "PreToolUse",
     permissionDecision: "ask", permissionDecisionReason: $r}}' ||
     block "could not build the approval prompt for PR $selector."

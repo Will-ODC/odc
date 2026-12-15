@@ -22,7 +22,7 @@ everything the operator has not kept for themself. Ask the operator only about:
   and Opus.
 - **Goals in tension** — when two goals pull apart and nothing written says
   which wins.
-- **What the operator owns** — merging the PRs listed in "Merging", audits, deploys, spending, a charter
+- **What the operator owns** — approving merges of the PRs listed in "Merging", audits, deploys, spending, a charter
   conflict, and anything an ADR or memory entry reserves to the operator.
 
 **Check the written goals before asking.** For the ODC core: `docs/charter.md`

@@ -129,7 +129,7 @@ go past it.
 - **When the leads report,** check their PRs do not collide — settle a clash
   between two leads by message — and tell the operator which PRs are ready to
   merge, in what order, with each review's verdict. Merge them per
-  "Merging"; a PR in the operator's exception list waits for the operator.
+  "Merging"; a PR on the operator-merges list needs the operator's approval.
 
 Diff size: `apps/pulse*` is exempt from the `diff-size.sh` ceiling (the script
 lists every exemption), so a pulse feature can arrive as large PRs.

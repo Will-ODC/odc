@@ -150,7 +150,7 @@ jobs:
       # On pull_request, the workflow YAML comes from the PR; earlier
       # PR-controlled steps in this job can also write GITHUB_ENV/GITHUB_PATH.
       # This stops guard-script edits from judging themselves, not workflow
-      # edits: the operator reviews and merges .github/ changes for that reason.
+      # edits: the operator reviews and approves .github/ merges for that reason.
       # For stacked PRs, base.sha is the parent branch's head: its unmerged
       # scripts judge the child until a new push after retargeting.
       - if: github.event_name == 'pull_request'

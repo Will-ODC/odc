@@ -58,9 +58,9 @@ proj="$tmp/proj"
 mkdir -p "$proj/.claude/skills/odc-orchestration"
 cp "$root/.claude/skills/odc-orchestration/SKILL.md" "$proj/.claude/skills/odc-orchestration/"
 
-merge() { # command -> 2 (refused), ask (operator prompt) or 0 (allowed)
+merge() { # command [permission_mode] -> 2 (refused), ask (prompt) or 0 (allowed)
   local out code
-  out=$(jq -n --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}}' |
+  out=$(jq -n --arg c "$1" --arg m "${2:-default}" '{tool_name:"Bash", permission_mode:$m, tool_input:{command:$c}}' |
     PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$proj" bash "$here/guard-operator-merge.sh" 2>/dev/null)
   code=$?
   if [ "$code" = 0 ] && [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null)" = ask ]; then
@@ -93,6 +93,9 @@ check "contracts PR may merge" 0 "$(merge "$M 102 $OK")"
 check "verifier PR may merge" 0 "$(merge "$M 110 $OK")"
 check "charter PR asks the operator" ask "$(merge "$M 111 $OK")"
 check "charter PR after cd asks" ask "$(merge "cd /tmp/x && $M 111 $OK")"
+check "charter PR asks in auto mode" ask "$(merge "$M 111 $OK" auto)"
+check "charter PR refused in bypassPermissions" 2 "$(merge "$M 111 $OK" bypassPermissions)"
+check "app PR allowed in bypassPermissions" 0 "$(merge "$M 101 $OK" bypassPermissions)"
 check "pipeline skill PR asks" ask "$(merge "$M 103 $OK")"
 check "reviewer agent PR asks" ask "$(merge "$M 105 $OK")"
 check "root REVIEW.md PR asks" ask "$(merge "$M 109 $OK")"
