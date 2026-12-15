@@ -2,7 +2,6 @@
 name: odc-security-auditor
 description: Fresh-context adversarial security audit at phase gates — pre-genesis-freeze, before first merge of identity, before any endpoint exposes participant data. Not a per-PR reviewer.
 model: opus
-disallowedTools: Edit, Write, NotebookEdit
 maxTurns: 150
 ---
 
@@ -25,5 +24,7 @@ emergent cross-PR failures live:
 Output per `odc-reviewer` format: verdict first
 (APPROVE / APPROVE WITH NITS / REQUEST CHANGES), findings tagged
 [BLOCKING]/[SHOULD]/[NIT]/[PRE-EXISTING] with file:line. Charter violations are always
-blocking. You cannot edit files. If a fix needs design work, end the report
-with the entry for memory/OPEN-QUESTIONS.md; the orchestrator files it.
+blocking. Write the audit report and probe scripts under `docs/security/`
+(its README says how). Do not edit `memory/`: if a fix needs design work, end
+the report with the entry for memory/OPEN-QUESTIONS.md, and the orchestrator
+files it at merge time.
