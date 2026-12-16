@@ -301,6 +301,21 @@ below; it ignores ambient `DATABASE_URL`, `RESEND_API_KEY`, and `PORT`.
   audit, and Resend verification for `onlinedemocracy.org` are complete.
   The Resend test sender delivers confirmation and ordinary sign-in links
   only to the Resend account's own address.
+- `PULSE_CONNECT_POLL_AGENT_SECRET` (optional): shared Bearer secret used by
+  Poll Agent to redeem one-time connect codes at `POST /api/connect/redeem`.
+  Connect is off unless `PULSE_CONNECT_POLL_AGENT_SECRET`,
+  `PULSE_CONNECT_REF_SECRET`, and `POLL_AGENT_CALLBACK_URL` are all set; startup
+  refuses identical connect secrets. This secret can be rotated freely. See
+  [API.md](./API.md).
+- `PULSE_CONNECT_REF_SECRET` (optional): HMAC key that derives each account's
+  pseudonymous Poll Agent `accountRef`. Must differ from
+  `PULSE_CONNECT_POLL_AGENT_SECRET`. **Never rotate this secret without a
+  migration plan** — changing it re-keys every Poll Agent account and orphans
+  its votes and polls. See [API.md](./API.md).
+- `POLL_AGENT_CALLBACK_URL` (optional): exact Poll Agent callback URL that
+  Pulse redirects to after a user clicks Continue on `/connect/poll-agent`
+  (no query, fragment, credentials, whitespace, or backslash). See
+  [API.md](./API.md).
 - `PULSE_PORT` (optional): API listen port; defaults to `8080`. The app does not
   read the common host variable `PORT`.
 - `PULSE_HOST` (optional): API bind address; defaults to `0.0.0.0`.
