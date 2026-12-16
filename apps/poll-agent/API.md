@@ -3,8 +3,8 @@
 Base URL in local dev: `http://localhost:8081` (proxied from
 `apps/poll-agent-web` at `/api`).
 
-Voter sessions use an HttpOnly `poll_voter_id` cookie assigned on session
-creation. Token/cost usage is tracked server-side only (`Q-004`).
+Anonymous voters receive an HttpOnly `poll_voter_id` cookie on session
+creation or first endorsement. Token/cost usage is tracked server-side only (`Q-004`).
 
 When a vote is recorded, the session transcript is replaced with a single
 assistant message (`Q-015`). It says `Saved: <labels>.` and adds `Your chat
@@ -17,6 +17,60 @@ deliberately ignored so the server never writes into Pulse's database. Unset,
 the server uses the in-memory store. Chat sessions are always in memory and end
 on restart. Unexpected server errors return `500 {"error":"Internal server
 error"}` without internal detail.
+
+## Pulse sign-in (ADR-0056, PR 2)
+
+`POLL_AGENT_AUTH_MODE` accepts `anonymous` (the development and test default)
+or `pulse`. Production requires an explicit mode. Anonymous mode leaves all
+four auth routes unregistered (404). In Pulse mode a valid session takes
+precedence over the anonymous voter cookie. Existing writes still accept
+signed-out visitors until PR 3. Signing in does not transfer anonymous votes.
+
+Pulse mode requires all five settings at startup:
+
+- `POLL_AGENT_SESSION_SECRET` signs both cookies with separate HMAC-SHA256
+  labels. Use a dedicated random secret, separate from `POLL_AGENT_COOKIE_SECRET`.
+  There is no fallback to an embed key, API key or generated secret.
+- `PULSE_WEB_ORIGIN` is the browser-facing Pulse origin.
+- `PULSE_API_ORIGIN` is the server-facing Pulse origin (possibly private).
+- `PULSE_CONNECT_POLL_AGENT_SECRET` is the bearer secret shared with Pulse.
+- `POLL_AGENT_CALLBACK_URL` must match Pulse's setting exactly, e.g.
+  `http://127.0.0.1:5174/api/auth/pulse/callback` in development. Its origin
+  is the required `Origin` for both POSTs (missing or different returns 403).
+  Production requires HTTPS for the callback and Pulse web origin.
+
+Both cookies are host-only, HttpOnly, SameSite=Lax, Path=/ and Secure with
+the `__Host-` prefix. Local HTTP development omits Secure and the prefix.
+The server verifies signatures and expiry. All auth responses use
+`Cache-Control: no-store`.
+
+### `POST /api/auth/pulse/start`
+
+Accepts `{ "returnTo"?: string }`. Only local paths beginning with a single
+slash, without a leading `/\`, control characters or more than 512 characters,
+are accepted. Anything else defaults to `/`. Sets `__Host-poll_agent_connect`
+with a random state and the path for ten minutes. Returns 200
+`{ "url": "<PULSE_WEB_ORIGIN>/connect/poll-agent?state=…" }` for top-level
+navigation. More than 20 starts per client IP per minute returns 429.
+
+### `GET /api/auth/pulse/callback?code=…&state=…`
+
+Clears the connect cookie and checks its state before sending the code and
+state to Pulse's `POST /api/connect/redeem` with a five-second timeout.
+Success sets `__Host-poll_agent_session` for 14 days and redirects with 303
+to the saved path. Any failure redirects with 303 to `/?signIn=failed`.
+Exclude callback query strings and cookies from proxy logs.
+
+### `GET /api/auth/me`
+
+Returns 200 `{ "signedIn": boolean }`. The account reference stays out of the
+response body.
+
+### `POST /api/auth/sign-out`
+
+Clears the Poll Agent session cookie and returns 204 with no body. Pulse
+and LL-Lamb embed sessions are independent. Signing out of Pulse does not
+invalidate an existing Poll Agent session.
 
 ## Live endpoints
 
@@ -40,7 +94,7 @@ Supported `method` values (stored as `(optionId, value)` integer pairs per ADR-0
 
 Returns up to two relevant articles in order of relevance, an optional reference
 link, and one short line of copy for each card slot. `copy.hello` stays the
-same across polls for a given `poll_voter_id` cookie. The reveal, thanks,
+same across polls for a given voter. The reveal, thanks,
 and next lines are selected per voter and poll. Requests without a voter ID
 share a welcome across polls and leave the cookie unset.
 
@@ -121,7 +175,7 @@ and `Content-Security-Policy: default-src 'none'; sandbox`.
 ### `POST /api/polls/:pollId/sessions`
 
 Starts a new conversational poll session with a static opening prompt (0 LLM
-tokens). Assigns `poll_voter_id` cookie if absent (only when `pollId` exists).
+tokens). Assigns `poll_voter_id` if no voter is present (only when `pollId` exists).
 
 - **201 Created:** `{ "session": { ... } }`
 - **404 Not Found:** Unknown `pollId`.
@@ -181,7 +235,7 @@ polls (default `1`).
 ### `GET /api/polls/:pollId/my-vote`
 
 Returns the calling voter's recorded `(optionId, value)` ballot for this poll
-using the `poll_voter_id` cookie (never exposes other voters' ballots).
+using the current voter identity (never exposes other voters' ballots).
 
 - **200 OK:** `{ "pollId", "method", "ballot": [{ "optionId", "value" }] | null }`
 - **404 Not Found:** Unknown `pollId`.

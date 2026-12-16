@@ -409,6 +409,9 @@ describe("Comments HTTP API and MCP get_comments", () => {
           calls.push("read");
           return "injected-voter";
         },
+        requireVoterId(req) {
+          return this.readVoterId(req);
+        },
         getOrAssignVoterId() {
           calls.push("assign");
           return "injected-voter";

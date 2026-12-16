@@ -5,6 +5,13 @@ import Fastify, {
   type FastifyRequest,
 } from "fastify";
 import { z } from "zod";
+import { registerAuthRoutes } from "./auth-routes.js";
+import {
+  createPulseCookies,
+  createPulseSessionCallerIdentityResolver,
+  resolveAuthConfig,
+  type PulseConfig,
+} from "./pulse-session.js";
 import { getPollCards } from "./cards.js";
 import { registerCommentRoutes } from "./comment-routes.js";
 import {
@@ -92,6 +99,9 @@ function ballotErrorMessage(err: unknown): string {
 }
 
 export interface ServerDeps {
+  auth?: PulseConfig | null;
+  pulseFetch?: typeof fetch;
+  now?: () => number;
   store?: PollStore;
   llm?: LlmAdapter;
   embed?: EmbedService | null;
@@ -104,6 +114,7 @@ export interface ServerDeps {
 }
 
 export function buildServer(deps: ServerDeps = {}): FastifyInstance {
+  const auth = deps.auth === undefined ? resolveAuthConfig() : deps.auth;
   const store = deps.store ?? new InMemoryPollStore();
   const llm = deps.llm ?? createDefaultLlmAdapter();
   const embed =
@@ -112,9 +123,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   const allowedEmbedOrigins = resolveAllowedEmbedOrigins(
     deps.allowedEmbedOrigins,
   );
-  const callerIdentity =
-    deps.callerIdentityResolver ??
-    createCookieCallerIdentityResolver(deps.allowHeaderVoterId);
+  const anonymous = createCookieCallerIdentityResolver(deps.allowHeaderVoterId);
   const cookieSecret =
     deps.cookieSecret?.trim() ||
     process.env.POLL_AGENT_COOKIE_SECRET?.trim() ||
@@ -125,6 +134,24 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       : randomBytes(32).toString("hex"));
   const inFlightSessions = new Set<string>();
   const app = Fastify({ logger: false });
+  let callerIdentity = anonymous;
+  if (auth) {
+    if (auth.secret === cookieSecret)
+      throw new Error("Separate session and embed secrets required");
+    const cookies = createPulseCookies(auth, deps.now);
+    registerAuthRoutes(app, auth, cookies, deps.pulseFetch, deps.now);
+    const pulse = createPulseSessionCallerIdentityResolver(
+      cookies,
+      deps.allowHeaderVoterId,
+    );
+    // Until PR 3, signed-out callers still need to read their anonymous sessions.
+    callerIdentity = {
+      ...pulse,
+      readVoterId: (req) =>
+        pulse.readVoterId(req) ?? anonymous.readVoterId(req),
+    };
+  }
+  callerIdentity = deps.callerIdentityResolver ?? callerIdentity;
   // Never echo internal (e.g. database) error text to clients; 4xx keep
   // Fastify's default body.
   app.setErrorHandler((err: { statusCode?: number }, _req, reply) => {
