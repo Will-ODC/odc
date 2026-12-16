@@ -66,15 +66,20 @@ boundaries, and memory updates) still applies in full.
   - **PR #913** (`0787d2b`, Refactor Plan Wave 3 Backend PR 5): Extracted deterministic live-session turn and proposal-revision transitions into `apps/poll-agent/src/session-turn.ts` with 10 direct unit tests (92 backend tests; fresh Codex `gpt-6.3-astra` APPROVE WITH NITS).
   - **PR #914** (`66fcb33`, Refactor Plan Wave 4 Backend PR 7): Extracted comment Zod schemas and `GET`/`POST`/`endorse` routes into `apps/poll-agent/src/comment-routes.ts` with explicit store, moderation, `CallerIdentityResolver`, and framing dependencies (93 backend tests; fresh Codex `gpt-6.3-astra` APPROVE).
   - **PR #905** (`f41c540`, `Closes #860`): Added relative `<time>` comment timestamps on a shared 60 s refresh interval with unmount cleanup and word-boundary long-comment collapse (`Show more` / `Show less`, `aria-expanded`, `aria-controls`; 108 web tests).
+  - **PR #918** (`48dbaa8`, `Q-045` PR 0): Added ADR-0056 (`docs/decisions/0056-poll-agent-pulse-sign-in-reuse.md`) specifying the HTTP one-time-code sign-in handoff from Pulse to Poll Agent (fresh Claude Opus `odc-reviewer` APPROVE WITH NITS on `b860a62f`).
+  - **PR #919** (`db4778b`, `Q-045` PR 2): Added Poll Agent signed connect/session cookies (`__Host-poll_agent_connect`, `__Host-poll_agent_session`), `/api/auth/pulse/start`, `/callback`, `/me`, `/sign-out`, `createPulseSessionCallerIdentityResolver`, `POLL_AGENT_AUTH_MODE` strict production validation, and `API.md` (115 backend tests; fresh Claude Opus `odc-reviewer` APPROVE WITH NITS on `60013e06`).
+  - **PR #920** (`bd84fb7`, `Q-045` PR 3): Added `created_by` (`poll_agent_polls.created_by TEXT NULL`) in both stores and enforced `requireVoterId` (`401 sign_in_required`) on all 8 HTTP write routes + MCP `add_option` in `pulse` mode while keeping reads and `/api/embed/token` public (123 backend tests, 1 skipped live PG; fresh Claude Opus `odc-reviewer` APPROVE WITH NITS on `f7dc8720`).
 
-## Pending code follow-ups & operator notes (2026-12-14)
+## Pending code follow-ups & operator notes (2026-12-15)
 
 - **Tracks 1–3 landed** in `#882`, `#885`, `#886`/`#888`, and `#889`.
 - **Open follow-ups & operator notes:**
   - A real PostgreSQL smoke run against the Docker Compose database is still owed. Set `POLL_AGENT_TEST_DATABASE_URL` to run the live tests.
   - Verify 48 px cropped top-bar Tab focus in the live demo.
   - Minor doc nits in `apps/poll-agent/API.md`: note 502 `Set-Cookie` behavior on `POST /api/embed/token` and the 503 moderation-unavailable response on `POST /api/polls/:pollId/comments` (pre-existing).
-  - Web refactor waves (`PR 2` `useEmbedToken.ts`, `PR 4` `parseVoteProposal.ts`, `PR 6` `ballotEditor.ts`, `PR 8` `path-cards.css`) are now unblocked and in progress.
+  - PR `#917` (`a251d328`, Refactor Plan Wave 1 Web PR 2 `useEmbedToken.ts`, 115 web tests) is 6/6 CI green and code-APPROVED by fresh Claude Opus `odc-reviewer`; awaits real-browser `odc-ui-reviewer` before merge.
+  - Remaining web refactor waves (`PR 4` `parseVoteProposal.ts`, `PR 6` `ballotEditor.ts`, `PR 8` `path-cards.css`) are queued behind PR `#917` merging.
+  - `Q-045` remaining work per ADR-0056: PR 1 (Pulse connect endpoints + migration 024 + pulse-web `/connect/poll-agent` screen) and PR 4 (Poll Agent web sign-in UI). Both need browser `odc-ui-reviewer`.
   - `~/.poll-agent.env` is saved locally and auto-loaded by `dev-stack.sh` for live LL-Lamb runs.
   - Observed upstream LL-Lamb iframe conflict when stale cookies exist: `Token exchange failed: Your sign-in changed before the request finished`.
 - **2026-12-14 `/poll` decisions (`memory/poll-agent-questions.md` → Decided):**
@@ -88,7 +93,7 @@ boundaries, and memory updates) still applies in full.
 ## Next Steps (Handoff)
 
 1. Run the real PostgreSQL smoke tests against Docker Compose with `POLL_AGENT_TEST_DATABASE_URL`.
-2. Pick up sign-in reuse (`Q-045`), then AI-streamlined poll creation (`Q-047`).
+2. Complete `Q-045` PR 1 (Pulse connect + migration 024) and PR 4 (Poll Agent web sign-in UI), then `Q-047` (AI-streamlined poll creation).
 3. Use `Q-048` to decide how proposed solutions and projects build on the expandable `ArticleCard`.
 4. Live demo on `http://127.0.0.1:5174/` (API `8081`) — runs in `mock-llm` out of the box or with `ON_STEP_API_KEY` for live LL-Lamb.
 5. Ticket hygiene: rewrite `#833`, `#834`, `#837`–`#840`; close `#836` and `#841` if covered by `#858`/`#859` + `docs/mockups/poll-agent-path.html`.
