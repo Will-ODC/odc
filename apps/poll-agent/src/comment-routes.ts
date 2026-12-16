@@ -1,7 +1,10 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, onRequestAsyncHookHandler } from "fastify";
 import { z } from "zod";
 import type { CommentSort, ModerationService } from "./comments.js";
-import type { CallerIdentityResolver } from "./http-auth.js";
+import type {
+  AnonymousIdentityResolver,
+  CallerIdentityResolver,
+} from "./http-auth.js";
 import type { PollStore } from "./store.js";
 
 const CommentSortSchema = z.enum(["balanced", "trending", "random"]);
@@ -17,12 +20,21 @@ interface CommentRouteDeps {
   store: PollStore;
   commentModeration: ModerationService;
   callerIdentity: CallerIdentityResolver;
+  anonymous: AnonymousIdentityResolver;
+  gateWrite: onRequestAsyncHookHandler;
   framing: string;
 }
 
 export function registerCommentRoutes(
   app: FastifyInstance,
-  { store, commentModeration, callerIdentity, framing }: CommentRouteDeps,
+  {
+    store,
+    commentModeration,
+    callerIdentity,
+    anonymous,
+    gateWrite,
+    framing,
+  }: CommentRouteDeps,
 ): void {
   app.get<{
     Params: { pollId: string };
@@ -61,6 +73,7 @@ export function registerCommentRoutes(
 
   app.post<{ Params: { pollId: string } }>(
     "/api/polls/:pollId/comments",
+    { onRequest: gateWrite },
     async (req, reply) => {
       const poll = await store.getPoll(req.params.pollId);
       if (!poll) {
@@ -99,6 +112,7 @@ export function registerCommentRoutes(
         });
       }
       const comment = await store.addComment(poll.id, {
+        ...(req.pulseVoterId ? { voterId: req.pulseVoterId } : {}),
         content: parsed.data.content,
         optionId: parsed.data.optionId ?? null,
         anonymous,
@@ -112,6 +126,7 @@ export function registerCommentRoutes(
 
   app.post<{ Params: { pollId: string; commentId: string } }>(
     "/api/polls/:pollId/comments/:commentId/endorse",
+    { onRequest: gateWrite },
     async (req, reply) => {
       if (!(await store.getPoll(req.params.pollId))) {
         return reply.code(404).send({ error: "Poll not found" });
@@ -119,7 +134,8 @@ export function registerCommentRoutes(
       if (!(await store.hasComment(req.params.pollId, req.params.commentId))) {
         return reply.code(404).send({ error: "Comment not found" });
       }
-      const voterId = callerIdentity.getOrAssignVoterId(req, reply);
+      const voterId =
+        req.pulseVoterId ?? anonymous.getOrAssignVoterId(req, reply);
       const updated = await store.endorseComment(
         req.params.pollId,
         req.params.commentId,

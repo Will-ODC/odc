@@ -9,6 +9,7 @@ import {
   createPulseSessionCallerIdentityResolver,
   resolveAuthConfig,
 } from "../src/pulse-session.js";
+import { InMemoryPollStore, MockLlmAdapter } from "../src/index.js";
 import { buildServer } from "../src/server.js";
 
 const origin = "https://poll.example";
@@ -268,33 +269,214 @@ it("redeems server-side, redirects, reports only sign-in status and clears the s
   await check(cookie, false);
 });
 
-it("keeps signed-out writes usable without granting anonymous access to signed-in sessions", async (t) => {
-  const { app, start, callback } = fixture(t);
+const pollId = "park-upgrade";
+const pollPath = "/api/polls/" + pollId;
+const voterId = "pulse:" + accountRef;
+const legacy = "poll_voter_id=legacy";
+function signedCookie(ref = accountRef) {
+  return (
+    createPulseCookies(auth).issueSession(ref).split(";")[0]! + "; " + legacy
+  );
+}
+
+function writeFixture(t: TestContext) {
+  const store = new InMemoryPollStore();
+  const app = buildServer({
+    auth,
+    store,
+    llm: new MockLlmAdapter(),
+    embed: {
+      async mintBridgeToken() {
+        return {
+          embedToken: "token",
+          appOrigin: origin,
+          expiresAt: "later",
+          mode: "bridge",
+        };
+      },
+    },
+  });
+  t.after(() => app.close());
+  function post(url: string, payload: object, cookie = "") {
+    return app.inject({ method: "POST", url, payload, headers: { cookie } });
+  }
+  return { app, store, post };
+}
+
+it("stops accepting a callback session at expiry even with a legacy cookie", async (t) => {
+  const { app, start, callback, advance } = fixture(t);
   const signed = (await callback(await start())).cookies[1]!;
-  for (const cookie of ["", sessionName + "=" + signed.value]) {
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/polls/park-upgrade/sessions",
-      headers: { cookie },
-    });
-    assert.equal(created.statusCode, 201);
-    const url =
-      "/api/sessions/" + created.json<{ session: { id: string } }>().session.id;
-    const owner = cookie || "poll_voter_id=" + created.cookies[0]?.value;
+  const headers = { cookie: sessionName + "=" + signed.value + "; " + legacy };
+  const create = () =>
+    app.inject({ method: "POST", url: pollPath + "/sessions", headers });
+  assert.equal((await create()).statusCode, 201);
+  advance(14 * 86400000);
+  const expired = await create();
+  assert.equal(expired.statusCode, 401);
+  assert.deepEqual(expired.json(), { error: "sign_in_required" });
+  assert.equal(expired.headers["set-cookie"], undefined);
+});
+
+it("requires sign-in on every write before session lookup or validation", async (t) => {
+  const { post } = writeFixture(t);
+  for (const url of [
+    pollPath + "/sessions",
+    pollPath + "/options",
+    pollPath + "/comments",
+    pollPath + "/comments/c-park-1/endorse",
+    ...["messages", "select", "confirm", "ballot"].map(
+      (action) => "/api/sessions/missing/" + action,
+    ),
+  ]) {
+    for (const cookie of ["", legacy, sessionName + "=invalid; " + legacy]) {
+      const r = await post(url, {}, cookie);
+      assert.equal(r.statusCode, 401, url);
+      assert.deepEqual(r.json(), { error: "sign_in_required" });
+      assert.equal(r.headers["set-cookie"], undefined);
+    }
+  }
+});
+
+it("uses the signed-in owner for session writes and ballot replacement", async (t) => {
+  const { app, store, post } = writeFixture(t);
+  const cookie = signedCookie();
+  const other = signedCookie("b".repeat(43));
+  const created = await post(pollPath + "/sessions", {}, cookie);
+  assert.equal(created.statusCode, 201);
+  assert.equal(created.headers["set-cookie"], undefined);
+  const id = created.json<{ session: { id: string } }>().session.id;
+  assert.equal(store.getSession(id)?.voterId, voterId);
+  const url = "/api/sessions/" + id;
+  for (const denied of [other, legacy, "poll_voter_id=pulse%3A" + accountRef]) {
     assert.equal(
-      (await app.inject({ url, headers: { cookie: owner } })).statusCode,
-      200,
-    );
-    assert.equal(
-      (
-        await app.inject({
-          url,
-          headers: { cookie: "poll_voter_id=pulse%3A" + accountRef },
-        })
-      ).statusCode,
+      (await app.inject({ url, headers: { cookie: denied } })).statusCode,
       403,
     );
   }
+  assert.equal(
+    (await app.inject({ url, headers: { cookie } })).statusCode,
+    200,
+  );
+  const pairs = [{ optionId: "playground", value: 1 }];
+  for (const [action, body] of [
+    ["messages", { content: "Better lighting" }],
+    ["select", { optionId: "lighting" }],
+    ["confirm", { action: "confirm" }],
+    ["ballot", { pairs }],
+  ] as const) {
+    const path = url + "/" + action;
+    assert.equal((await post(path, body, other)).statusCode, 403);
+    assert.equal((await post(path, body, cookie)).statusCode, 200, action);
+    if (action === "confirm")
+      assert.deepEqual(store.getVoterBallot(pollId, voterId), [
+        { optionId: "lighting", value: 1 },
+      ]);
+  }
+  assert.deepEqual(store.getVoterBallot(pollId, voterId), pairs);
+  assert.equal(store.getVoterBallot(pollId, "legacy"), null);
+  assert.equal(
+    (await post(pollPath + "/options", { label: "New benches" }, cookie))
+      .statusCode,
+    201,
+  );
+});
+
+it("attributes comments and endorsements without exposing the voter", async (t) => {
+  const { store, post, app } = writeFixture(t);
+  const add = t.mock.method(store, "addComment");
+  const url = pollPath + "/comments";
+  const cookie = signedCookie();
+  const posted = await post(
+    url,
+    { content: "Please add benches.", anonymous: true },
+    cookie,
+  );
+  assert.equal(posted.statusCode, 201);
+  assert.equal(add.mock.calls[0]?.arguments[1].voterId, voterId);
+  const id = posted.json<{ comment: { id: string } }>().comment.id;
+  const endorsed = await post(url + "/" + id + "/endorse", {}, cookie);
+  assert.equal(endorsed.statusCode, 200);
+  assert.deepEqual(store.getEndorsedCommentIds(pollId, voterId), [id]);
+  const listed = await app.inject({ url, headers: { cookie } });
+  assert.deepEqual(listed.json().endorsedCommentIds, [id]);
+  for (const r of [posted, endorsed, listed])
+    assert.ok(!r.body.includes(accountRef));
+});
+
+it("keeps public reads anonymous even with a legacy ballot and allows embed chat", async (t) => {
+  const { app, store, post } = writeFixture(t);
+  const session = store.createSession(pollId, "legacy")!;
+  store.recordVote(session.id, "lighting");
+  store.endorseComment(pollId, "c-park-1", "legacy");
+  store.createPoll({
+    ...store.getPoll(pollId)!,
+    id: "created",
+    createdBy: voterId,
+  });
+  for (const url of [
+    "/api/polls",
+    ...["results", "cards", "comments", "my-vote"].map(
+      (path) => pollPath + "/" + path,
+    ),
+  ]) {
+    const r = await app.inject({ url, headers: { cookie: legacy } });
+    assert.equal(r.statusCode, 200);
+    assert.equal(r.headers["set-cookie"], undefined);
+    assert.ok(!r.body.includes(accountRef));
+    if (url.endsWith("my-vote")) assert.equal(r.json().ballot, null);
+    if (url.endsWith("comments"))
+      assert.deepEqual(r.json().endorsedCommentIds, []);
+    if (url.endsWith("results")) assert.equal(r.json().results.totalVotes, 1);
+  }
+  const embed = await post("/api/embed/token", {});
+  assert.equal(embed.statusCode, 200);
+  assert.equal(embed.json().embedToken, "token");
+  assert.deepEqual(
+    embed.cookies.map((c) => c.name),
+    ["poll_embed_session"],
+  );
+});
+
+it("gates only MCP add_option and keeps creator IDs out of read tools", async (t) => {
+  const { post, store } = writeFixture(t);
+  store.createPoll({
+    ...store.getPoll(pollId)!,
+    id: "created",
+    createdBy: voterId,
+  });
+  const call = (name: string, args: object, cookie = legacy) =>
+    post(
+      "/api/mcp",
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      },
+      cookie,
+    );
+  for (const name of [
+    "list_polls",
+    "get_poll",
+    "get_results",
+    "get_comments",
+  ]) {
+    const r = await call(
+      name,
+      name === "list_polls" ? {} : { pollId: "created" },
+    );
+    assert.equal(r.statusCode, 200);
+    assert.ok(r.json().result.structuredContent);
+    assert.equal(r.json().result.isError, undefined);
+    assert.ok(!r.body.includes(accountRef));
+  }
+  const args = { pollId, label: "More trees" };
+  const denied = await call("add_option", args);
+  assert.equal(denied.statusCode, 401);
+  assert.deepEqual(denied.json(), { error: "sign_in_required" });
+  const added = await call("add_option", args, signedCookie());
+  assert.equal(added.statusCode, 200);
+  assert.equal(added.json().result.structuredContent.created, true);
 });
 
 it("never redirects off-site, including after normalization", async (t) => {

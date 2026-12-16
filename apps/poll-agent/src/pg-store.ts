@@ -49,9 +49,11 @@ CREATE TABLE IF NOT EXISTS poll_agent_polls (
   category TEXT,
   method TEXT NOT NULL,
   method_params JSONB,
+  created_by TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE poll_agent_polls ADD COLUMN IF NOT EXISTS created_by TEXT;
 CREATE TABLE IF NOT EXISTS poll_agent_options (
   poll_id TEXT NOT NULL REFERENCES poll_agent_polls(id) ON DELETE CASCADE,
   option_id TEXT NOT NULL,
@@ -93,7 +95,8 @@ CREATE INDEX IF NOT EXISTS poll_agent_endorsements_voter_idx
   ON poll_agent_comment_endorsements (voter_id);
 `;
 
-const POLL_COLUMNS = "id, title, prompt, category, method, method_params";
+const POLL_COLUMNS =
+  "id, title, prompt, category, method, method_params, created_by";
 const OPTION_COLUMNS = "poll_id, option_id, label, summary, keywords";
 const OPTION_ORDER = "(option_id = 'other'), sort_order, option_id";
 const COMMENT_COLUMNS =
@@ -115,6 +118,7 @@ function toOption(row: Record<string, unknown>): PollOption {
 function toPoll(row: Record<string, unknown>, options: PollOption[]): Poll {
   return {
     id: String(row.id),
+    createdBy: row.created_by == null ? null : String(row.created_by),
     title: String(row.title),
     prompt: String(row.prompt),
     ...(row.category ? { category: row.category as Poll["category"] } : {}),
@@ -166,22 +170,7 @@ export class PgPollStore implements PollStore {
       );
       if (rows[0]?.seeded) return;
       for (const [pollIdx, poll] of seedPolls.entries()) {
-        await db.query(
-          `INSERT INTO poll_agent_polls (${POLL_COLUMNS}, sort_order)
-           VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)`,
-          [
-            poll.id,
-            poll.title,
-            poll.prompt,
-            poll.category ?? null,
-            poll.method,
-            poll.methodParams ? JSON.stringify(poll.methodParams) : null,
-            pollIdx,
-          ],
-        );
-        for (const [optIdx, opt] of poll.options.entries()) {
-          await store.insertOption(db, poll.id, opt, optIdx, "seed");
-        }
+        await store.insertPoll(db, { ...poll, createdBy: null }, pollIdx);
         for (const c of SEEDED_COMMENTS.filter((s) => s.pollId === poll.id)) {
           await db.query(
             `INSERT INTO poll_agent_comments (${COMMENT_COLUMNS})
@@ -228,6 +217,40 @@ export class PgPollStore implements PollStore {
       throw error;
     } finally {
       client.release(broken);
+    }
+  }
+
+  createPoll(poll: Poll): Promise<void> {
+    return this.transaction((db) => this.insertPoll(db, poll, 0));
+  }
+
+  private async insertPoll(
+    db: Queryable,
+    poll: Poll,
+    pollIdx: number,
+  ): Promise<void> {
+    await db.query(
+      `INSERT INTO poll_agent_polls (${POLL_COLUMNS}, sort_order)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)`,
+      [
+        poll.id,
+        poll.title,
+        poll.prompt,
+        poll.category ?? null,
+        poll.method,
+        poll.methodParams ? JSON.stringify(poll.methodParams) : null,
+        poll.createdBy ?? null,
+        pollIdx,
+      ],
+    );
+    for (const [optIdx, opt] of poll.options.entries()) {
+      await this.insertOption(
+        db,
+        poll.id,
+        opt,
+        optIdx,
+        poll.createdBy ? "voter" : "seed",
+      );
     }
   }
 
@@ -413,8 +436,8 @@ export class PgPollStore implements PollStore {
     if (!poll) return undefined;
     const c = buildComment(poll, input);
     await this.pool.query(
-      `INSERT INTO poll_agent_comments (${COMMENT_COLUMNS})
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      `INSERT INTO poll_agent_comments (${COMMENT_COLUMNS}, voter_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
       [
         c.id,
         c.pollId,
@@ -424,6 +447,7 @@ export class PgPollStore implements PollStore {
         c.content,
         0,
         c.createdAt,
+        input.voterId ?? null,
       ],
     );
     return c;

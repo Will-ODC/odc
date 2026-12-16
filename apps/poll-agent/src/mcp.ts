@@ -134,6 +134,7 @@ function toolResult(
 export async function handleMcpRequest(
   rawBody: unknown,
   store: PollStore,
+  canAddOption: () => boolean,
 ): Promise<McpHttpResult> {
   const parsed = JsonRpcRequestSchema.safeParse(rawBody);
   if (!parsed.success) {
@@ -246,6 +247,8 @@ export async function handleMcpRequest(
   }
 
   if (toolName === "add_option") {
+    if (!canAddOption())
+      return { statusCode: 401, body: { error: "sign_in_required" } };
     const args = AddOptionArgsSchema.safeParse(rawArgs);
     if (!args.success) {
       return errRpc(

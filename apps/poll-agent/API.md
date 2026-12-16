@@ -3,7 +3,7 @@
 Base URL in local dev: `http://localhost:8081` (proxied from
 `apps/poll-agent-web` at `/api`).
 
-Anonymous voters receive an HttpOnly `poll_voter_id` cookie on session
+In anonymous mode, voters receive an HttpOnly `poll_voter_id` cookie on session
 creation or first endorsement. Token/cost usage is tracked server-side only (`Q-004`).
 
 When a vote is recorded, the session transcript is replaced with a single
@@ -18,13 +18,34 @@ the server uses the in-memory store. Chat sessions are always in memory and end
 on restart. Unexpected server errors return `500 {"error":"Internal server
 error"}` without internal detail.
 
-## Pulse sign-in (ADR-0056, PR 2)
+Both stores keep the creator's voter ID privately as `createdBy`
+(`poll_agent_polls.created_by TEXT NULL` in PostgreSQL). Startup adds the column
+to existing databases. Seeded and legacy polls have no creator (`NULL`).
+There is no HTTP poll-creation endpoint yet.
+
+## Pulse sign-in (ADR-0056)
 
 `POLL_AGENT_AUTH_MODE` accepts `anonymous` (the development and test default)
 or `pulse`. Production requires an explicit mode. Anonymous mode leaves all
-four auth routes unregistered (404). In Pulse mode a valid session takes
-precedence over the anonymous voter cookie. Existing writes still accept
-signed-out visitors until PR 3. Signing in does not transfer anonymous votes.
+four auth routes unregistered (404). Pulse mode ignores `poll_voter_id` and uses
+`pulse:<accountRef>` for session ownership, votes, comment authorship and
+endorsements. Anonymous comments still show “Anonymous” publicly. Legacy votes
+and comments remain in tallies and feeds without transferring to a signed-in
+account.
+
+In Pulse mode, a missing, invalid or expired session returns
+**401** `{ "error": "sign_in_required" }` on these writes:
+
+- `POST /api/polls/:pollId/sessions` and `POST /api/polls/:pollId/options`
+- `POST /api/sessions/:sessionId/messages`, `/select`, `/confirm` and `/ballot`
+- `POST /api/polls/:pollId/comments` and `POST /api/polls/:pollId/comments/:commentId/endorse`
+- `POST /api/mcp` when calling `add_option`
+
+A signed-in caller accessing another voter's session receives 403. Poll lists,
+results, cards, comments, MCP read tools and `POST /api/embed/token` remain
+public. Signed-out reads issue no cookies, return an empty list of endorsed
+comment IDs and report `ballot: null` from `GET /api/polls/:pollId/my-vote`.
+The embed endpoint still manages its independent cookie.
 
 Pulse mode requires all five settings at startup:
 
@@ -175,7 +196,7 @@ and `Content-Security-Policy: default-src 'none'; sandbox`.
 ### `POST /api/polls/:pollId/sessions`
 
 Starts a new conversational poll session with a static opening prompt (0 LLM
-tokens). Assigns `poll_voter_id` if no voter is present (only when `pollId` exists).
+tokens). Only anonymous mode assigns `poll_voter_id` when the voter is new and the poll exists.
 
 - **201 Created:** `{ "session": { ... } }`
 - **404 Not Found:** Unknown `pollId`.
@@ -276,7 +297,7 @@ threats) before storing, treating comment text strictly as untrusted data.
 
 ### `POST /api/polls/:pollId/comments/:commentId/endorse`
 
-Toggles a voter's upvote/endorsement on a comment (one per voter cookie).
+Toggles a voter's upvote/endorsement on a comment (one per voter).
 
 - **200 OK:** `{ "comment": { ... }, "endorsed": boolean }`
 - **404 Not Found:** Unknown `pollId` or `commentId`.
@@ -292,4 +313,5 @@ schemas, and returns operational failures as MCP tool results with `isError: tru
 
 - **200 OK:** JSON-RPC 2.0 response (`result` or `error`).
 - **202 Accepted:** Notification acknowledged (e.g. `notifications/initialized`).
+- **401 Unauthorized:** In Pulse mode, signed-out `add_option` calls receive HTTP `{ "error": "sign_in_required" }` outside the JSON-RPC envelope.
 - **403 Forbidden:** Untrusted `Origin` header.

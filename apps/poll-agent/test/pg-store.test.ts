@@ -96,9 +96,18 @@ class FakePool implements PgPoolLike {
       return [{ seeded: this.polls.length > 0 }];
     }
     if (sql.startsWith("INSERT INTO poll_agent_polls")) {
+      assert.match(
+        sql,
+        /method_params, created_by, sort_order\) VALUES .*\$7, \$8\)/,
+      );
       const row = { id: a, title: b, prompt: c, category: d, method: e };
       const params = f === null ? null : JSON.parse(String(f));
-      this.polls.push({ ...row, method_params: params, sort_order: g });
+      this.polls.push({
+        ...row,
+        method_params: params,
+        created_by: g,
+        sort_order: h,
+      });
       return [];
     }
     if (sql.startsWith("INSERT INTO poll_agent_options")) {
@@ -117,6 +126,8 @@ class FakePool implements PgPoolLike {
       return [];
     }
     if (sql.startsWith("INSERT INTO poll_agent_comments")) {
+      if (v.length === 9)
+        assert.match(sql, /created_at, voter_id\) VALUES .*\$9\)/);
       const row = { id: a, poll_id: b, option_id: c, author_label: d };
       this.comments.push({
         ...row,
@@ -124,6 +135,7 @@ class FakePool implements PgPoolLike {
         content: f,
         endorsements: g,
         created_at: new Date(String(h)),
+        voter_id: v[8] ?? null,
       });
       return [];
     }
@@ -203,6 +215,20 @@ for (const [name, openStore] of [
   ["PgPollStore", () => PgPollStore.open(new FakePool())],
 ] as const) {
   describe(`${name} sessions`, () => {
+    it("keeps seeded polls unowned and persists the creator of a new poll", async () => {
+      const store = await openStore();
+      const seed = (await store.getPoll("park-upgrade"))!;
+      assert.equal(seed.createdBy, null);
+      const created = { ...seed, id: "new-park", createdBy: "pulse:creator" };
+      await store.createPoll(created);
+      assert.deepEqual(await store.getPoll(created.id), created);
+      assert.deepEqual(
+        (await store.listPolls()).find((p) => p.id === created.id),
+        created,
+      );
+      assert.deepEqual(await store.listComments(created.id), []);
+    });
+
     it("creates a live session and records votes on the same object", async () => {
       const store = await openStore();
       const pollId = "meeting-format";
@@ -264,6 +290,11 @@ describe("PgPollStore", () => {
     const pool = new FakePool();
     await PgPollStore.open(pool);
     assert.equal(pool.schemaRuns, 1);
+    assert.match(
+      pool.log[2]!,
+      /ALTER TABLE poll_agent_polls ADD COLUMN IF NOT EXISTS created_by TEXT;/,
+    );
+    assert.ok(pool.polls.every((row) => row.created_by === null));
     assert.equal(pool.polls.length, 6);
     assert.ok(pool.comments.length > 0);
     assert.equal(pool.log[0], "BEGIN");
@@ -442,6 +473,22 @@ describe("PgPollStore", () => {
     assert.equal(pool.log.at(-1), "END");
   });
 
+  it("stores Pulse comment authors privately", async () => {
+    const pool = new FakePool();
+    const store = await PgPollStore.open(pool);
+    const comment = await store.addComment("park-upgrade", {
+      content: "More benches",
+      anonymous: true,
+      voterId: "pulse:author",
+    });
+    assert.equal(pool.comments.at(-1)?.voter_id, "pulse:author");
+    assert.doesNotMatch(JSON.stringify(comment), /pulse:author/);
+    assert.doesNotMatch(
+      JSON.stringify(await store.listComments("park-upgrade")),
+      /pulse:author/,
+    );
+  });
+
   it("serves the HTTP API and maps storage failures to 500, not 400", async () => {
     const pool = new FakePool();
     const app = buildServer({ store: await PgPollStore.open(pool) });
@@ -489,11 +536,25 @@ it(
       await pool.query(`CREATE SCHEMA ${schema}`);
       const store = await PgPollStore.open(pool);
       assert.equal((await store.listPolls()).length, 6);
+      // Simulate the schema from before ADR-0056, with existing rows.
+      await pool.query("ALTER TABLE poll_agent_polls DROP COLUMN created_by");
+      const upgraded = await PgPollStore.open(pool);
+      const seed = (await upgraded.getPoll("park-upgrade"))!;
+      assert.equal(seed.createdBy, null);
+      await upgraded.createPoll({
+        ...seed,
+        id: "created",
+        createdBy: "pulse:creator",
+      });
       const session = await store.createSession("park-upgrade", "v1");
       assert.ok(session);
       await store.recordVote(session.id, "playground");
       await store.recordVote(session.id, "lighting");
       const reopened = await PgPollStore.open(pool);
+      assert.equal(
+        (await reopened.getPoll("created"))?.createdBy,
+        "pulse:creator",
+      );
       assert.equal((await reopened.getResults("park-upgrade"))?.totalVotes, 1);
       assert.deepEqual(await reopened.getVoterBallot("park-upgrade", "v1"), [
         { optionId: "lighting", value: 1 },

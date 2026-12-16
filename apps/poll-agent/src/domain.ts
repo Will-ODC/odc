@@ -26,6 +26,7 @@ export interface PollOption {
 export type PollCategory = "community" | "site" | "governance";
 
 export interface Poll {
+  createdBy?: string | null;
   id: string;
   title: string;
   prompt: string;
@@ -614,6 +615,7 @@ export function directVotePairs(
 }
 
 export interface NewCommentInput {
+  voterId?: string;
   content: string;
   optionId?: string | null;
   anonymous: boolean;
@@ -647,18 +649,12 @@ export class InMemoryPollStore implements PollStore {
   // Map<pollId, Map<voterId, VotePair[]>> — one ADR-0021 ballot per voter per poll.
   private readonly votes = new Map<string, Map<string, VotePair[]>>();
   private readonly comments = new Map<string, PollComment[]>();
+  private readonly commentAuthors = new Map<string, string>();
   private readonly commentEndorsers = new Map<string, Set<string>>();
 
   constructor(initialPolls: Poll[] = SEEDED_POLLS) {
     for (const poll of initialPolls) {
-      this.polls.set(poll.id, {
-        ...poll,
-        options: poll.options.map((opt) => ({
-          ...opt,
-          keywords: [...opt.keywords],
-        })),
-      });
-      this.votes.set(poll.id, new Map());
+      this.createPoll({ ...poll, createdBy: null });
       this.comments.set(
         poll.id,
         SEEDED_COMMENTS.filter((c) => c.pollId === poll.id).map((c) => ({
@@ -666,6 +662,15 @@ export class InMemoryPollStore implements PollStore {
         })),
       );
     }
+  }
+
+  createPoll(poll: Poll): void {
+    if (this.polls.has(poll.id))
+      throw new PollValidationError("Poll already exists");
+    this.polls.set(
+      poll.id,
+      structuredClone({ ...poll, createdBy: poll.createdBy ?? null }),
+    );
   }
 
   private ballots(pollId: string): VotePair[][] {
@@ -753,6 +758,7 @@ export class InMemoryPollStore implements PollStore {
     if (!poll) return undefined;
     const comment = buildComment(poll, input);
     const list = this.comments.get(poll.id) ?? [];
+    if (input.voterId) this.commentAuthors.set(comment.id, input.voterId);
     list.push(comment);
     this.comments.set(poll.id, list);
     return { ...comment };
