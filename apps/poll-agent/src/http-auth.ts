@@ -27,6 +27,8 @@ export function parseCookies(
 export interface CallerIdentityResolver {
   /** Read the current voter without creating an identity. */
   readVoterId(req: FastifyRequest): string | undefined;
+  /** Identity eligible for gated writes, without assigning a cookie. */
+  requireVoterId(req: FastifyRequest): string | undefined;
   /** Resolve a voter for a route that may assign a new identity. */
   getOrAssignVoterId(req: FastifyRequest, reply: FastifyReply): string;
 }
@@ -41,11 +43,14 @@ export function createCookieCallerIdentityResolver(
         return headerVoter.trim();
       }
     }
-    return parseCookies(req.headers.cookie)[VOTER_COOKIE];
+    // An unsigned legacy cookie must never select a Pulse account.
+    const voter = parseCookies(req.headers.cookie)[VOTER_COOKIE];
+    return voter?.startsWith("pulse:") ? undefined : voter;
   }
 
   return {
     readVoterId,
+    requireVoterId: readVoterId,
     getOrAssignVoterId(req, reply) {
       const existing = readVoterId(req);
       if (existing) return existing;

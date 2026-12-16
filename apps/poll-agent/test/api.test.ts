@@ -168,6 +168,9 @@ describe("Poll Agent HTTP API", () => {
           const caller = req.headers["x-test-caller"];
           return typeof caller === "string" ? caller : undefined;
         },
+        requireVoterId(req) {
+          return this.readVoterId(req);
+        },
         getOrAssignVoterId(req) {
           return this.readVoterId(req) ?? "assigned-caller";
         },

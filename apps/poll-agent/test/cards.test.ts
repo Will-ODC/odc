@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import { z } from "zod";
 import { CARD_COPY } from "../src/cards.js";
 import { InMemoryPollStore, SEEDED_POLLS } from "../src/domain.js";
@@ -51,25 +51,21 @@ describe("Poll cards HTTP API", () => {
     ]),
     embed: null,
   });
-  let address: string;
-
-  before(async () => {
-    address = await app.listen({ host: "127.0.0.1", port: 0 });
-  });
   after(() => app.close());
 
   function fetchCards(pollId: string, voterId = "") {
-    return fetch(`${address}/api/polls/${pollId}/cards`, {
+    return app.inject({
+      url: `/api/polls/${pollId}/cards`,
       headers: voterId ? { cookie: `poll_voter_id=${voterId}` } : {},
     });
   }
 
   async function readCards(pollId: string, voterId?: string) {
     const res = await fetchCards(pollId, voterId);
-    assert.equal(res.status, 200);
-    assert.equal(res.headers.get("cache-control"), "no-store");
-    assert.equal(res.headers.get("set-cookie"), null);
-    return CardsSchema.parse(await res.json());
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.headers["cache-control"], "no-store");
+    assert.equal(res.headers["set-cookie"], undefined);
+    return CardsSchema.parse(res.json());
   }
 
   it("returns relevant articles and references where available for seeded polls", async () => {
@@ -124,9 +120,9 @@ describe("Poll cards HTTP API", () => {
 
   it("returns 404 for an unknown poll", async () => {
     const res = await fetchCards("missing");
-    assert.equal(res.status, 404);
-    assert.equal(res.headers.get("cache-control"), "no-store");
-    assert.deepEqual(await res.json(), { error: "Poll not found" });
+    assert.equal(res.statusCode, 404);
+    assert.equal(res.headers["cache-control"], "no-store");
+    assert.deepEqual(res.json(), { error: "Poll not found" });
   });
 
   it("keeps copy stable on repeat calls and can vary it by voter", async () => {
@@ -136,6 +132,8 @@ describe("Poll cards HTTP API", () => {
     assert.notDeepEqual((await readCards(pollId, "voter-2")).copy, copy);
     const anonymous = await readCards(pollId);
     assert.deepEqual((await readCards(pollId)).copy, anonymous.copy);
+    const forged = await readCards(pollId, "pulse%3A" + "a".repeat(43));
+    assert.deepEqual(forged.copy, anonymous.copy);
   });
 
   it("shares a welcome across polls while selecting other copy per poll", async () => {
