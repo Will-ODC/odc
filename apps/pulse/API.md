@@ -5,7 +5,7 @@ section headed **Planned — not served** records an accepted interface before
 implementation, as required by the service-boundary workflow; it says so
 explicitly and is not part of the current server.
 
-Every error is `{ "error": "<slug>", "message": "<one plain sentence>" }`. The
+Except for the compact connect errors documented below, every error is `{ "error": "<slug>", "message": "<one plain sentence>" }`. The
 `message` is safe to show a person as-is. No response explains how anything is
 counted. A body larger than a route accepts is 413 `body_too_large` on every
 route.
@@ -525,6 +525,66 @@ of notice delivery. Delivery failures are logged with safe fault metadata.
 Request bodies of this route are never logged; the log line records only the
 outcome (`password:set`, `password:changed`, `refused:…`), never the password,
 hash, address or account ID.
+
+## Poll Agent sign-in (ADR-0056)
+
+All three routes send `Cache-Control: no-store`, including errors. Connect is
+off unless all three settings are nonblank. When off, both POST routes return
+404 `{ "error": "not_found" }` before reading credentials or parsing the body.
+
+- `PULSE_CONNECT_POLL_AGENT_SECRET` is the bearer secret shared with the Poll
+  Agent server. Rotate it on both servers together.
+- `PULSE_CONNECT_REF_SECRET` is a separate, Pulse-only HMAC key. **Never rotate
+  it without a migration plan.** Changing it changes every Poll Agent account
+  reference and breaks access to existing votes and polls.
+- `POLL_AGENT_CALLBACK_URL` is the exact absolute HTTP(S) callback on Poll
+  Agent, without credentials, query or fragment. Use HTTPS in production.
+  Both servers must configure the same URL. Requests cannot change it.
+
+Use independent random secrets. With all three settings present, startup
+rejects identical secrets and invalid callback URLs. Limits below are fixed
+one-minute windows per API process. Exceeding a limit returns 429
+`too_many_requests` with `Retry-After` in seconds.
+
+### `GET /api/connect/poll-agent`
+
+Public. Returns 200 `{ "enabled": false }` when off. When on, returns 200
+`{ "enabled": true, "cancelUrl": "https://agent.example/" }`. Cancel uses
+only the callback origin plus `/`. This read never issues a code.
+
+### `POST /api/connect/poll-agent`
+
+Only after the person presses Continue. Requires the configured web Origin
+(403 `origin_not_allowed`) and a current Pulse session (401 `signed_out`).
+Pulse web sends the displayed account ID in the optional `X-Pulse-Account`
+header. A mismatch returns 409 `account_changed`. Limit 10 requests per account
+per minute. Send JSON `{ "state": "..." }` with 1–128 base64url characters
+(letters, digits, hyphen or underscore), otherwise 400 `bad_request`.
+
+Returns 200 `{ "url": "https://agent.example/api/auth/pulse/callback?code=…&state=…" }`
+with the configured callback and unchanged state. The code is 32 random bytes
+encoded as unpadded base64url. Pulse stores only SHA-256 hashes of the code
+and state, bound to Poll Agent, the account and its session generation.
+Codes expire after 60 seconds. Issuance purges expired rows.
+
+### `POST /api/connect/redeem`
+
+Server to server. No browser Origin or session required. Send
+`Authorization: Bearer <PULSE_CONNECT_POLL_AGENT_SECRET>` and JSON
+`{ "code": "...", "state": "..." }`. Missing or wrong credentials return
+401 `{ "error": "unauthorized" }` before reading the code. Failed checks
+allow 20 per client address per minute. Authenticated requests share one
+global ceiling of 10,000 per minute across all addresses.
+
+Pulse atomically consumes a matching unexpired code and checks the current
+session generation. Unknown, expired, spent, revoked, wrong-app and
+wrong-state codes all return 400 `{ "error": "invalid_code" }`. A wrong
+state leaves the code unspent.
+
+Success returns only 200 `{ "accountRef": "..." }`. This stable pseudonym is
+the unpadded base64url HMAC-SHA256 under `PULSE_CONNECT_REF_SECRET` of
+`odc-connect:v1:poll-agent:` followed by the Pulse voter ID. Keep codes,
+bearer secrets and account references out of logs.
 
 ## Member profiles
 

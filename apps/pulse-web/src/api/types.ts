@@ -262,7 +262,12 @@ export interface ProfileRequest {
   visible: boolean;
 }
 
+export type PollAgentInfo =
+  { enabled: false } | { enabled: true; cancelUrl: string };
+
 export interface PulseApi {
+  pollAgentInfo(): Promise<PollAgentInfo>;
+  connectPollAgent(state: string, accountId: string): Promise<string>;
   profile(publicId: string): Promise<PublicMemberProfile>;
   /** With `ownerAccountId`, the server refuses (409 account_changed) if another account is signed in. */
   myProfile(ownerAccountId?: string): Promise<MemberProfile | null>;

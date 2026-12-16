@@ -1,3 +1,5 @@
+import { InMemoryConnectStore } from "./connect/store.js";
+import { connectConfig, type ConnectConfig } from "./connect/config.js";
 import { InMemoryContributionsStore } from "./contributions/memory-store.js";
 import { logFault, textFaultLogger } from "./logging.js";
 import { randomBytes } from "node:crypto";
@@ -242,6 +244,7 @@ export interface DevConfig {
   databaseUrl?: string;
   /** `PULSE_OWNER_EMAIL`, normalised: who may grant unlimited posting. */
   ownerEmail?: string;
+  connect?: ConnectConfig;
   passwordSignIn?: boolean;
 }
 
@@ -270,6 +273,7 @@ export function devConfig(env: NodeJS.ProcessEnv): DevConfig {
   const url = databaseUrl(env);
   // Optional here as when served; a malformed one is refused the same way.
   const owner = ownerEmail(env);
+  const connect = connectConfig(env);
   // Checked as when served: the creation routes compare `Origin` with it
   // exactly, so a trailing slash would refuse every post.
   const webOrigin = env.PULSE_WEB_ORIGIN ?? "http://localhost:5173";
@@ -286,6 +290,7 @@ export function devConfig(env: NodeJS.ProcessEnv): DevConfig {
     webOrigin,
     ...(url === undefined ? {} : { databaseUrl: url }),
     ...(owner === undefined ? {} : { ownerEmail: owner }),
+    ...(connect && { connect }),
     ...(env.PULSE_PASSWORD_SIGN_IN === "on" && { passwordSignIn: true }),
   };
 }
@@ -400,6 +405,9 @@ export async function buildDevServer(
           ? new InMemoryPasswordThrottleStore(config.secret)
           : undefined;
     const app = await createServer({
+      ...(config.connect && {
+        connect: { ...config.connect, store: storage.connectCodes },
+      }),
       claims,
       ...creationOptions,
       ...(passwordThrottle && {
@@ -451,6 +459,7 @@ function inMemory(creation: { ownerEmail?: string }) {
   });
   return {
     kind: "memory" as const,
+    connectCodes: new InMemoryConnectStore(),
     voters,
     votes,
     suggestions: new InMemorySuggestionStore(),

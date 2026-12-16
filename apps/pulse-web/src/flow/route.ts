@@ -13,6 +13,7 @@
  * nobody had clicked anything.
  */
 export type Route =
+  | { kind: "connect"; state: string }
   | { kind: "about" }
   | { kind: "myVotes" }
   | { kind: "progress" }
@@ -57,6 +58,7 @@ type Destination = Extract<
   Route,
   {
     kind:
+      | "connect"
       | "conversation"
       | "newPoll"
       | "newContribution"
@@ -75,6 +77,15 @@ type Destination = Extract<
  * and browsed, where to start is a server answer, not a constant.
  */
 export const FIRST_POLL_ID = "ads-free";
+
+const CONNECT_PATH = "/connect/poll-agent";
+export function validConnectState(state: unknown): state is string {
+  return typeof state === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(state);
+}
+function connectState(params: URLSearchParams) {
+  const values = params.getAll("state");
+  return values.length === 1 && validConnectState(values[0]) ? values[0] : "";
+}
 
 const SIGN_IN_PATH = "/sign-in";
 const CHAT_PREVIEW_PATH = "/preview/chat";
@@ -103,6 +114,8 @@ export function routeFrom(href: string): Route {
    */
   const path = url.pathname.replace(/\/+$/, "").toLowerCase() || "/";
 
+  if (path === CONNECT_PATH)
+    return { kind: "connect", state: connectState(url.searchParams) };
   if (path === SIGN_IN_PATH) {
     const token = url.searchParams.get("token");
     // An empty `?token=` is not a token. Treating it as one would send an
@@ -178,6 +191,8 @@ export function routeFrom(href: string): Route {
 /** The URL a route should show. The inverse of `routeFrom` for every route. */
 export function pathOf(route: Route): string {
   switch (route.kind) {
+    case "connect":
+      return CONNECT_PATH + "?state=" + encodeURIComponent(route.state);
     case "newContribution":
       return "/contributions/new";
     case "contribution":
@@ -232,6 +247,10 @@ export function choosePassword(destination?: Destination): ChoosePasswordRoute {
 
 function destinationFrom(params: URLSearchParams): Destination | undefined {
   switch (params.get("next")) {
+    case "connect": {
+      const state = connectState(params);
+      return state ? { kind: "connect", state } : undefined;
+    }
     case "new":
       return { kind: "newPoll" };
     case "contribution-new":
@@ -251,6 +270,8 @@ function destinationFrom(params: URLSearchParams): Destination | undefined {
 
 function destinationParams(to?: Destination): URLSearchParams {
   switch (to?.kind) {
+    case "connect":
+      return new URLSearchParams({ next: "connect", state: to.state });
     case "newPoll":
       return new URLSearchParams({ next: "new" });
     case "newContribution":

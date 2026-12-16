@@ -1,4 +1,9 @@
-import { pathOf, routeFrom, type ReturnTo } from "./route.js";
+import {
+  pathOf,
+  routeFrom,
+  validConnectState,
+  type ReturnTo,
+} from "./route.js";
 
 /**
  * Where to come back to after signing in (#353): a question, or the posting
@@ -13,7 +18,7 @@ import { pathOf, routeFrom, type ReturnTo } from "./route.js";
  * mean anything here, since the session cookie lands in that browser.
  *
  * `localStorage`, not `sessionStorage`: the emailed link opens a new tab, which
- * starts with an empty session store. What is kept is a public poll id (or
+ * starts with an empty session store. What is kept is an opaque connect state, a public poll id (or
  * "the form") and a time, nothing about the person. It is forgotten once read, and ignored after
  * an hour - a sign-in link lasts 15 minutes, so anything older belongs to a
  * sign-in that did not happen.
@@ -53,7 +58,12 @@ export function rememberReturn(
 ): void {
   if (!store) return;
   try {
-    if (to?.kind === "account" || to?.kind === "choosePassword") {
+    if (to?.kind === "connect" && validConnectState(to.state)) {
+      store.setItem(
+        KEY,
+        JSON.stringify({ kind: "connect", state: to.state, at: now }),
+      );
+    } else if (to?.kind === "account" || to?.kind === "choosePassword") {
       const path = pathOf(to);
       if (path.length <= MAX_ID_LENGTH * 12) {
         store.setItem(KEY, JSON.stringify({ passwordReturn: path, at: now }));
@@ -97,6 +107,10 @@ export function takeReturn(
     const { at } = kept;
     if (typeof at !== "number" || now - at > RETURN_LIFETIME_MS || at > now)
       return null;
+    if ("kind" in kept && kept.kind === "connect")
+      return "state" in kept && validConnectState(kept.state)
+        ? { kind: "connect", state: kept.state }
+        : null;
     if (
       "passwordReturn" in kept &&
       typeof kept.passwordReturn === "string" &&
