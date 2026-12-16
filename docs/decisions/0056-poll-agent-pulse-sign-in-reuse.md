@@ -6,7 +6,7 @@
   decision `Q-045`, 2026-12-14; planned step, no ticket)
 - **Builds on:** ADR-0042 (import boundaries), ADR-0051 (Pulse OAuth `state`
   and `returnTo` pattern), ADR-0052 (Pulse password sign-in and session
-  model)
+  model), ADR-0020 (Pulse storage, the injected clock)
 
 ## Context
 
@@ -26,7 +26,7 @@ What exists today:
   cookie. No poll-creation route exists yet (`Q-047` plans one).
 - **Pulse** signs people in by emailed link, and by password once
   `PULSE_PASSWORD_SIGN_IN` is set (ADR-0052). Google is accepted but not built
-  (ADR-0051 step 3). Its session is `__Host-pulse_session`, 30 days, with a
+  (ADR-0051 step 4, the Google start and callback). Its session is `__Host-pulse_session`, 30 days, with a
   revocable generation. Every browser write is checked against
   `PULSE_WEB_ORIGIN` (`apps/pulse/API.md`, "Request origin"). The latest
   migration is `023`.
@@ -73,7 +73,13 @@ Options considered:
      `PULSE_WEB_ORIGIN`, needs a current session, rate-limited per account,
      body `{ state }`). It mints the code (section 2) and answers
      `{ url: POLL_AGENT_CALLBACK_URL + "?code=…&state=…" }`.
-   - Cancel goes to `POLL_AGENT_CALLBACK_URL?error=cancelled&state=…`.
+   - Cancel needs no hardcoded address in pulse-web. The screen first calls
+     `GET /api/connect/poll-agent`, which answers `{ enabled, cancelUrl }`.
+     `cancelUrl` is the origin of `POLL_AGENT_CALLBACK_URL` with path `/`,
+     read from Pulse server config. It carries no code, `state` or secret.
+     When `enabled` is false the screen shows a plain "not available" state.
+     Cancel is a plain link to `cancelUrl`; the connect cookie expires on its
+     own.
 3. **Callback (Poll Agent).** `GET /api/auth/pulse/callback?code&state` is a
    cross-site top-level GET. The server:
    - checks the connect cookie's signature and `exp`;
@@ -98,7 +104,9 @@ Options considered:
   - `code_hash bytea PRIMARY KEY`
   - `app text NOT NULL`
   - `voter_id` referencing the Pulse voter
-  - `session_generation integer NOT NULL`
+  - `state_hash bytea NOT NULL` (`sha256(state)`)
+  - `session_generation bigint NOT NULL` (the same type as
+    `voter.session_generation`, migration `003`)
   - `created_at timestamptz(3) NOT NULL`
   - `expires_at timestamptz(3) NOT NULL`
 
@@ -106,7 +114,12 @@ Options considered:
   allows.
 
 - **Redemption.** One atomic statement,
-  `DELETE … WHERE code_hash = $1 AND app = $2 AND expires_at > now() RETURNING voter_id, session_generation`.
+  `DELETE … WHERE code_hash = $1 AND app = $2 AND state_hash = $3 AND expires_at > $4 RETURNING voter_id, session_generation`.
+  `$3` is `sha256(state)` from the redeem body, so a code is useless without
+  the `state` it was minted for. `$4` is `deps.now()` from the app's injected
+  clock, never the database's `now()`, as in
+  `apps/pulse/src/identity/pg-store.ts` (ADR-0020). Minting stamps
+  `created_at` and `expires_at` from the same clock.
   The code is then refused when the voter's current session generation
   differs from the stored one, so a sign-out everywhere between minting and
   redemption wins. Expired rows are purged when a code is minted.
@@ -122,14 +135,20 @@ Options considered:
 
 - **Request.** `POST /api/connect/redeem` with
   `Authorization: Bearer <PULSE_CONNECT_POLL_AGENT_SECRET>` and body
-  `{ code }`. The route is exempt from the browser Origin check because no
+  `{ code, state }`. The route is exempt from the browser Origin check because no
   browser calls it.
 - **Secret comparison.** Pulse compares
   `sha256(presented)` with `sha256(configured)` using `timingSafeEqual`, so
   the comparison is equal-length and constant-time. A wrong or missing secret
   answers 401 before the code is touched.
-- **Rate limit.** Per remote address, so an attacker cannot use the endpoint
-  to guess codes.
+- **Rate limits.** Two, so that Poll Agent's own traffic is never throttled:
+  - Failed secret checks (401) are counted per remote address, so nobody can
+    guess the secret.
+  - Requests that pass the secret check are not put in a per-address bucket,
+    because every Poll Agent sign-in comes from the same server address.
+    Code guessing is already hopeless at 256 bits; a single global ceiling
+    sized well above all Poll Agent sign-in traffic guards only against a
+    runaway caller.
 - **Response.** `200 { accountRef }` with `Cache-Control: no-store`. Every
   unknown, expired, used or revoked code gets one indistinguishable answer,
   `400 invalid_code`.
@@ -171,9 +190,20 @@ Options considered:
   - The test-only `x-voter-id` header (`allowHeaderVoterId`) is unchanged.
 - **Mode.** `POLL_AGENT_AUTH_MODE` is `pulse` or `anonymous`.
   - Local development and tests default to `anonymous`.
-  - With `NODE_ENV=production`, the server refuses to start in `pulse` mode
-    without its Pulse settings, and runs `anonymous` only when that is set
-    explicitly. Production never falls back silently.
+  - With `NODE_ENV=production`, the server runs `anonymous` only when that is
+    set explicitly. Production never falls back silently.
+  - With `NODE_ENV=production` and `POLL_AGENT_AUTH_MODE=pulse`, the server
+    refuses to start unless all of these are set:
+    - `POLL_AGENT_SESSION_SECRET`, which signs the connect and session
+      cookies;
+    - `PULSE_WEB_ORIGIN`, where the start sends the browser;
+    - `PULSE_API_ORIGIN`, which the server calls to redeem;
+    - `PULSE_CONNECT_POLL_AGENT_SECRET`, the bearer secret for redeem;
+    - `POLL_AGENT_CALLBACK_URL`, the exact callback Pulse redirects to, which
+      must equal the value Pulse has configured.
+  - `POLL_AGENT_SESSION_SECRET` has no derived or random fallback in
+    production. It is a separate secret from `POLL_AGENT_COOKIE_SECRET` (the
+    embed session's) and is never derived from it.
 - **`returnTo`.** Accepted only as a same-origin path: it starts with `/`, does
   not start with `//` or `/\`, contains no control characters, and is at most
   512 characters. Anything else becomes `/`.
@@ -203,7 +233,7 @@ Options considered:
 
 ### 6. Google sign-in
 
-Poll Agent never talks to Google. When Pulse ships ADR-0051 step 3, a
+Poll Agent never talks to Google. Once ADR-0051 steps 4 and 5 ship in production, a
 "Continue with Google" button on Pulse's sign-in screen works inside this flow
 with no Poll Agent change. The same holds for password sign-in when it is
 switched on.
