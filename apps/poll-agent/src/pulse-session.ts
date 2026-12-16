@@ -1,11 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
-import {
-  createCookieCallerIdentityResolver,
-  parseCookies,
-  type CallerIdentityResolver,
-} from "./http-auth.js";
+import { parseCookies, type CallerIdentityResolver } from "./http-auth.js";
 
 export const callbackPath = "/api/auth/pulse/callback";
 
@@ -125,7 +121,6 @@ export function createPulseSessionCallerIdentityResolver(
   cookies: PulseCookies,
   allowHeaderVoterId = false,
 ): CallerIdentityResolver {
-  const anonymous = createCookieCallerIdentityResolver(allowHeaderVoterId);
   function readVoterId(req: FastifyRequest) {
     const header = req.headers["x-voter-id"];
     if (allowHeaderVoterId && typeof header === "string" && header.trim())
@@ -136,9 +131,5 @@ export function createPulseSessionCallerIdentityResolver(
   return {
     readVoterId,
     requireVoterId: readVoterId,
-    // Only ungated routes use this compatibility path until PR 3.
-    getOrAssignVoterId(req, reply) {
-      return readVoterId(req) ?? anonymous.getOrAssignVoterId(req, reply);
-    },
   };
 }

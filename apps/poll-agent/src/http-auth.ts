@@ -29,13 +29,16 @@ export interface CallerIdentityResolver {
   readVoterId(req: FastifyRequest): string | undefined;
   /** Identity eligible for gated writes, without assigning a cookie. */
   requireVoterId(req: FastifyRequest): string | undefined;
+}
+
+export interface AnonymousIdentityResolver extends CallerIdentityResolver {
   /** Resolve a voter for a route that may assign a new identity. */
   getOrAssignVoterId(req: FastifyRequest, reply: FastifyReply): string;
 }
 
 export function createCookieCallerIdentityResolver(
   allowHeaderVoterId = false,
-): CallerIdentityResolver {
+): AnonymousIdentityResolver {
   function readVoterId(req: FastifyRequest): string | undefined {
     if (allowHeaderVoterId) {
       const headerVoter = req.headers["x-voter-id"];
