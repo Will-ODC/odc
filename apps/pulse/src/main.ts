@@ -1,3 +1,4 @@
+import { connectConfig, type ConnectConfig } from "./connect/config.js";
 import { logFault, textFaultLogger } from "./logging.js";
 import { pathToFileURL } from "node:url";
 import type { FastifyInstance } from "fastify";
@@ -77,6 +78,7 @@ export interface ServeConfig {
    * make anyone one.
    */
   ownerEmail?: string;
+  connect?: ConnectConfig;
   passwordSignIn?: boolean;
   /**
    * How many private proxy hops in front of the API to trust for the client
@@ -193,6 +195,7 @@ export function serveConfig(env: NodeJS.ProcessEnv = process.env): ServeConfig {
 
   const schema = env.PULSE_DATABASE_SCHEMA?.trim();
   const owner = ownerEmail(env);
+  const connect = connectConfig(env);
   return {
     port: port(env.PULSE_PORT),
     trustedProxyHops: trustedProxyHops(env.PULSE_TRUSTED_PROXY_HOPS),
@@ -204,6 +207,7 @@ export function serveConfig(env: NodeJS.ProcessEnv = process.env): ServeConfig {
     mailer: new ResendMailer(resend as NonNullable<typeof resend>),
     ...(schema === undefined || schema === "" ? {} : { schema }),
     ...(owner === undefined ? {} : { ownerEmail: owner }),
+    ...(connect && { connect }),
     ...(env.PULSE_PASSWORD_SIGN_IN === "on" && { passwordSignIn: true }),
   };
 }
@@ -405,6 +409,9 @@ export async function buildServer(
 
     const { creation, passwordThrottle } = stores;
     const app = await createServer({
+      ...(config.connect && {
+        connect: { ...config.connect, store: stores.connectCodes },
+      }),
       claims,
       ...creationOptions,
       ...(passwordThrottle && {
