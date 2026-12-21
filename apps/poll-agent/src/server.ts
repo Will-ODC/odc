@@ -5,6 +5,13 @@ import Fastify, {
   type FastifyRequest,
 } from "fastify";
 import { z } from "zod";
+import { registerAuthRoutes } from "./auth-routes.js";
+import {
+  createPulseCookies,
+  createPulseSessionCallerIdentityResolver,
+  resolveAuthConfig,
+  type PulseConfig,
+} from "./pulse-session.js";
 import { getPollCards } from "./cards.js";
 import { registerCommentRoutes } from "./comment-routes.js";
 import {
@@ -24,6 +31,7 @@ import {
   resolveAllowedEmbedOrigins,
   signEmbedId,
   verifyEmbedSessionCookie,
+  type AnonymousIdentityResolver,
   type CallerIdentityResolver,
 } from "./http-auth.js";
 import {
@@ -38,6 +46,12 @@ import {
   reviseSessionProposal,
 } from "./session-turn.js";
 import type { PollStore } from "./store.js";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    pulseVoterId?: string;
+  }
+}
 
 type SessionRoute = { Params: { sessionId: string } };
 
@@ -92,18 +106,22 @@ function ballotErrorMessage(err: unknown): string {
 }
 
 export interface ServerDeps {
+  auth?: PulseConfig | null;
+  pulseFetch?: typeof fetch;
+  now?: () => number;
   store?: PollStore;
   llm?: LlmAdapter;
   embed?: EmbedService | null;
   moderation?: ModerationService;
   allowedEmbedOrigins?: string[];
   cookieSecret?: string;
-  callerIdentityResolver?: CallerIdentityResolver;
+  callerIdentityResolver?: AnonymousIdentityResolver;
   /** Test-only header override for the default cookie resolver. */
   allowHeaderVoterId?: boolean;
 }
 
 export function buildServer(deps: ServerDeps = {}): FastifyInstance {
+  const auth = deps.auth === undefined ? resolveAuthConfig() : deps.auth;
   const store = deps.store ?? new InMemoryPollStore();
   const llm = deps.llm ?? createDefaultLlmAdapter();
   const embed =
@@ -112,7 +130,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
   const allowedEmbedOrigins = resolveAllowedEmbedOrigins(
     deps.allowedEmbedOrigins,
   );
-  const callerIdentity =
+  const anonymous =
     deps.callerIdentityResolver ??
     createCookieCallerIdentityResolver(deps.allowHeaderVoterId);
   const cookieSecret =
@@ -125,6 +143,29 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       : randomBytes(32).toString("hex"));
   const inFlightSessions = new Set<string>();
   const app = Fastify({ logger: false });
+  let callerIdentity: CallerIdentityResolver = anonymous;
+  if (auth) {
+    if (auth.secret === cookieSecret)
+      throw new Error("Separate session and embed secrets required");
+    const cookies = createPulseCookies(auth, deps.now);
+    registerAuthRoutes(app, auth, cookies, deps.pulseFetch, deps.now);
+    callerIdentity =
+      deps.callerIdentityResolver ??
+      createPulseSessionCallerIdentityResolver(
+        cookies,
+        deps.allowHeaderVoterId,
+      );
+  }
+
+  // Authenticate before validation, session locking or any store/LLM work.
+  async function gateWrite(req: FastifyRequest, reply: FastifyReply) {
+    if (!auth) return;
+    const voterId = callerIdentity.requireVoterId(req);
+    if (voterId === undefined)
+      return reply.code(401).send({ error: "sign_in_required" });
+    req.pulseVoterId = voterId;
+  }
+
   // Never echo internal (e.g. database) error text to clients; 4xx keep
   // Fastify's default body.
   app.setErrorHandler((err: { statusCode?: number }, _req, reply) => {
@@ -141,25 +182,32 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     ) => Promise<unknown>,
     conflictMessage = "Another message is already in progress",
   ) {
-    app.post<SessionRoute>(path, async (req, reply) => {
-      const { sessionId } = req.params;
-      if (inFlightSessions.has(sessionId)) {
-        return reply.code(409).send({ error: conflictMessage });
-      }
-      inFlightSessions.add(sessionId);
-      try {
-        const session = await store.getSession(sessionId);
-        if (!session) {
-          return reply.code(404).send({ error: "Session not found" });
+    app.post<SessionRoute>(
+      path,
+      { onRequest: gateWrite },
+      async (req, reply) => {
+        const { sessionId } = req.params;
+        if (inFlightSessions.has(sessionId)) {
+          return reply.code(409).send({ error: conflictMessage });
         }
-        if (callerIdentity.readVoterId(req) !== session.voterId) {
-          return reply.code(403).send({ error: "Forbidden" });
+        inFlightSessions.add(sessionId);
+        try {
+          const session = await store.getSession(sessionId);
+          if (!session) {
+            return reply.code(404).send({ error: "Session not found" });
+          }
+          if (
+            (req.pulseVoterId ?? callerIdentity.readVoterId(req)) !==
+            session.voterId
+          ) {
+            return reply.code(403).send({ error: "Forbidden" });
+          }
+          return await handler(session, req, reply);
+        } finally {
+          inFlightSessions.delete(sessionId);
         }
-        return await handler(session, req, reply);
-      } finally {
-        inFlightSessions.delete(sessionId);
-      }
-    });
+      },
+    );
   }
 
   app.get("/api/health", async () => {
@@ -247,6 +295,7 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
 
   app.post<{ Params: { pollId: string } }>(
     "/api/polls/:pollId/options",
+    { onRequest: gateWrite },
     async (req, reply) => {
       if (!(await store.getPoll(req.params.pollId))) {
         return reply.code(404).send({ error: "Poll not found" });
@@ -281,12 +330,14 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
 
   app.post<{ Params: { pollId: string } }>(
     "/api/polls/:pollId/sessions",
+    { onRequest: gateWrite },
     async (req, reply) => {
       // Check poll existence before assigning a voter cookie.
       if (!(await store.getPoll(req.params.pollId))) {
         return reply.code(404).send({ error: "Poll not found" });
       }
-      const voterId = callerIdentity.getOrAssignVoterId(req, reply);
+      const voterId =
+        req.pulseVoterId ?? anonymous.getOrAssignVoterId(req, reply);
       const session = await store.createSession(req.params.pollId, voterId);
       if (!session) {
         return reply.code(404).send({ error: "Poll not found" });
@@ -524,6 +575,8 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     store,
     commentModeration: moderation,
     callerIdentity,
+    anonymous,
+    gateWrite,
     framing: COLLECTIVE_ACTION_FRAMING,
   });
 
@@ -533,7 +586,11 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     if (rawOrigin && !allowedEmbedOrigins.has(rawOrigin)) {
       return reply.code(403).send({ error: "Origin not allowed for MCP" });
     }
-    const outcome = await handleMcpRequest(req.body, store);
+    const outcome = await handleMcpRequest(
+      req.body,
+      store,
+      () => !auth || callerIdentity.requireVoterId(req) !== undefined,
+    );
     if (outcome.body === undefined) {
       return reply.code(outcome.statusCode).send();
     }

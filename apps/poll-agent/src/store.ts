@@ -17,6 +17,7 @@ import type { VotePair } from "./voting-methods.js";
 export type Awaitable<T> = T | Promise<T>;
 
 export interface PollStore {
+  createPoll(poll: Poll): Awaitable<void>;
   listPolls(): Awaitable<Poll[]>;
   getPoll(pollId: string): Awaitable<Poll | undefined>;
   addOption(

@@ -1,5 +1,6 @@
 import pg from "pg";
 import { PgPollStore } from "./pg-store.js";
+import { resolveAuthConfig } from "./pulse-session.js";
 import { buildServer } from "./server.js";
 import type { PollStore } from "./store.js";
 
@@ -9,6 +10,7 @@ function parsePort(raw: string | undefined, fallback: number): number {
   return parsed >= 1 && parsed <= 65535 ? parsed : fallback;
 }
 
+const auth = resolveAuthConfig();
 const port = parsePort(process.env.POLL_AGENT_PORT, 8081);
 const host = process.env.POLL_AGENT_HOST?.trim() || "127.0.0.1";
 
@@ -24,7 +26,7 @@ if (databaseUrl) {
   store = await PgPollStore.open(pool);
 }
 
-const app = buildServer(store ? { store } : {});
+const app = buildServer({ auth, ...(store ? { store } : {}) });
 await app.listen({ port, host });
 
 let closing = false;

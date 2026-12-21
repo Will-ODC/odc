@@ -1,6 +1,6 @@
 ---
 name: lead
-description: Start or run a lead session in the ODC monorepo — either as the orchestrator that splits the operator's direction into one lead per feature, or as a lead that owns one feature and runs its own implementers. Use when the user invokes /lead, asks to start leads, or a brief says this session is a lead.
+description: Start or run a lead session in the ODC monorepo — either as the orchestrator that splits the operator's direction into one lead per feature, or as the primary author of one independent feature. Use when the user invokes /lead, asks to start leads, or a brief says this session is a lead.
 user-invocable: true
 ---
 
