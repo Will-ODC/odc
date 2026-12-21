@@ -49,7 +49,8 @@ in #757. Core work continues alongside Pulse.
   a public vote on an open poll. Dev example is `?poll=public-vote-demo`.
 - **Parallel work.** #536 (Conversation) and #537 (VoteCard) have a separate
   owner. #500 shipped in #763. Check open branches before numbering a
-  migration. Poll Agent connect PR #922 proposes 024 (ADR-0056, Q-045).
+  migration. Poll Agent connect (#922, `a8230bee`) landed migration 024,
+  connect endpoints, and `/connect/poll-agent` (ADR-0056, Q-045).
 - **Pictures.** The shared field, uploads and management for polls and
   contributions, thumbnails and excerpts (#427) are built. ADR-0049 covers
   one picture per main-page item, including future topics (#541, reuse #700).
@@ -124,8 +125,10 @@ web using Deploy Latest Commit without removal. Neither PR adds a migration.
   and legal position. #425 is on hold.
 - **When revisiting sign-in or voting**, check #820 panel spacing,
   stale “Signed in” announcements and reset during removal, #791 results
-  icon alignment and phone target, #752 retry focus and #749 account-change
-  padding. ADR-0051 wording needs tie-break and amendment references.
+  icon alignment and phone target, #752 retry focus, #749 account-change
+  padding, and #922 UI nits (align `/connect/poll-agent` heading and
+  empty-state message; pre-existing `.btn--quiet` height below `--touch`).
+  ADR-0051 wording needs tie-break and amendment references.
 - **When revisiting pictures**, check #717 background focus and EXIF,
   #720 reselection after 401, error styling and iOS file input, #728
   malformed image errors, organizer wording, route-specific messages,

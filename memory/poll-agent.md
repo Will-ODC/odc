@@ -29,14 +29,16 @@ boundaries, and memory updates) still applies in full.
 
 ## Branch & PR Status
 
-Snapshot against master `22b14bd1`. Check live heads before resuming.
+Snapshot against master `a8230bee`. Check live heads before resuming.
 History is in `git log -- apps/poll-agent apps/poll-agent-web`. For the
 earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
 
 - **Sign-in.** ADR-0056 (#918, Q-045) uses a one-time-code exchange over
   HTTP. #919 added signed connect and session cookies, auth routes and
   strict production validation of `POLL_AGENT_AUTH_MODE`. #920 records
-  nullable `created_by` in both stores. In `pulse` mode all eight HTTP
+  nullable `created_by` in both stores. #922 (`a8230bee`, Q-045 PR 1) landed
+  the Pulse connect endpoints, migration `024_connect_codes.sql`, and
+  `/connect/poll-agent` screen. In `pulse` mode all eight HTTP
   writes and MCP `add_option` require a voter. Reads and `/api/embed/token`
   stay public. Keep embed identity separate from caller authentication.
 - **Storage.** Async `PollStore` supports memory and PostgreSQL (#886/#888).
@@ -64,9 +66,9 @@ earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
   - A real PostgreSQL smoke run against the Docker Compose database is still owed. Set `POLL_AGENT_TEST_DATABASE_URL` to run the live tests.
   - Verify 48 px cropped top-bar Tab focus in the live demo.
   - Minor doc nits in `apps/poll-agent/API.md`: note 502 `Set-Cookie` behavior on `POST /api/embed/token` and the 503 moderation-unavailable response on `POST /api/polls/:pollId/comments` (pre-existing).
-  - PR `#917` (`a251d328`, Refactor Plan Wave 1 Web PR 2 `useEmbedToken.ts`, 115 web tests) is 6/6 CI green and code-APPROVED by fresh Claude Opus `odc-reviewer`; awaits real-browser `odc-ui-reviewer` before merge.
-  - Remaining web refactor waves (`PR 4` `parseVoteProposal.ts`, `PR 6` `ballotEditor.ts`, `PR 8` `path-cards.css`) are queued behind PR `#917` merging.
-  - `Q-045` remaining work per ADR-0056: open PR #922 (PR 1, Pulse connect endpoints + migration 024 + pulse-web `/connect/poll-agent` screen) and PR 4 (Poll Agent web sign-in UI). Both need browser `odc-ui-reviewer`.
+  - PR `#917` (`5efa289c`, Refactor Plan Wave 1 Web PR 2 `useEmbedToken.ts`) merged after fresh Claude Opus delta review and real-browser UI review (noted pre-existing sticky comment composer overlap at 1440×900 when partially scrolled).
+  - Remaining web refactor waves (`PR 4` `parseVoteProposal.ts`, `PR 6` `ballotEditor.ts`, `PR 8` `path-cards.css`) are now unblocked.
+  - `Q-045` remaining work per ADR-0056: PR `#922` (`a8230bee`, PR 1 Pulse connect + migration 024 + `/connect/poll-agent`) merged; only PR 4 (Poll Agent web sign-in UI, needs browser `odc-ui-reviewer`) remains.
   - `~/.poll-agent.env` is saved locally and auto-loaded by `dev-stack.sh` for live LL-Lamb runs.
   - Observed upstream LL-Lamb iframe conflict when stale cookies exist: `Token exchange failed: Your sign-in changed before the request finished`.
 - **Operator decisions** are in [the question log](poll-agent-questions.md).
