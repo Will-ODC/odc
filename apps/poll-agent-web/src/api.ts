@@ -381,7 +381,12 @@ async function creationPost<T>(url: string, body: object): Promise<T> {
       body: JSON.stringify(body),
     });
   } catch {
-    throw Object.assign(new Error("network_error"), { status: 0 });
+    throw Object.assign(
+      new Error(
+        "Could not reach the poll server. Check your connection and try again.",
+      ),
+      { status: 0 },
+    );
   }
   const data = (await res.json().catch(() => ({}))) as {
     error?: string;

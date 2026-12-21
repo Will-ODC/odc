@@ -150,7 +150,21 @@ describe("PollPreview", () => {
       (screen.getByLabelText("Shade trees") as HTMLInputElement).checked,
     ).toBe(false);
 
-    // Changing option count in ranked mode resets order without undefined rows.
+    // Changing only the choice count while keeping the same format resets order.
+    rerender(<PollPreview method="ranked" prompt={PROMPT} labels={LABELS} />);
+    await user.click(
+      screen.getByRole("button", { name: "Move Bench seating up" }),
+    );
+    expect(screen.getByText("1. Bench seating")).toBeTruthy();
+    rerender(
+      <PollPreview
+        method="ranked"
+        prompt={PROMPT}
+        labels={[...LABELS, "Water fountain"]}
+      />,
+    );
+    expect(screen.getByText("1. Shade trees")).toBeTruthy();
+    expect(screen.getByText("4. Water fountain")).toBeTruthy();
     rerender(
       <PollPreview
         method="ranked"
@@ -160,6 +174,7 @@ describe("PollPreview", () => {
     );
     expect(screen.getByText("1. Only A")).toBeTruthy();
     expect(screen.getByText("2. Only B")).toBeTruthy();
+    expect(screen.queryByText(/Choice 3/)).toBeNull();
   });
 });
 
@@ -222,6 +237,13 @@ describe("Q-047 creation API helpers", () => {
         }),
       ).rejects.toMatchObject({ status: 401, code: "sign_in_required" });
       expect(signedOut).toHaveBeenCalledTimes(1);
+
+      fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+      await expect(startCreationSession("nonce-2")).rejects.toMatchObject({
+        status: 0,
+        message:
+          "Could not reach the poll server. Check your connection and try again.",
+      });
     } finally {
       window.removeEventListener("poll-agent:signed-out", signedOut);
     }
