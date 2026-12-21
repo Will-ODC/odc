@@ -10,21 +10,14 @@ import {
 } from "./api.js";
 import { PollPreview } from "./PollPreview.js";
 
-interface CreatePollProps {
-  onCancel: () => void;
-  onOpenExisting: (pollId: string) => void;
-  onPublished: (pollId: string) => void;
-  onSessionChanged: (reason?: string) => void;
-}
-
 const METHODS: Array<[VotingMethodName, string]> = [
   ["single", "Pick one"],
   ["approval", "Pick several (approval)"],
   ["ranked", "Rank in order"],
   ["score", "Rate 1–5"],
 ];
-
 const CLEARED = "Your sign-in changed. Your draft was cleared.";
+const EXPIRED = "Your session ended. Sign in again.";
 const ERRORS: Record<string, string> = {
   rate_limited: "Too many requests right now. Wait a minute and try again.",
   draft_unavailable:
@@ -38,8 +31,8 @@ const ERRORS: Record<string, string> = {
   invalid_poll: "Check your title, question, and choices and try again.",
 };
 
-function norm(s: string): string {
-  return s
+const norm = (s: string) =>
+  s
     .normalize("NFKC")
     .toLowerCase()
     .replace(/\p{Cf}/gu, "")
@@ -47,13 +40,11 @@ function norm(s: string): string {
     .replace(/[?!.。]+$/u, "")
     .trim()
     .replace(/\s+/gu, " ");
-}
 
 function validateDraft(d: PollDraft): string | null {
-  if (d.title.trim().length < 1 || d.title.trim().length > 80)
-    return "Title must be 1 to 80 characters.";
-  if (d.prompt.trim().length < 5 || d.prompt.trim().length > 300)
-    return "Question must be 5 to 300 characters.";
+  const [tl, pl] = [d.title.trim().length, d.prompt.trim().length];
+  if (tl < 1 || tl > 80) return "Title must be 1 to 80 characters.";
+  if (pl < 5 || pl > 300) return "Question must be 5 to 300 characters.";
   if (d.labels.length < 2 || d.labels.length > 6)
     return "Include 2 to 6 choices.";
   const seen = new Set<string>();
@@ -70,13 +61,7 @@ function validateDraft(d: PollDraft): string | null {
   return null;
 }
 
-function Btn({
-  label,
-  primary,
-  disabled,
-  ariaLabel,
-  onClick,
-}: {
+function Btn(p: {
   label: string;
   primary?: boolean;
   disabled?: boolean;
@@ -86,12 +71,12 @@ function Btn({
   return (
     <button
       type="button"
-      className={primary ? "btn btn-primary" : "btn btn-secondary"}
-      aria-label={ariaLabel}
-      disabled={disabled}
-      onClick={onClick}
+      className={p.primary ? "btn btn-primary" : "btn btn-secondary"}
+      aria-label={p.ariaLabel}
+      disabled={p.disabled}
+      onClick={p.onClick}
     >
-      {label}
+      {p.label}
     </button>
   );
 }
@@ -101,12 +86,16 @@ export function CreatePoll({
   onOpenExisting,
   onPublished,
   onSessionChanged,
-}: CreatePollProps) {
+}: {
+  onCancel: () => void;
+  onOpenExisting: (pollId: string) => void;
+  onPublished: (pollId: string) => void;
+  onSessionChanged: (reason?: string) => void;
+}) {
   const [nonce] = useState(() => crypto.randomUUID());
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const proofRef = useRef<string | null>(null);
   const aliveRef = useRef(true);
-
   const [idea, setIdea] = useState("");
   const [draft, setDraft] = useState<PollDraft | null>(null);
   const [reqId, setReqId] = useState(() => crypto.randomUUID());
@@ -119,16 +108,14 @@ export function CreatePoll({
   const [ackId, setAckId] = useState<string | undefined>(undefined);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [fieldErr, setFieldErr] = useState<string | null>(null);
-
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
     };
   }, []);
-
   const drop = useCallback(
-    (reason?: string) => {
+    (reason: string) => {
       proofRef.current = null;
       if (!aliveRef.current) return;
       setIdea("");
@@ -140,7 +127,6 @@ export function CreatePoll({
     },
     [onSessionChanged],
   );
-
   const init = useCallback(async () => {
     setState("loading");
     setErrMsg(null);
@@ -151,15 +137,13 @@ export function CreatePoll({
       setState("ready");
     } catch (e) {
       if (!aliveRef.current) return;
-      if ((e as CreationApiError).status === 401) return drop();
+      if ((e as CreationApiError).status === 401) return drop(EXPIRED);
       setState("error");
     }
   }, [nonce, drop]);
-
   useEffect(() => {
     void init();
   }, [init]);
-
   useEffect(() => {
     const onFocus = () => {
       const cur = proofRef.current;
@@ -171,8 +155,8 @@ export function CreatePoll({
         })
         .catch((err: unknown) => {
           const e = err as CreationApiError;
-          if (e.status === 401 || e.code === "session_changed")
-            drop(e.code === "session_changed" ? CLEARED : undefined);
+          if (e.status === 401) drop(EXPIRED);
+          else if (e.code === "session_changed") drop(CLEARED);
         });
     };
     window.addEventListener("focus", onFocus);
@@ -184,17 +168,18 @@ export function CreatePoll({
     setErrMsg(null);
     setFieldErr(null);
   };
-  function edit(next: PollDraft) {
+  const edit = (next: PollDraft) => {
     if (draft && next.prompt !== draft.prompt) setAckId(undefined);
     setDraft(next);
     setReqId(crypto.randomUUID());
     setConfirmed(false);
     clearAlerts();
-  }
+  };
 
   function onFail(err: CreationApiError, fallback: string) {
-    if (err.status === 401 || err.code === "session_changed")
-      return drop(err.code === "session_changed" ? CLEARED : undefined);
+    if (err.status === 401) return drop(EXPIRED);
+    if (err.code === "session_changed") return drop(CLEARED);
+
     if (err.code === "request_reused") setReqId(crypto.randomUUID());
     if (
       err.status === 409 &&
@@ -205,35 +190,48 @@ export function CreatePoll({
     setErrMsg((err.code && ERRORS[err.code]) || fallback);
   }
 
-  async function requestDraft(distinctFrom?: string) {
-    const t = idea.trim();
-    if (t.length < 5 || t.length > 300)
-      return setFieldErr("Describe your poll idea in 5 to 300 characters.");
+  async function run(
+    kind: "draft" | "publish",
+    fallback: string,
+    fn: (proof: string) => Promise<void>,
+  ) {
     const proof = proofRef.current;
     if (!proof) return;
-    setPending("draft");
+    setPending(kind);
     clearAlerts();
     try {
-      const res = await generatePollDraft({
-        nonce,
-        proof,
-        idea: t,
-        ...(distinctFrom ? { distinctFrom } : {}),
-      });
-      if (!aliveRef.current) return;
-      setDraft(res.draft);
-      setReqId(crypto.randomUUID());
-      setConfirmed(false);
-      setAckId(distinctFrom);
+      await fn(proof);
     } catch (e) {
-      if (aliveRef.current)
-        onFail(e as CreationApiError, "Could not draft your poll. Try again.");
+      if (aliveRef.current) onFail(e as CreationApiError, fallback);
     } finally {
       if (aliveRef.current) setPending(null);
     }
   }
 
-  async function publish(overrideAck?: string) {
+  function requestDraft(distinctFrom?: string) {
+    const t = idea.trim();
+    if (t.length < 5 || t.length > 300)
+      return setFieldErr("Describe your poll idea in 5 to 300 characters.");
+    void run(
+      "draft",
+      "Could not draft your poll. Try again.",
+      async (proof) => {
+        const res = await generatePollDraft({
+          nonce,
+          proof,
+          idea: t,
+          ...(distinctFrom ? { distinctFrom } : {}),
+        });
+        if (!aliveRef.current) return;
+        setDraft(res.draft);
+        setReqId(crypto.randomUUID());
+        setConfirmed(false);
+        setAckId(distinctFrom);
+      },
+    );
+  }
+
+  function publish(overrideAck?: string) {
     if (!draft || !confirmed) return;
     const cleaned: PollDraft = {
       title: draft.title.trim(),
@@ -243,41 +241,30 @@ export function CreatePoll({
     };
     const issue = validateDraft(cleaned);
     if (issue) return setFieldErr(issue);
-    const proof = proofRef.current;
-    if (!proof) return;
-    setPending("publish");
-    clearAlerts();
     const distinctFrom = overrideAck ?? ackId;
-    try {
-      const { id } = await publishPollDraft({
-        nonce,
-        proof,
-        requestId: reqId,
-        draft: cleaned,
-        confirmed: true,
-        ...(distinctFrom ? { distinctFrom } : {}),
-      });
-      if (aliveRef.current) onPublished(id);
-    } catch (e) {
-      if (aliveRef.current)
-        onFail(
-          e as CreationApiError,
-          "Could not publish your poll. Your draft is still here — try again.",
-        );
-    } finally {
-      if (aliveRef.current) setPending(null);
-    }
+    void run(
+      "publish",
+      "Could not publish your poll. Your draft is still here — try again.",
+      async (proof) => {
+        const { id } = await publishPollDraft({
+          nonce,
+          proof,
+          requestId: reqId,
+          draft: cleaned,
+          confirmed: true,
+          ...(distinctFrom ? { distinctFrom } : {}),
+        });
+        if (aliveRef.current) onPublished(id);
+      },
+    );
   }
 
-  if (state === "loading") {
-    return (
+  if (state !== "ready") {
+    return state === "loading" ? (
       <section className="vote-card" aria-busy="true">
         <p className="create-hint">Preparing poll creator…</p>
       </section>
-    );
-  }
-  if (state === "error") {
-    return (
+    ) : (
       <section className="vote-card" role="alert">
         <h2>Could not open poll creator</h2>
         <p className="create-hint">
@@ -291,13 +278,6 @@ export function CreatePoll({
     );
   }
 
-  const busy = pending !== null;
-  const resetToIdea = () => {
-    setDraft(null);
-    setConfirmed(false);
-    clearAlerts();
-  };
-  const blurDraft = () => draft && setFieldErr(validateDraft(draft));
   const setChoice = (idx: number, val: string) =>
     draft &&
     edit({
@@ -307,7 +287,21 @@ export function CreatePoll({
   const dropChoice = (idx: number) =>
     draft &&
     edit({ ...draft, labels: draft.labels.filter((_, i) => i !== idx) });
+  const onSimilar = () => {
+    if (!conflict) return;
+    if (draft) {
+      setAckId(conflict.match.id);
+      void publish(conflict.match.id);
+    } else void requestDraft(conflict.match.id);
+  };
+  const errNode = fieldErr && (
+    <p className="chat-error" role="alert">
+      {fieldErr}
+    </p>
+  );
 
+  const busy = pending !== null;
+  const blurDraft = () => draft && setFieldErr(validateDraft(draft));
   return (
     <section className="vote-card create-card" aria-labelledby="create-heading">
       <div className="create-header-row">
@@ -344,12 +338,7 @@ export function CreatePoll({
                     : "My question is different — draft anyway"
                 }
                 disabled={busy}
-                onClick={() => {
-                  if (draft) {
-                    setAckId(conflict.match.id);
-                    void publish(conflict.match.id);
-                  } else void requestDraft(conflict.match.id);
-                }}
+                onClick={onSimilar}
               />
             )}
           </div>
@@ -387,11 +376,7 @@ export function CreatePoll({
             />
           </label>
           <p className="create-hint">{idea.trim().length}/300 characters</p>
-          {fieldErr && (
-            <p className="chat-error" role="alert">
-              {fieldErr}
-            </p>
-          )}
+          {errNode}
           <p className="create-disclosure">
             Your idea text is sent to the AI assistant to draft a neutral
             question and choices. Drafts stay in this tab only and clear if you
@@ -410,7 +395,15 @@ export function CreatePoll({
       ) : (
         <div className="create-review">
           <div className="create-actions">
-            <Btn label="← Edit idea" disabled={busy} onClick={resetToIdea} />
+            <Btn
+              label="← Edit idea"
+              disabled={busy}
+              onClick={() => {
+                setDraft(null);
+                setConfirmed(false);
+                clearAlerts();
+              }}
+            />
           </div>
           <label className="create-field" htmlFor="poll-title-input">
             <span>Title</span>
@@ -489,11 +482,7 @@ export function CreatePoll({
               Other / Unsure is added automatically for every poll.
             </p>
           </fieldset>
-          {fieldErr && (
-            <p className="chat-error" role="alert">
-              {fieldErr}
-            </p>
-          )}
+          {errNode}
           <PollPreview
             method={draft.method}
             prompt={draft.prompt}

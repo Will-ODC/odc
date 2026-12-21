@@ -2396,11 +2396,15 @@ svg.line .dot {
 .create-top-bar,
 .create-header-row,
 .create-actions,
-.create-choice-edit,
-.create-confirm {
+.create-choice-edit {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: 8px;
+}
+.create-confirm {
+  display: flex;
+  align-items: flex-start;
   gap: 8px;
 }
 .create-top-bar .account-row,
@@ -2446,11 +2450,16 @@ svg.line .dot {
   color: var(--text);
   font: inherit;
 }
-.create-choices-group {
+.create-choices-group,
+.create-match-box {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 12px;
   margin: 0;
+}
+.create-match-box {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
 }
 .create-choices-group legend,
 .create-match-title {
@@ -2459,12 +2468,6 @@ svg.line .dot {
 .create-disclosure {
   color: var(--text-muted);
   font-size: 0.875rem;
-}
-.create-match-box {
-  padding: 12px;
-  border: 1px solid var(--accent-border);
-  border-radius: var(--radius-md);
-  background: var(--accent-soft);
 }
 .create-card .btn {
   min-height: 44px;

@@ -1128,6 +1128,12 @@ export function Workspace({
     goToPoll(pollId);
   }
 
+  const openCreate = () => {
+    if (savingVoteRef.current) return;
+    setMobileNavOpen(false);
+    setView("create");
+  };
+
   const nav = (
     <LeftNav
       polls={polls}
@@ -1141,11 +1147,7 @@ export function Workspace({
         setMobileNavOpen(false);
         setView("home");
       }}
-      onCreate={() => {
-        if (savingVoteRef.current) return;
-        setMobileNavOpen(false);
-        setView("create");
-      }}
+      onCreate={openCreate}
       onPoll={(id) => {
         if (savingVoteRef.current) return;
         setMobileNavOpen(false);
@@ -1258,7 +1260,7 @@ export function Workspace({
                   type="button"
                   className="btn btn-primary"
                   disabled={savingVote}
-                  onClick={() => setView("create")}
+                  onClick={openCreate}
                 >
                   Create a poll
                 </button>

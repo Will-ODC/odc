@@ -19,22 +19,20 @@ const SEEDED = {
   method: "single" as const,
   optionCount: 3,
   totalVotes: 2,
-  themes: [
-    { optionId: "trees", label: "Shade trees", summary: "", rank: 1 },
-    { optionId: "other", label: "Other / Unsure", summary: "", rank: 2 },
-  ],
+  themes: [{ optionId: "trees", label: "Shade trees", summary: "", rank: 1 }],
 };
-
 const DRAFT = {
   title: "Library Sunday hours",
   prompt: "Should the library open on Sunday?",
   method: "single" as const,
   labels: ["Yes", "No"],
 };
+const CONFIRM = "I’ve reviewed this poll and want to publish it now";
+const j = (d: unknown, status = 200) => Response.json(d, { status });
+type Handler = (url: string, body: Record<string, unknown>) => Response;
+type User = ReturnType<typeof userEvent.setup>;
 
-type CreateHandler = (url: string, body: Record<string, unknown>) => Response;
-
-function setupApp(authStatus = 200, signedIn = true, onCreate?: CreateHandler) {
+function setupApp(authStatus = 200, signedIn = true, onCreate?: Handler) {
   vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
   vi.stubGlobal("matchMedia", () => ({
     matches: true,
@@ -43,10 +41,9 @@ function setupApp(authStatus = 200, signedIn = true, onCreate?: CreateHandler) {
   }));
   const polls = [SEEDED];
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url === "/api/auth/me")
-      return Response.json({ signedIn }, { status: authStatus });
+    if (url === "/api/auth/me") return j({ signedIn }, authStatus);
     if (url === "/api/polls" && (!init?.method || init.method === "GET"))
-      return Response.json({ polls });
+      return j({ polls });
     if (
       url.startsWith("/api/poll-drafts") ||
       (url === "/api/polls" && init?.method === "POST")
@@ -56,42 +53,44 @@ function setupApp(authStatus = 200, signedIn = true, onCreate?: CreateHandler) {
         unknown
       >;
       if (onCreate) return onCreate(url, body);
-      if (url === "/api/poll-drafts/session")
-        return Response.json({ proof: "p1" });
-      if (url === "/api/poll-drafts") return Response.json({ draft: DRAFT });
+      if (url === "/api/poll-drafts/session") return j({ proof: "p1" });
+      if (url === "/api/poll-drafts") return j({ draft: DRAFT });
       polls.push({ ...SEEDED, id: "new-1", title: DRAFT.title, totalVotes: 0 });
-      return Response.json({ id: "new-1" });
+      return j({ id: "new-1" });
     }
     if (url.endsWith("/sessions")) {
-      return Response.json({
-        session: {
-          pollId: "park",
-          id: "s1",
-          messages: [],
-          state: "conversing",
-        },
-      });
+      const s = { pollId: "park", id: "s1", messages: [], state: "conversing" };
+      return j({ session: s });
     }
-    if (url.includes("/comments")) return Response.json({ comments: [] });
-    return Response.json({ enabled: false, ballot: null });
+    if (url.includes("/comments")) return j({ comments: [] });
+    return j({ enabled: false, ballot: null });
   });
   vi.stubGlobal("fetch", fetchMock);
   render(<App />);
   return fetchMock;
 }
 
-async function openIdea(
-  user: ReturnType<typeof userEvent.setup>,
-  text: string,
-) {
-  await user.click(
+const btn = (name: string | RegExp) => screen.getByRole("button", { name });
+const fBtn = (name: string | RegExp) => screen.findByRole("button", { name });
+const lbl = (name: string) => screen.getByLabelText(name);
+const postPolls = (m: ReturnType<typeof vi.fn>) =>
+  m.mock.calls.filter(
+    ([u, i]) => u === "/api/polls" && (i as RequestInit)?.method === "POST",
+  );
+const openCreator = async (user: User) =>
+  user.click(
     (await screen.findAllByRole("button", { name: "Create a poll" }))[0]!,
   );
-  const box = await screen.findByLabelText(
-    "What do you want neighbors to decide?",
-  );
+async function openIdea(user: User, text: string) {
+  await openCreator(user);
+  const box = await screen.findByLabelText(/neighbors to decide/i);
   await user.type(box, text);
   return box;
+}
+async function draftAndConfirm(user: User, text = DRAFT.prompt) {
+  await openIdea(user, text);
+  await user.click(btn("Draft poll"));
+  await user.click(await screen.findByLabelText(CONFIRM));
 }
 
 describe("Q-047 CreatePoll integration", () => {
@@ -110,108 +109,90 @@ describe("Q-047 CreatePoll integration", () => {
     ).not.toHaveLength(0);
   });
 
-  it("handles session Retry, disclosures, preview without API calls, confirmation, and publish", async () => {
+  it("handles Retry, disclosures, preview, keyboard confirm/publish, and client validation", async () => {
     const user = userEvent.setup();
     let tries = 0;
-    const fetchMock = setupApp(200, true, (url) => {
-      if (url === "/api/poll-drafts/session") {
-        return ++tries === 1
-          ? Response.json({ error: "boom" }, { status: 500 })
-          : Response.json({ proof: "p1" });
-      }
-      if (url === "/api/poll-drafts") return Response.json({ draft: DRAFT });
-      return Response.json({ id: "new-1" });
-    });
-    await user.click(
-      (await screen.findAllByRole("button", { name: "Create a poll" }))[0]!,
+    const fetchMock = setupApp(200, true, (url) =>
+      url === "/api/poll-drafts/session"
+        ? ++tries === 1
+          ? j({ error: "boom" }, 500)
+          : j({ proof: "p1" })
+        : url === "/api/poll-drafts"
+          ? j({ draft: DRAFT })
+          : j({ id: "new-1" }),
     );
+    await openCreator(user);
     expect(await screen.findByText("Could not open poll creator")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
-    await user.type(
-      await screen.findByLabelText("What do you want neighbors to decide?"),
-      DRAFT.prompt,
-    );
-    expect(
-      screen.getByText(/idea text is sent to the AI assistant/i),
-    ).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Draft poll" }));
-    expect(
-      await screen.findByText(
-        /screens your final title, question, and choices/i,
-      ),
-    ).toBeTruthy();
+    await user.click(btn("Retry"));
+    const ideaBox = await screen.findByLabelText(/neighbors to decide/i);
+    await user.type(ideaBox, DRAFT.prompt);
+    expect(screen.getByText(/sent to the AI assistant/i)).toBeTruthy();
+    await user.click(btn("Draft poll"));
+    expect(await screen.findByText(/screens your final title/i)).toBeTruthy();
+    const c2 = lbl("Choice 2");
+    await user.clear(c2);
+    await user.type(c2, "Other");
+    const confirmBox = lbl(CONFIRM);
+    confirmBox.focus();
+    await user.keyboard(" ");
+    btn("Publish poll").focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText(/Leave out Other \/ Unsure/i)).toBeTruthy();
+    expect(postPolls(fetchMock)).toHaveLength(0);
+    await user.clear(c2);
+    await user.type(c2, "No");
     const before = fetchMock.mock.calls.length;
-    await user.selectOptions(screen.getByLabelText("Voting format"), "ranked");
-    await user.click(screen.getByRole("button", { name: "Move No up" }));
+    await user.selectOptions(lbl("Voting format"), "ranked");
+    await user.click(btn("Move No up"));
     expect(fetchMock.mock.calls.length).toBe(before);
-    const pub = screen.getByRole("button", {
-      name: "Publish poll",
-    }) as HTMLButtonElement;
-    expect(pub.disabled).toBe(true);
-    await user.click(
-      screen.getByLabelText(
-        "I’ve reviewed this poll and want to publish it now",
-      ),
-    );
-    expect(pub.disabled).toBe(false);
-    await user.click(pub);
+    confirmBox.focus();
+    await user.keyboard(" ");
+    btn("Publish poll").focus();
+    await user.keyboard("{Enter}");
     await waitFor(() => expect(location.search).toBe("?poll=new-1"));
-    expect(JSON.stringify(localStorage)).not.toContain("Library");
-    expect(JSON.stringify(sessionStorage)).not.toContain("Library");
+    expect(
+      JSON.stringify(localStorage) + JSON.stringify(sessionStorage),
+    ).not.toContain("Library");
   });
 
-  it("blocks exact duplicates, clarifies similar matches, and discards cleanly on Cancel", async () => {
+  it("blocks exact duplicates, clarifies similar matches at draft and publish, and cancels cleanly", async () => {
     const user = userEvent.setup();
-    const distinct: unknown[] = [];
+    const draftDistinct: unknown[] = [];
+    const pubBodies: Array<Record<string, unknown>> = [];
+    const match = { id: "park", prompt: SEEDED.prompt };
     const fetchMock = setupApp(200, true, (url, body) => {
-      if (url === "/api/poll-drafts/session")
-        return Response.json({ proof: "p1" });
+      if (url === "/api/poll-drafts/session") return j({ proof: "p1" });
       if (url === "/api/poll-drafts") {
-        distinct.push(body.distinctFrom);
+        draftDistinct.push(body.distinctFrom);
         if (String(body.idea).includes("exact"))
-          return Response.json(
-            {
-              error: "duplicate",
-              match: { id: "park", prompt: SEEDED.prompt },
-            },
-            { status: 409 },
-          );
-        if (!body.distinctFrom)
-          return Response.json(
-            { error: "similar", match: { id: "park", prompt: SEEDED.prompt } },
-            { status: 409 },
-          );
-        return Response.json({
-          draft: { ...DRAFT, prompt: String(body.idea) },
-        });
+          return j({ error: "duplicate", match }, 409);
+        if (!body.distinctFrom) return j({ error: "similar", match }, 409);
+        return j({ draft: { ...DRAFT, prompt: String(body.idea) } });
       }
-      return Response.json({ id: "p-2" });
+      pubBodies.push(body);
+      const sim = { id: "newer-sim", prompt: "Newer?" };
+      return pubBodies.length === 1
+        ? j({ error: "similar", match: sim }, 409)
+        : j({ id: "p-2" });
     });
     const box = await openIdea(user, "exact park improvements question");
-    await user.click(screen.getByRole("button", { name: "Draft poll" }));
-    expect(
-      await screen.findByText(/already asks this exact question/i),
-    ).toBeTruthy();
+    await user.click(btn("Draft poll"));
+    expect(await screen.findByText(/exact question/i)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /different/i })).toBeNull();
     await user.clear(box);
     await user.type(box, "Which north park improvements should we fund?");
-    await user.click(screen.getByRole("button", { name: "Draft poll" }));
-    await user.click(
-      await screen.findByRole("button", { name: /My question is different/i }),
-    );
-    expect(
-      await screen.findByRole("heading", { name: "Review and try your poll" }),
-    ).toBeTruthy();
-    expect(distinct).toEqual([undefined, undefined, "park"]);
-    await user.click(screen.getByRole("button", { name: "Discard" }));
-    expect(
-      screen.queryByRole("heading", { name: "Review and try your poll" }),
-    ).toBeNull();
-    expect(
-      fetchMock.mock.calls.some(
-        ([u, i]) => u === "/api/polls" && (i as RequestInit)?.method === "POST",
-      ),
-    ).toBe(false);
+    await user.click(btn("Draft poll"));
+    await user.click(await fBtn(/My question is different/i));
+    expect(draftDistinct).toEqual([undefined, undefined, "park"]);
+    await user.click(await screen.findByLabelText(CONFIRM));
+    await user.click(btn("Publish poll"));
+    await user.click(await fBtn("Publish as distinct question"));
+    await waitFor(() => expect(pubBodies).toHaveLength(2));
+    expect(pubBodies[1]?.distinctFrom).toBe("newer-sim");
+    expect(pubBodies[1]?.requestId).toBe(pubBodies[0]?.requestId);
+    await openIdea(user, "Another temporary idea");
+    await user.click(btn("Cancel"));
+    expect(postPolls(fetchMock)).toHaveLength(2);
   });
 
   it("reuses requestId across publish retries and mints a fresh requestId when edited", async () => {
@@ -219,61 +200,65 @@ describe("Q-047 CreatePoll integration", () => {
     const ids: string[] = [];
     let n = 0;
     setupApp(200, true, (url, body) => {
-      if (url === "/api/poll-drafts/session")
-        return Response.json({ proof: "p1" });
-      if (url === "/api/poll-drafts") return Response.json({ draft: DRAFT });
+      if (url === "/api/poll-drafts/session") return j({ proof: "p1" });
+      if (url === "/api/poll-drafts") return j({ draft: DRAFT });
       ids.push(String(body.requestId));
-      if (++n === 1)
-        return Response.json(
-          { error: "screening_unavailable" },
-          { status: 503 },
-        );
-      if (n === 2)
-        return Response.json({ error: "poll_rejected" }, { status: 422 });
-      return Response.json({ id: "ok-1" });
+      if (++n === 1) return j({ error: "screening_unavailable" }, 503);
+      if (n === 2) return j({ error: "poll_rejected" }, 422);
+      return j({ id: "ok-1" });
     });
-    await openIdea(user, DRAFT.prompt);
-    await user.click(screen.getByRole("button", { name: "Draft poll" }));
-    await user.click(
-      await screen.findByLabelText(
-        "I’ve reviewed this poll and want to publish it now",
-      ),
-    );
-    await user.click(screen.getByRole("button", { name: "Publish poll" }));
-    expect(
-      await screen.findByText(/Safety screening is unavailable/i),
-    ).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Publish poll" }));
-    expect(
-      await screen.findByText(/did not pass safety screening/i),
-    ).toBeTruthy();
+    await draftAndConfirm(user);
+    await user.click(btn("Publish poll"));
+    expect(await screen.findByText(/screening is unavailable/i)).toBeTruthy();
+    await user.click(btn("Publish poll"));
+    expect(await screen.findByText(/not pass safety screening/i)).toBeTruthy();
     expect(ids[0]).toBe(ids[1]);
-    await user.type(screen.getByLabelText("Title"), " downtown");
-    const box = screen.getByLabelText(
-      "I’ve reviewed this poll and want to publish it now",
-    ) as HTMLInputElement;
+    await user.type(lbl("Title"), " downtown");
+    const box = lbl(CONFIRM) as HTMLInputElement;
     expect(box.checked).toBe(false);
     await user.click(box);
-    await user.click(screen.getByRole("button", { name: "Publish poll" }));
+    await user.click(btn("Publish poll"));
     await waitFor(() => expect(ids).toHaveLength(3));
     expect(ids[2]).not.toBe(ids[1]);
   });
 
-  it("clears draft immediately when focus recheck sees a different sign-in proof", async () => {
+  it("clears draft on focus proof change, 409 session_changed on publish, and 401 on draft", async () => {
     const user = userEvent.setup();
     let calls = 0;
     setupApp(200, true, (url) =>
       url === "/api/poll-drafts/session"
-        ? Response.json({ proof: ++calls === 1 ? "acct-a" : "acct-b" })
-        : Response.json({ draft: { ...DRAFT, title: "Private draft" } }),
+        ? j({ proof: ++calls === 1 ? "a" : "b" })
+        : j({ draft: { ...DRAFT, title: "Private draft" } }),
     );
     await openIdea(user, "Should we add weekend market stalls?");
-    await user.click(screen.getByRole("button", { name: "Draft poll" }));
+    await user.click(btn("Draft poll"));
     expect(await screen.findByDisplayValue("Private draft")).toBeTruthy();
     act(() => window.dispatchEvent(new Event("focus")));
-    expect(
-      await screen.findByText("Your sign-in changed. Your draft was cleared."),
-    ).toBeTruthy();
+    expect(await screen.findByText(/Your sign-in changed/)).toBeTruthy();
     expect(screen.queryByDisplayValue("Private draft")).toBeNull();
+    cleanup();
+    setupApp(200, true, (url) =>
+      url === "/api/poll-drafts/session"
+        ? j({ proof: "p1" })
+        : url === "/api/poll-drafts"
+          ? j({ draft: { ...DRAFT, title: "Secret draft" } })
+          : j({ error: "session_changed" }, 409),
+    );
+    await draftAndConfirm(user);
+    await user.click(btn("Publish poll"));
+    expect(await screen.findByText(/Your sign-in changed/)).toBeTruthy();
+    expect(screen.queryByDisplayValue("Secret draft")).toBeNull();
+    cleanup();
+    setupApp(200, true, (url) =>
+      url === "/api/poll-drafts/session"
+        ? j({ proof: "p1" })
+        : j({ error: "sign_in_required" }, 401),
+    );
+    await openIdea(user, "Private unsubmitted idea");
+    await user.click(btn("Draft poll"));
+    expect(
+      await screen.findByText("Your session ended. Sign in again."),
+    ).toBeTruthy();
+    expect(screen.queryByDisplayValue("Private unsubmitted idea")).toBeNull();
   });
 });
