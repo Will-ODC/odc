@@ -231,7 +231,7 @@ export interface EmbedChatPaneProps {
   onTimeoutRetry?: () => void;
   onSelectOption: (optionId: string) => Promise<BridgeActionResult>;
   onProposeBallot?: (pairs: VotePair[]) => BridgeActionResult;
-  onGetResults?: () => Promise<PollResults | null>;
+  onGetResults?: (() => Promise<PollResults | null>) | undefined;
   onGetComments?: (sort?: CommentSort) => Promise<PollComment[] | null>;
   onProposeComment?: (input: {
     content: string;
@@ -471,7 +471,10 @@ export function EmbedChatPane({
             "Fetch live categorized vote tallies for the current poll.",
           parameters: { type: "object", properties: {} },
           handler: async () => {
-            const live = await getResultsRef.current?.();
+            if (!getResultsRef.current) {
+              return { ok: false, error: "Results show after you vote" };
+            }
+            const live = await getResultsRef.current();
             return live
               ? { ok: true, results: live }
               : { ok: false, error: "Results unavailable" };

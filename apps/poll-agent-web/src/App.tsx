@@ -1451,7 +1451,7 @@ export function Workspace({
                   onProposeBallot={
                     readOnly ? signInRequired : handleBridgeProposeBallot
                   }
-                  onGetResults={hasVoted ? handleGetResults : async () => null}
+                  onGetResults={hasVoted ? handleGetResults : undefined}
                   onGetComments={handleBridgeGetComments}
                   onProposeComment={
                     readOnly ? signInRequired : handleBridgeProposeComment

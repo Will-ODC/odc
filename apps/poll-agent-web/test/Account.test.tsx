@@ -286,10 +286,106 @@ it("keeps live tallies out of guest chat tools even with the embed enabled", asy
         : respond(url, options),
     );
     await waitFor(() => expect(getResults).toBeDefined());
-    expect(await getResults?.()).toMatchObject({ ok: false });
+    expect(await getResults?.()).toMatchObject({
+      ok: false,
+      error: "Results show after you vote",
+    });
     expect(requests.mock.calls.some(([url]) => url.endsWith("/results"))).toBe(
       false,
     );
+  } finally {
+    delete window.OnStep;
+    sessionStorage.clear();
+  }
+});
+
+it("keeps live tallies out of embed prompt and context until a signed-in voter votes", async () => {
+  const liveResults = {
+    pollId: "bus",
+    totalVotes: 7,
+    counts: [{ optionId: "east", label: "East", count: 7, share: 1 }],
+  };
+  let getResults: (() => unknown) | undefined;
+  let readContext: (() => Record<string, unknown>) | undefined;
+  let systemPrompt = "";
+  let resultsLoaded = false;
+  let releaseEmbed!: () => void;
+  const waitForResults = new Promise<void>((resolve) => {
+    releaseEmbed = resolve;
+  });
+  window.OnStep = {
+    defineTool: (tool) => {
+      if (tool.name === "get_results") getResults = () => tool.handler({});
+      return tool;
+    },
+    embed: () => {
+      const bridge = {
+        setContext: (fn: () => Record<string, unknown>) => {
+          readContext = fn;
+          return bridge;
+        },
+        defineAgent: (cfg: { system_prompt: string }) => {
+          systemPrompt = cfg.system_prompt;
+          return bridge;
+        },
+        on: () => bridge,
+        openSession: () => bridge,
+      };
+      return bridge;
+    },
+  };
+  try {
+    const requests = setup(200, true, false, false);
+    const respond = requests.getMockImplementation()!;
+    requests.mockImplementation(async (url, options) => {
+      if (url === "/api/polls/bus/results") {
+        resultsLoaded = true;
+        releaseEmbed();
+        return Response.json({ results: liveResults });
+      }
+      if (url === "/api/embed/token") {
+        await waitForResults;
+        return Response.json({
+          enabled: true,
+          embedToken: "token",
+          appOrigin: "https://ll-lamb.com",
+        });
+      }
+      if (url === "/api/sessions/s/ballot" && options?.method === "POST") {
+        return Response.json({
+          session: {
+            pollId: "bus",
+            id: "s",
+            messages: [],
+            state: "recorded",
+            recordedOptionId: "east",
+            recordedBallot: [{ optionId: "east", value: 1 }],
+          },
+          results: liveResults,
+        });
+      }
+      return respond(url, options);
+    });
+    await waitFor(() => {
+      expect(resultsLoaded).toBe(true);
+      expect(readContext).toBeDefined();
+      expect(systemPrompt.length).toBeGreaterThan(0);
+    });
+    expect(readContext?.().liveResults).toBeNull();
+    expect(systemPrompt).not.toContain("Live votes");
+    expect(await getResults?.()).toMatchObject({
+      ok: false,
+      error: "Results show after you vote",
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "East" }));
+    await waitFor(() =>
+      expect(readContext?.().liveResults).toMatchObject({ totalVotes: 7 }),
+    );
+    expect(await getResults?.()).toMatchObject({
+      ok: true,
+      results: { totalVotes: 7 },
+    });
   } finally {
     delete window.OnStep;
     sessionStorage.clear();
