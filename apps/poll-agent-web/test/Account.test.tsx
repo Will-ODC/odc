@@ -5,6 +5,8 @@ import { App } from "../src/App.js";
 
 afterEach(() => {
   cleanup();
+  delete window.OnStep;
+  sessionStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
@@ -256,47 +258,71 @@ it("reports a failed callback even when a previous sign-in is still valid", asyn
   expect(screen.getByText(/Sign-in failed/)).toBeTruthy();
 });
 
-it("keeps live tallies out of guest chat tools even with the embed enabled", async () => {
-  let getResults: (() => unknown) | undefined;
+function stubDesktop() {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+}
+
+function stubEmbed() {
+  const state: {
+    getResults?: () => unknown;
+    readContext?: () => Record<string, unknown>;
+    systemPrompt: string;
+    onError?: (err: { message: string }) => void;
+  } = { systemPrompt: "" };
   window.OnStep = {
     defineTool: (tool) => {
-      if (tool.name === "get_results") getResults = () => tool.handler({});
+      if (tool.name === "get_results")
+        state.getResults = () => tool.handler({});
       return tool;
     },
     embed: () => {
       const bridge = {
-        setContext: () => bridge,
-        defineAgent: () => bridge,
-        on: () => bridge,
+        setContext: (fn: () => Record<string, unknown>) => {
+          state.readContext = fn;
+          return bridge;
+        },
+        defineAgent: (cfg: { system_prompt: string }) => {
+          state.systemPrompt = cfg.system_prompt;
+          return bridge;
+        },
+        on: (ev: string, fn: (err: { message: string }) => void) => {
+          if (ev === "error") state.onError = fn;
+          return bridge;
+        },
         openSession: () => bridge,
       };
       return bridge;
     },
   };
-  try {
-    const requests = setup();
-    const respond = requests.getMockImplementation()!;
-    requests.mockImplementation(async (url, options) =>
-      url === "/api/embed/token"
-        ? Response.json({
-            enabled: true,
-            embedToken: "token",
-            appOrigin: "https://ll-lamb.com",
-          })
-        : respond(url, options),
-    );
-    await waitFor(() => expect(getResults).toBeDefined());
-    expect(await getResults?.()).toMatchObject({
-      ok: false,
-      error: "Results show after you vote",
-    });
-    expect(requests.mock.calls.some(([url]) => url.endsWith("/results"))).toBe(
-      false,
-    );
-  } finally {
-    delete window.OnStep;
-    sessionStorage.clear();
-  }
+  return state;
+}
+
+const embedRes = (embedToken = "token") =>
+  Response.json({
+    enabled: true,
+    embedToken,
+    appOrigin: "https://ll-lamb.com",
+  });
+
+it("keeps live tallies out of guest chat tools even with the embed enabled", async () => {
+  const embed = stubEmbed();
+  const requests = setup();
+  const respond = requests.getMockImplementation()!;
+  requests.mockImplementation(async (url, options) =>
+    url === "/api/embed/token" ? embedRes() : respond(url, options),
+  );
+  await waitFor(() => expect(embed.getResults).toBeDefined());
+  expect(await embed.getResults?.()).toMatchObject({
+    ok: false,
+    error: "Results show after you vote",
+  });
+  expect(requests.mock.calls.some(([url]) => url.endsWith("/results"))).toBe(
+    false,
+  );
 });
 
 it("keeps live tallies out of embed prompt and context until a signed-in voter votes", async () => {
@@ -305,99 +331,63 @@ it("keeps live tallies out of embed prompt and context until a signed-in voter v
     totalVotes: 7,
     counts: [{ optionId: "east", label: "East", count: 7, share: 1 }],
   };
-  let getResults: (() => unknown) | undefined;
-  let readContext: (() => Record<string, unknown>) | undefined;
-  let systemPrompt = "";
+  const embed = stubEmbed();
   let resultsLoaded = false;
   let releaseEmbed!: () => void;
   const waitForResults = new Promise<void>((resolve) => {
     releaseEmbed = resolve;
   });
-  window.OnStep = {
-    defineTool: (tool) => {
-      if (tool.name === "get_results") getResults = () => tool.handler({});
-      return tool;
-    },
-    embed: () => {
-      const bridge = {
-        setContext: (fn: () => Record<string, unknown>) => {
-          readContext = fn;
-          return bridge;
+  const requests = setup(200, true, false, false);
+  const respond = requests.getMockImplementation()!;
+  requests.mockImplementation(async (url, options) => {
+    if (url === "/api/polls/bus/results") {
+      resultsLoaded = true;
+      releaseEmbed();
+      return Response.json({ results: liveResults });
+    }
+    if (url === "/api/embed/token") {
+      await waitForResults;
+      return embedRes();
+    }
+    if (url === "/api/sessions/s/ballot" && options?.method === "POST") {
+      return Response.json({
+        session: {
+          pollId: "bus",
+          id: "s",
+          messages: [],
+          state: "recorded",
+          recordedOptionId: "east",
+          recordedBallot: [{ optionId: "east", value: 1 }],
         },
-        defineAgent: (cfg: { system_prompt: string }) => {
-          systemPrompt = cfg.system_prompt;
-          return bridge;
-        },
-        on: () => bridge,
-        openSession: () => bridge,
-      };
-      return bridge;
-    },
-  };
-  try {
-    const requests = setup(200, true, false, false);
-    const respond = requests.getMockImplementation()!;
-    requests.mockImplementation(async (url, options) => {
-      if (url === "/api/polls/bus/results") {
-        resultsLoaded = true;
-        releaseEmbed();
-        return Response.json({ results: liveResults });
-      }
-      if (url === "/api/embed/token") {
-        await waitForResults;
-        return Response.json({
-          enabled: true,
-          embedToken: "token",
-          appOrigin: "https://ll-lamb.com",
-        });
-      }
-      if (url === "/api/sessions/s/ballot" && options?.method === "POST") {
-        return Response.json({
-          session: {
-            pollId: "bus",
-            id: "s",
-            messages: [],
-            state: "recorded",
-            recordedOptionId: "east",
-            recordedBallot: [{ optionId: "east", value: 1 }],
-          },
-          results: liveResults,
-        });
-      }
-      return respond(url, options);
-    });
-    await waitFor(() => {
-      expect(resultsLoaded).toBe(true);
-      expect(readContext).toBeDefined();
-      expect(systemPrompt.length).toBeGreaterThan(0);
-    });
-    expect(readContext?.().liveResults).toBeNull();
-    expect(systemPrompt).not.toContain("Live votes");
-    expect(await getResults?.()).toMatchObject({
-      ok: false,
-      error: "Results show after you vote",
-    });
+        results: liveResults,
+      });
+    }
+    return respond(url, options);
+  });
+  await waitFor(() => {
+    expect(resultsLoaded).toBe(true);
+    expect(embed.readContext).toBeDefined();
+    expect(embed.systemPrompt.length).toBeGreaterThan(0);
+  });
+  expect(embed.readContext?.().liveResults).toBeNull();
+  expect(embed.systemPrompt).not.toContain("Live votes");
+  expect(await embed.getResults?.()).toMatchObject({
+    ok: false,
+    error: "Results show after you vote",
+  });
 
-    await userEvent.click(screen.getByRole("button", { name: "East" }));
-    await waitFor(() =>
-      expect(readContext?.().liveResults).toMatchObject({ totalVotes: 7 }),
-    );
-    expect(await getResults?.()).toMatchObject({
-      ok: true,
-      results: { totalVotes: 7 },
-    });
-  } finally {
-    delete window.OnStep;
-    sessionStorage.clear();
-  }
+  await userEvent.click(screen.getByRole("button", { name: "East" }));
+  await waitFor(() =>
+    expect(embed.readContext?.().liveResults).toMatchObject({ totalVotes: 7 }),
+  );
+  expect(await embed.getResults?.()).toMatchObject({
+    ok: true,
+    results: { totalVotes: 7 },
+  });
 });
 
 it("keeps the guest AI drawer closed while embed availability is still loading", async () => {
-  vi.stubGlobal("matchMedia", () => ({
-    matches: true,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-  }));
+  stubDesktop();
   const requests = setup(200, false, false, false);
   const respond = requests.getMockImplementation()!;
   let releaseEmbed!: () => void;
@@ -411,11 +401,44 @@ it("keeps the guest AI drawer closed while embed availability is still loading",
   expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
   const drawer = document.querySelector("#ai-drawer");
   expect(drawer?.getAttribute("aria-hidden")).toBe("true");
-  releaseEmbed();
-  await waitFor(() =>
-    expect(
-      requests.mock.calls.some(([url]) => url === "/api/embed/token"),
-    ).toBe(true),
-  );
+  await act(async () => {
+    releaseEmbed();
+    await pendingEmbed;
+  });
   expect(drawer?.getAttribute("aria-hidden")).toBe("true");
+});
+
+it("keeps the guest AI drawer open and focused while reconnecting after Retry", async () => {
+  stubDesktop();
+  const embed = stubEmbed();
+  let tokenCount = 0;
+  let releaseRetry!: () => void;
+  const retryToken = new Promise<Response>((resolve) => {
+    releaseRetry = () => resolve(embedRes("tok-4"));
+  });
+  const requests = setup(200, false, false, false);
+  const respond = requests.getMockImplementation()!;
+  requests.mockImplementation((url, options) => {
+    if (url.startsWith("/api/embed/token")) {
+      tokenCount++;
+      return tokenCount === 4
+        ? retryToken
+        : Promise.resolve(embedRes(`tok-${tokenCount}`));
+    }
+    return respond(url, options);
+  });
+  for (let n = 1; n <= 3; n++) {
+    await waitFor(() => expect(tokenCount).toBe(n));
+    await act(async () => embed.onError?.({ message: "401" }));
+  }
+  const drawer = document.querySelector("#ai-drawer")!;
+  await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(drawer.getAttribute("aria-hidden")).not.toBe("true");
+  expect(drawer.hasAttribute("inert")).toBe(false);
+  expect(drawer.contains(document.activeElement)).toBe(true);
+  expect(screen.getByText(/Connecting AI assistant/)).toBeTruthy();
+  await act(async () => {
+    releaseRetry();
+    await retryToken;
+  });
 });

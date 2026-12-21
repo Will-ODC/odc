@@ -349,6 +349,7 @@ export function Workspace({
   const {
     embedInfo,
     embedAuthError,
+    embedEnabled,
     embedReady,
     showBuiltinChat,
     embedAttempt,
@@ -1065,9 +1066,7 @@ export function Workspace({
       (message) => message.content !== activePoll?.prompt,
     ) ?? [];
   const aiAvailable =
-    Boolean(activePoll) &&
-    !showHome &&
-    (!readOnly || embedReady || Boolean(embedAuthError));
+    Boolean(activePoll) && !showHome && (!readOnly || embedEnabled);
   const aiOpen = aiAvailable && aiDrawerOpen;
   const navOpen = isDesktop ? railOpen : mobileNavOpen;
   function setNavigationOpen(open: boolean) {

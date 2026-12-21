@@ -41,6 +41,7 @@ function readCache(): Token | null {
 
 export function useEmbedToken() {
   const [embedInfo, setInfo] = useState(readCache);
+  const [embedEnabled, setEmbedEnabled] = useState(() => fresh(embedInfo));
   const [embedAuthError, setError] = useState<string | null>(null);
   const attempt = useRef(0);
 
@@ -55,6 +56,7 @@ export function useEmbedToken() {
     function update(token: Token | null) {
       current = token;
       setInfo(token);
+      if (token !== null) setEmbedEnabled(fresh(token));
     }
 
     async function ensureEmbedToken({ forceRefresh = false } = {}) {
@@ -148,6 +150,7 @@ export function useEmbedToken() {
     embedAttempt: attempt.current,
     embedInfo,
     embedAuthError,
+    embedEnabled,
     embedReady,
     showBuiltinChat: !embedAuthError && embedInfo !== null && !embedReady,
   };
