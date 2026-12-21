@@ -19,9 +19,10 @@ Start with the goal, ticket or planned step, and branch. Include five items.
 
 ## Parallel agents in one working tree
 
-Use a separate worktree for every reviewer or mutation run and whenever
-edits could overlap uncommitted work. Commit the candidate before dispatching
-review or mutation testing. Partition shared trees by explicit disjoint paths.
+Always use a separate worktree for each reviewer and mutation run.
+Whenever the primary has uncommitted work, every delegate that edits files
+must use its own worktree, even for disjoint paths. Commit the candidate
+before review or mutation testing. Partition shared trees by disjoint paths.
 Tell each agent who else is active and where. Respect the pipeline WIP limit.
 
 Claude uses native agents for Claude roles. From other engines run
