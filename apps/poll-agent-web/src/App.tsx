@@ -9,6 +9,10 @@ import {
 } from "react";
 import {
   addPollOption,
+  checkAccess,
+  authChangeKey,
+  notifyOtherTabs,
+  type Access,
   endorseComment,
   fetchComments,
   fetchMyVote,
@@ -26,6 +30,7 @@ import {
   type PollTheme,
   type VotePair,
 } from "./api.js";
+import { Account } from "./Account.js";
 import { ConversationFeed } from "./ConversationFeed.js";
 import { Drawer, PanelToggleIcon } from "./Drawer.js";
 import { LeftNav } from "./LeftNav.js";
@@ -157,6 +162,118 @@ function AiSparkleIcon() {
 }
 
 export function App() {
+  const [access, setAccess] = useState<Access | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [notice, setNotice] = useState(() =>
+    new URLSearchParams(location.search).get("signIn") === "failed"
+      ? "Sign-in failed. Try again with Pulse."
+      : "",
+  );
+  const current = useRef(new URLSearchParams(location.search).get("poll"));
+  useEffect(() => {
+    if (access !== null) return;
+    let live = true;
+    void checkAccess().then((next) => {
+      if (!live) return;
+      setAccess(next);
+    });
+    return () => {
+      live = false;
+    };
+  }, [access, revision]);
+  useEffect(() => {
+    const url = new URL(location.href);
+    if (url.searchParams.get("signIn") === "failed") {
+      url.searchParams.delete("signIn");
+      history.replaceState(history.state, "", url);
+    }
+    if (location.hash === "#connected") {
+      history.replaceState(
+        history.state,
+        "",
+        location.pathname + location.search,
+      );
+      notifyOtherTabs();
+    }
+    const changed = (event: StorageEvent) => {
+      if (event.key !== authChangeKey) return;
+      setNotice("");
+      setAccess(null);
+      setRevision((previous) => previous + 1);
+    };
+    window.addEventListener("storage", changed);
+    const restore = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      setNotice("");
+      setAccess(null);
+      setRevision((previous) => previous + 1);
+    };
+    window.addEventListener("pageshow", restore);
+    return () => {
+      window.removeEventListener("storage", changed);
+      window.removeEventListener("pageshow", restore);
+    };
+  }, []);
+  useEffect(() => {
+    const expire = () => {
+      setNotice("Your session ended. Sign in again.");
+      setAccess("guest");
+    };
+    if (access === "member")
+      window.addEventListener("poll-agent:signed-out", expire);
+    return () => window.removeEventListener("poll-agent:signed-out", expire);
+  }, [access]);
+  if (access === null)
+    return (
+      <main className="state-panel" aria-busy="true">
+        Checking sign-in…
+      </main>
+    );
+  // Drop all voter-specific data on a session change, including pending edits.
+  return (
+    <Workspace
+      key={access}
+      access={access}
+      initialPoll={current.current}
+      onPollChange={(id) => {
+        current.current = id;
+      }}
+      notice={
+        notice && access === "member"
+          ? "Sign-in failed. Your previous session is still active."
+          : notice
+      }
+      onRefresh={() => {
+        setNotice("");
+        setAccess(null);
+      }}
+    />
+  );
+}
+
+const signInRequired = () => ({
+  ok: false,
+  error: "Sign in to vote or comment.",
+});
+const refuseWrite = async () => signInRequired();
+
+export function Workspace({
+  access = "anonymous",
+  initialPoll = null,
+  onPollChange,
+  notice = "",
+  onRefresh = () => {},
+}: {
+  access?: Access;
+  initialPoll?: string | null;
+  onPollChange?: (id: string) => void;
+  notice?: string;
+  onRefresh?: () => void;
+}) {
+  const readOnly = access === "guest" || access === "unavailable";
+  const initialId = useRef(initialPoll);
+  const onPollRef = useRef(onPollChange);
+
   const [polls, setPolls] = useState<PollSummary[]>([]);
   const [view, setView] = useState<"home" | "poll">("home");
   const [searchQuery, setSearchQuery] = useState("");
@@ -169,6 +286,12 @@ export function App() {
     summary?: string;
   } | null>(null);
   const [questionFocus, setQuestionFocus] = useState(0);
+  const guestCard = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!questionFocus) return;
+    guestCard.current?.scrollIntoView?.({ block: "start" });
+    guestCard.current?.focus();
+  }, [questionFocus]);
   const [startEditing, setStartEditing] = useState(false);
   const [thinking, setThinking] = useState(false);
   const activeSession = session?.pollId === activePollId ? session : null;
@@ -226,6 +349,7 @@ export function App() {
   const {
     embedInfo,
     embedAuthError,
+    embedEnabled,
     embedReady,
     showBuiltinChat,
     embedAttempt,
@@ -362,8 +486,14 @@ export function App() {
       setStartEditing(Boolean(opts?.startEditing));
       setIsFirstVisit(Boolean(opts?.firstVisit));
       setActivePollId(pollId);
+      onPollRef.current?.(pollId);
       setView("poll");
       void loadComments(pollId, "balanced");
+      if (readOnly) {
+        setBusy(false);
+        void ensureEmbedToken();
+        return;
+      }
       void fetchResults(pollId)
         .then((res) => {
           if (resultsReqRef.current === resultsReqId) {
@@ -405,7 +535,7 @@ export function App() {
         }
       }
     },
-    [ensureEmbedToken, loadComments],
+    [ensureEmbedToken, loadComments, readOnly],
   );
 
   const loadInitialPolls = useCallback(async () => {
@@ -415,7 +545,9 @@ export function App() {
       const data = await fetchPolls();
       const loaded = Array.isArray(data?.polls) ? data.polls : [];
       setPolls(loaded);
-      const trending = pickTrendingPoll(loaded);
+      const trending =
+        loaded.find((p) => p.id === initialId.current) ??
+        pickTrendingPoll(loaded);
       if (trending) {
         const firstVisit = Boolean(initialFirstVisitRef.current);
         if (firstVisit) markSeenIntro();
@@ -831,6 +963,22 @@ export function App() {
     }
   };
 
+  const account = (
+    <>
+      {notice && (
+        <div className="error-banner" role="alert">
+          {notice}
+        </div>
+      )}
+      <Account
+        access={access}
+        pollId={activePollId}
+        busy={savingVote}
+        onRefresh={onRefresh}
+      />
+    </>
+  );
+
   if (loading) {
     return (
       <main className="state-panel" aria-busy="true">
@@ -844,6 +992,7 @@ export function App() {
     return (
       <main className="state-panel">
         <h1>Poll Agent</h1>
+        {account}
         {error ? (
           <div className="error-banner" role="alert">
             <span>{error}</span>
@@ -916,7 +1065,8 @@ export function App() {
     activeSession?.messages.filter(
       (message) => message.content !== activePoll?.prompt,
     ) ?? [];
-  const aiAvailable = Boolean(activePoll) && !showHome;
+  const aiAvailable =
+    Boolean(activePoll) && !showHome && (!readOnly || embedEnabled);
   const aiOpen = aiAvailable && aiDrawerOpen;
   const navOpen = isDesktop ? railOpen : mobileNavOpen;
   function setNavigationOpen(open: boolean) {
@@ -1040,6 +1190,7 @@ export function App() {
       </Drawer>
       {showHome && (
         <main className="home-shell" id="browse">
+          {account}
           <header className="home-header">
             <div>
               {activePoll && (
@@ -1119,6 +1270,7 @@ export function App() {
       )}
 
       <main className="poll-path" hidden={showHome}>
+        {!showHome && account}
         {(error || ballotLookupFailed) && (
           <div className="error-banner" role="alert">
             <span>
@@ -1175,25 +1327,44 @@ export function App() {
         </fieldset>
         {activePoll && (
           <>
-            <PollCard
-              key={activePoll.id}
-              poll={activePoll}
-              savedBallot={savedBallot}
-              results={results}
-              copy={cardContent?.copy ?? null}
-              draftPairs={draftBallot}
-              suggestedOption={suggestedOption}
-              focusRequest={questionFocus}
-              startEditing={startEditing}
-              busy={busy || ballotLookupFailed}
-              onSaveVote={handleSubmitBallot}
-              onClearDraft={() => {
-                setDraftBallot(null);
-                // Keeping the saved vote can reveal an option added during edits.
-                void handleGetResults();
-              }}
-              onAddOption={handleAddOption}
-            />
+            {readOnly ? (
+              <section
+                ref={guestCard}
+                tabIndex={-1}
+                className="vote-card"
+                aria-labelledby="guest-question"
+              >
+                <p className="pc-top">{activePoll.title}</p>
+                <h2 id="guest-question" className="pc-prompt">
+                  {activePoll.prompt}
+                </h2>
+                <ul className="guest-options">
+                  {activePoll.themes.map((theme) => (
+                    <li key={theme.optionId}>{theme.label}</li>
+                  ))}
+                </ul>
+              </section>
+            ) : (
+              <PollCard
+                key={activePoll.id}
+                poll={activePoll}
+                savedBallot={savedBallot}
+                results={results}
+                copy={cardContent?.copy ?? null}
+                draftPairs={draftBallot}
+                suggestedOption={suggestedOption}
+                focusRequest={questionFocus}
+                startEditing={startEditing}
+                busy={busy || ballotLookupFailed}
+                onSaveVote={handleSubmitBallot}
+                onClearDraft={() => {
+                  setDraftBallot(null);
+                  // Keeping the saved vote can reveal an option added during edits.
+                  void handleGetResults();
+                }}
+                onAddOption={handleAddOption}
+              />
+            )}
             {article && <ArticleCard key={article.id} article={article} />}
             {hasVoted && nextPoll && pathReady && (
               <fieldset disabled={savingVote} className="fieldset-contents">
@@ -1214,9 +1385,9 @@ export function App() {
               endorsedIds={endorsedCommentIds}
               endorsingIds={endorsingCommentIds}
               onRetry={() => void loadComments(activePoll.id, "balanced")}
-              onEndorseComment={handleEndorseComment}
+              onEndorseComment={readOnly ? undefined : handleEndorseComment}
               draftFromAgent={commentDraftFromAgent}
-              onPostComment={handlePostComment}
+              onPostComment={readOnly ? undefined : handlePostComment}
             />
           </>
         )}
@@ -1270,22 +1441,28 @@ export function App() {
                   poll={activePoll}
                   embedToken={embedInfo.embedToken}
                   appOrigin={embedInfo.appOrigin}
-                  results={results}
+                  results={hasVoted ? results : null}
                   comments={comments}
                   cards={cardContent}
                   isFirstVisit={isFirstVisit}
                   onReady={handleEmbedReady}
                   onAuthError={handleEmbedAuthError}
                   onTimeoutRetry={handleRetryEmbed}
-                  onSelectOption={handleSelectTrending}
-                  onProposeBallot={handleBridgeProposeBallot}
-                  onGetResults={handleGetResults}
+                  onSelectOption={readOnly ? refuseWrite : handleSelectTrending}
+                  onProposeBallot={
+                    readOnly ? signInRequired : handleBridgeProposeBallot
+                  }
+                  onGetResults={hasVoted ? handleGetResults : undefined}
                   onGetComments={handleBridgeGetComments}
-                  onProposeComment={handleBridgeProposeComment}
-                  onAddAndSelectOption={handleBridgeAddAndSelect}
+                  onProposeComment={
+                    readOnly ? signInRequired : handleBridgeProposeComment
+                  }
+                  onAddAndSelectOption={
+                    readOnly ? refuseWrite : handleBridgeAddAndSelect
+                  }
                 />
               )}
-            {showBuiltinChat && activePoll && (
+            {!readOnly && showBuiltinChat && activePoll && (
               <div className="builtin-chat-card">
                 <section
                   ref={conversationRef}

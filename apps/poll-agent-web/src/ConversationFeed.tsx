@@ -76,12 +76,14 @@ export interface ConversationFeedProps {
   onRetry?: (() => void) | undefined;
   onEndorseComment?: ((commentId: string) => Promise<void> | void) | undefined;
   draftFromAgent?: { content: string; anonymous?: boolean } | null;
-  onPostComment: (input: {
-    content: string;
-    optionId?: string | null;
-    anonymous: boolean;
-    authorLabel?: string;
-  }) => Promise<{ ok: boolean; error?: string }>;
+  onPostComment:
+    | undefined
+    | ((input: {
+        content: string;
+        optionId?: string | null;
+        anonymous: boolean;
+        authorLabel?: string;
+      }) => Promise<{ ok: boolean; error?: string }>);
 }
 
 export function ConversationFeed({
@@ -131,7 +133,7 @@ export function ConversationFeed({
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     const clean = text.trim();
-    if (clean.length < 3 || submitting) return;
+    if (!onPostComment || clean.length < 3 || submitting) return;
     setSubmitting(true);
     setFeedback(null);
     try {
@@ -231,7 +233,9 @@ export function ConversationFeed({
           </div>
         ) : pollComments.length === 0 ? (
           <p className="conversation-status">
-            No comments yet — start the conversation.
+            {onPostComment
+              ? "No comments yet — start the conversation."
+              : "No comments yet."}
           </p>
         ) : null}
         {pollComments.length > 0 && (
@@ -240,54 +244,56 @@ export function ConversationFeed({
           </ul>
         )}
 
-        <form className="comment-form" onSubmit={(e) => void handleSubmit(e)}>
-          <textarea
-            ref={inputRef}
-            className="comment-input"
-            aria-label="Add your perspective"
-            placeholder="Add your perspective…"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            maxLength={600}
-            rows={2}
-            disabled={submitting}
-          />
-          {feedback && (
-            <p className="comment-error" role="alert">
-              {feedback}
-            </p>
-          )}
-          <div className="comment-controls">
-            <label className="anon-toggle">
-              <input
-                type="checkbox"
-                checked={anonymous}
-                onChange={(e) => setAnonymous(e.target.checked)}
-                disabled={submitting}
-              />
-              <span>Post anonymously</span>
-            </label>
-            {!anonymous && (
-              <input
-                type="text"
-                className="author-input"
-                aria-label="Display name (optional)"
-                placeholder="Name (optional)"
-                value={authorLabel}
-                onChange={(e) => setAuthorLabel(e.target.value)}
-                maxLength={40}
-                disabled={submitting}
-              />
+        {onPostComment && (
+          <form className="comment-form" onSubmit={(e) => void handleSubmit(e)}>
+            <textarea
+              ref={inputRef}
+              className="comment-input"
+              aria-label="Add your perspective"
+              placeholder="Add your perspective…"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              maxLength={600}
+              rows={2}
+              disabled={submitting}
+            />
+            {feedback && (
+              <p className="comment-error" role="alert">
+                {feedback}
+              </p>
             )}
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={submitting || text.trim().length < 3}
-            >
-              {submitting ? "Posting…" : "Post"}
-            </button>
-          </div>
-        </form>
+            <div className="comment-controls">
+              <label className="anon-toggle">
+                <input
+                  type="checkbox"
+                  checked={anonymous}
+                  onChange={(e) => setAnonymous(e.target.checked)}
+                  disabled={submitting}
+                />
+                <span>Post anonymously</span>
+              </label>
+              {!anonymous && (
+                <input
+                  type="text"
+                  className="author-input"
+                  aria-label="Display name (optional)"
+                  placeholder="Name (optional)"
+                  value={authorLabel}
+                  onChange={(e) => setAuthorLabel(e.target.value)}
+                  maxLength={40}
+                  disabled={submitting}
+                />
+              )}
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={submitting || text.trim().length < 3}
+              >
+                {submitting ? "Posting…" : "Post"}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
     </section>
   );

@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { App } from "../src/App.js";
+import { Workspace as App } from "../src/App.js";
 import { fetchEmbedToken } from "../src/api.js";
 import type { PollResults, VotePair } from "../src/api.js";
 
@@ -2016,6 +2016,12 @@ describe("Poll Agent Web UI", () => {
         }
         if (url === "/api/polls/park-upgrade/results") {
           return parkResultsPromise;
+        }
+        // Q-003: the embed sees results only after this voter has voted.
+        if (url === "/api/polls/transit-priority/my-vote") {
+          return jsonResponse({
+            ballot: [{ optionId: "bus-lanes", value: 1 }],
+          });
         }
         if (url === "/api/polls/transit-priority/results") {
           return jsonResponse({
