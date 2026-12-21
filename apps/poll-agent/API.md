@@ -93,6 +93,13 @@ Clears the Poll Agent session cookie and returns 204 with no body. Pulse
 and LL-Lamb embed sessions are independent. Signing out of Pulse does not
 invalidate an existing Poll Agent session.
 
+The web client checks `/api/auth/me` before opening a voting session. A 404
+selects anonymous mode. Other lookup failures allow browsing with a retry.
+Guests can read questions, results and comments. Signing in returns to
+`/?poll=<id>` when the poll is still listed. A failed callback shows a retry
+notice. Signing out or receiving `401 sign_in_required` drops private edits
+and restores read-only browsing.
+
 ## Live endpoints
 
 ### `GET /api/health`

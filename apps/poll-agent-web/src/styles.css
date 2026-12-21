@@ -2280,3 +2280,26 @@ svg.line .dot {
   color: var(--danger-text);
   font-size: 0.875rem;
 }
+
+.account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+.account-row .btn {
+  min-height: 44px;
+}
+.guest-options {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.guest-options li {
+  padding-block: 12px;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}

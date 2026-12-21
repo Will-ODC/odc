@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { App } from "../src/App.js";
+import { Workspace as App } from "../src/App.js";
 import { fetchEmbedToken } from "../src/api.js";
 import type { PollResults, VotePair } from "../src/api.js";
 

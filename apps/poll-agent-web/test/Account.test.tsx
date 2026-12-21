@@ -1,0 +1,145 @@
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import { App } from "../src/App.js";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  history.replaceState(null, "", "/");
+});
+
+function setup(status = 200, member = false, expired = false) {
+  vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+  const poll = {
+    id: "bus",
+    title: "Transit",
+    prompt: "Which route?",
+    optionCount: 1,
+    totalVotes: 0,
+    themes: [{ optionId: "east", label: "East", summary: "", rank: 1 }],
+  };
+  const requests = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/auth/me")
+      return Response.json({ signedIn: member }, { status });
+    if (url === "/api/auth/sign-out" && init?.method === "POST") {
+      member = false;
+      return new Response(null, { status: 204 });
+    }
+    if (url === "/api/polls")
+      return Response.json({
+        polls: [
+          {
+            ...poll,
+            id: "park",
+            title: "Park",
+            prompt: "Which park?",
+            totalVotes: 10,
+          },
+          poll,
+        ],
+      });
+    if (url.endsWith("/sessions"))
+      return expired
+        ? Response.json({ error: "sign_in_required" }, { status: 401 })
+        : Response.json({
+            session: {
+              pollId: "bus",
+              id: "s",
+              messages: [],
+              state: "conversing",
+            },
+          });
+    if (url.includes("/comments"))
+      return Response.json({
+        comments: [
+          {
+            id: "a",
+            pollId: "bus",
+            content: "East, please",
+            authorLabel: "Neighbor",
+            createdAt: "2026-12-01T00:00:00Z",
+            endorsements: 1,
+          },
+        ],
+      });
+    if (url === "/api/auth/pulse/start")
+      return Response.json({}, { status: 429 });
+    return Response.json({ enabled: false, ballot: null });
+  });
+  vi.stubGlobal("fetch", requests);
+  history.replaceState(
+    null,
+    "",
+    "/?poll=bus" + (member ? "" : "&signIn=failed"),
+  );
+  render(<App />);
+  return requests;
+}
+
+it("keeps guests on the requested poll with public comments and a retryable sign-in prompt", async () => {
+  const requests = setup();
+  expect(await screen.findByText("East, please")).toBeTruthy();
+  expect(screen.getByText(/Sign-in failed/)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Which route?" })).toBeTruthy();
+  expect(document.querySelector(".comment-input")).toBeNull();
+  expect(
+    requests.mock.calls.some(([url]) => /\/(sessions|my-vote)$/.test(url)),
+  ).toBe(false);
+  await userEvent.click(
+    screen.getByRole("button", { name: "Sign in with Pulse" }),
+  );
+  expect(await screen.findByText(/Couldn’t open Pulse/)).toBeTruthy();
+  expect(requests).toHaveBeenCalledWith(
+    "/api/auth/pulse/start",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ returnTo: "/?poll=bus" }),
+    }),
+  );
+});
+
+it("clears private edits on sign out and checks the cookie again", async () => {
+  const requests = setup(200, true);
+  await screen.findByText("Signed in with Pulse");
+  await waitFor(() =>
+    expect(document.querySelector(".comment-input")).toBeTruthy(),
+  );
+  await userEvent.type(document.querySelector(".comment-input")!, "Draft");
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(await screen.findByText("Sign in with Pulse")).toBeTruthy();
+  expect(screen.queryByDisplayValue("Draft")).toBeNull();
+  expect(
+    requests.mock.calls.filter(([url]) => url === "/api/auth/me"),
+  ).toHaveLength(2);
+});
+
+it("returns to read-only browsing on session expiry", async () => {
+  setup(200, true, true);
+  expect(await screen.findByText(/Your session ended/)).toBeTruthy();
+  expect(screen.queryByText("Sign out")).toBeNull();
+});
+
+it("fails closed on a server error and lets the visitor retry", async () => {
+  const requests = setup(503);
+  await screen.findByText(/Couldn’t check sign-in/);
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByText(/Couldn’t check sign-in/);
+  expect(
+    requests.mock.calls.filter(([url]) => url === "/api/auth/me"),
+  ).toHaveLength(2);
+  expect(requests.mock.calls.some(([url]) => url.endsWith("/sessions"))).toBe(
+    false,
+  );
+});
+
+it("keeps voting available on anonymous deployments", async () => {
+  const requests = setup(404);
+  await waitFor(() =>
+    expect(requests.mock.calls.some(([url]) => url.endsWith("/sessions"))).toBe(
+      true,
+    ),
+  );
+  expect(screen.queryByText("Sign in with Pulse")).toBeNull();
+});

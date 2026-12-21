@@ -122,6 +122,9 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     });
   const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
   if (!res.ok) {
+    if (res.status === 401 && data.error === "sign_in_required") {
+      window.dispatchEvent(new Event("poll-agent:signed-out"));
+    }
     throw Object.assign(
       new Error(data.error ?? `Request failed (${res.status})`),
       { status: res.status },
@@ -299,4 +302,34 @@ export function endorseComment(
     `/api/polls/${encodeURIComponent(pollId)}/comments/${encodeURIComponent(commentId)}/endorse`,
     { method: "POST" },
   );
+}
+
+export type Access = "anonymous" | "guest" | "member" | "unavailable";
+
+export async function checkAccess(): Promise<Access> {
+  try {
+    const me = await requestJson<{ signedIn: boolean }>("/api/auth/me", {
+      cache: "no-store",
+    });
+    if (typeof me.signedIn !== "boolean") return "unavailable";
+    return me.signedIn ? "member" : "guest";
+  } catch (error) {
+    // ADR-0056: only anonymous deployments omit the auth routes.
+    return error instanceof Error && "status" in error && error.status === 404
+      ? "anonymous"
+      : "unavailable";
+  }
+}
+
+export function startSignIn(pollId: string | null) {
+  return requestJson<{ url: string }>("/api/auth/pulse/start", {
+    method: "POST",
+    body: JSON.stringify({
+      returnTo: pollId ? "/?poll=" + encodeURIComponent(pollId) : "/",
+    }),
+  });
+}
+
+export function signOut() {
+  return requestJson<void>("/api/auth/sign-out", { method: "POST" });
 }
