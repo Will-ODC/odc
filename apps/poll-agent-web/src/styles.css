@@ -2392,3 +2392,83 @@ svg.line .dot {
   min-height: 44px;
   min-width: 44px;
 }
+.home-actions,
+.create-top-bar,
+.create-header-row,
+.create-actions,
+.create-choice-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.create-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.create-top-bar .account-row,
+.create-choice-edit input {
+  flex: 1;
+}
+.create-header-row {
+  justify-content: space-between;
+}
+.create-header-row h2,
+.create-match-title,
+.create-match-prompt,
+.create-disclosure {
+  margin: 0;
+}
+.create-header-row h2 {
+  font-size: 1.125rem;
+}
+.create-card,
+.create-form,
+.create-review,
+.create-choices-group,
+.create-match-box,
+.create-field {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.create-field {
+  gap: 6px;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.create-field input,
+.create-field textarea,
+.create-field select,
+.create-choice-edit input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+.create-choices-group,
+.create-match-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  margin: 0;
+}
+.create-match-box {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.create-choices-group legend,
+.create-match-title {
+  font-weight: 600;
+}
+.create-disclosure {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+.create-card .btn {
+  min-height: 44px;
+}

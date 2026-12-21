@@ -31,6 +31,7 @@ import {
   type VotePair,
 } from "./api.js";
 import { Account } from "./Account.js";
+import { CreatePoll } from "./CreatePoll.js";
 import { ConversationFeed } from "./ConversationFeed.js";
 import { Drawer, PanelToggleIcon } from "./Drawer.js";
 import { LeftNav } from "./LeftNav.js";
@@ -239,12 +240,13 @@ export function App() {
         current.current = id;
       }}
       notice={
-        notice && access === "member"
+        notice === "Sign-in failed. Try again with Pulse." &&
+        access === "member"
           ? "Sign-in failed. Your previous session is still active."
           : notice
       }
-      onRefresh={() => {
-        setNotice("");
+      onRefresh={(reason?: string) => {
+        setNotice(reason ?? "");
         setAccess(null);
       }}
     />
@@ -268,14 +270,14 @@ export function Workspace({
   initialPoll?: string | null;
   onPollChange?: (id: string) => void;
   notice?: string;
-  onRefresh?: () => void;
+  onRefresh?: (reason?: string) => void;
 }) {
   const readOnly = access === "guest" || access === "unavailable";
   const initialId = useRef(initialPoll);
   const onPollRef = useRef(onPollChange);
 
   const [polls, setPolls] = useState<PollSummary[]>([]);
-  const [view, setView] = useState<"home" | "poll">("home");
+  const [view, setView] = useState<"home" | "poll" | "create">("home");
   const [searchQuery, setSearchQuery] = useState("");
   const [activePollId, setActivePollId] = useState<string | null>(null);
   const [session, setSession] = useState<PollSession | null>(null);
@@ -1021,6 +1023,9 @@ export function Workspace({
   }
 
   const showHome = view === "home";
+  const canCreate = access === "member";
+  const showCreate = view === "create" && canCreate;
+  const showPoll = !showHome && !showCreate;
   const cardContent =
     cards.status === "ready" && cards.cards.pollId === activePollId
       ? cards.cards
@@ -1066,7 +1071,7 @@ export function Workspace({
       (message) => message.content !== activePoll?.prompt,
     ) ?? [];
   const aiAvailable =
-    Boolean(activePoll) && !showHome && (!readOnly || embedEnabled);
+    Boolean(activePoll) && showPoll && (!readOnly || embedEnabled);
   const aiOpen = aiAvailable && aiDrawerOpen;
   const navOpen = isDesktop ? railOpen : mobileNavOpen;
   function setNavigationOpen(open: boolean) {
@@ -1108,17 +1113,41 @@ export function Workspace({
       <PanelToggleIcon side="right" open={false} />
     </button>
   );
+  async function openPublishedOrExisting(pollId: string) {
+    try {
+      const data = await fetchPolls();
+      setPolls(data.polls);
+    } catch {
+      // Keep existing poll list if refresh fails; still navigate to the poll.
+    }
+    history.replaceState(
+      history.state,
+      "",
+      "/?poll=" + encodeURIComponent(pollId),
+    );
+    goToPoll(pollId);
+  }
+
+  const openCreate = () => {
+    if (savingVoteRef.current) return;
+    setMobileNavOpen(false);
+    setView("create");
+  };
+
   const nav = (
     <LeftNav
       polls={polls}
       activePollId={activePoll?.id ?? null}
       showHome={showHome}
+      showCreate={showCreate}
+      canCreate={canCreate}
       savingVote={savingVote}
       onHome={() => {
         if (savingVoteRef.current) return;
         setMobileNavOpen(false);
         setView("home");
       }}
+      onCreate={openCreate}
       onPoll={(id) => {
         if (savingVoteRef.current) return;
         setMobileNavOpen(false);
@@ -1136,7 +1165,7 @@ export function Workspace({
     <div
       className={`layout${aiOpen && isDesktop ? " ai-docked-open" : ""}${isDesktop && railOpen ? " left-nav-docked-open" : ""}`}
     >
-      {!showHome && (
+      {showPoll && (
         <header className="path-header">
           {navToggle}
           <div className="path-header-inner">
@@ -1217,14 +1246,26 @@ export function Workspace({
                 </div>
               </div>
             </div>
-            <input
-              type="search"
-              className="search-input"
-              aria-label="Search open polls"
-              placeholder="Search polls…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
+            <div className="home-actions">
+              <input
+                type="search"
+                className="search-input"
+                aria-label="Search open polls"
+                placeholder="Search polls…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              {canCreate && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={savingVote}
+                  onClick={openCreate}
+                >
+                  Create a poll
+                </button>
+              )}
+            </div>
           </header>
 
           {filteredPolls.length === 0 ? (
@@ -1269,8 +1310,23 @@ export function Workspace({
         </main>
       )}
 
-      <main className="poll-path" hidden={showHome}>
-        {!showHome && account}
+      {showCreate && (
+        <main className="poll-path create-shell">
+          <div className="create-top-bar">
+            {navToggle}
+            {account}
+          </div>
+          <CreatePoll
+            onCancel={() => setView(activePoll ? "poll" : "home")}
+            onOpenExisting={(pollId) => void openPublishedOrExisting(pollId)}
+            onPublished={(pollId) => void openPublishedOrExisting(pollId)}
+            onSessionChanged={onRefresh}
+          />
+        </main>
+      )}
+
+      <main className="poll-path" hidden={!showPoll}>
+        {showPoll && account}
         {(error || ballotLookupFailed) && (
           <div className="error-banner" role="alert">
             <span>

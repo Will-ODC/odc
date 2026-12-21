@@ -4,8 +4,11 @@ interface LeftNavProps {
   polls: PollSummary[];
   activePollId: string | null;
   showHome: boolean;
+  showCreate?: boolean;
+  canCreate?: boolean;
   savingVote: boolean;
   onHome: () => void;
+  onCreate?: () => void;
   onPoll: (id: string) => void;
 }
 
@@ -13,8 +16,11 @@ export function LeftNav({
   polls,
   activePollId,
   showHome,
+  showCreate = false,
+  canCreate = false,
   savingVote,
   onHome,
+  onCreate,
   onPoll,
 }: LeftNavProps) {
   return (
@@ -27,10 +33,20 @@ export function LeftNav({
       >
         Home
       </button>
+      {canCreate && onCreate && (
+        <button
+          type="button"
+          aria-current={showCreate ? "page" : undefined}
+          disabled={savingVote}
+          onClick={onCreate}
+        >
+          Create a poll
+        </button>
+      )}
       {activePollId && (
         <button
           type="button"
-          aria-current={!showHome ? "page" : undefined}
+          aria-current={!showHome && !showCreate ? "page" : undefined}
           disabled={savingVote}
           onClick={() => onPoll(activePollId)}
         >
@@ -45,7 +61,9 @@ export function LeftNav({
               type="button"
               title={title}
               aria-current={
-                !showHome && id === activePollId ? "true" : undefined
+                !showHome && !showCreate && id === activePollId
+                  ? "true"
+                  : undefined
               }
               disabled={savingVote}
               onClick={() => onPoll(id)}
