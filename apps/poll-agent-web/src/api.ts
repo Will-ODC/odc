@@ -350,3 +350,80 @@ export async function signOut() {
   });
   notifyOtherTabs();
 }
+
+export interface PollDraft {
+  title: string;
+  prompt: string;
+  method: VotingMethodName;
+  labels: string[];
+}
+
+export interface PollMatch {
+  id: string;
+  prompt: string;
+}
+
+export interface CreationApiError extends Error {
+  status: number;
+  code?: string;
+  match?: PollMatch;
+}
+
+async function creationPost<T>(url: string, body: object): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw Object.assign(new Error("network_error"), { status: 0 });
+  }
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    match?: PollMatch;
+  } & T;
+  if (!res.ok) {
+    if (res.status === 401 && data.error === "sign_in_required") {
+      window.dispatchEvent(new Event("poll-agent:signed-out"));
+    }
+    const err: CreationApiError = Object.assign(
+      new Error(data.error ?? `Request failed (${res.status})`),
+      {
+        status: res.status,
+        ...(data.error ? { code: data.error } : {}),
+        ...(data.match ? { match: data.match } : {}),
+      },
+    );
+    throw err;
+  }
+  return data;
+}
+
+export function startCreationSession(nonce: string) {
+  return creationPost<{ proof: string }>("/api/poll-drafts/session", { nonce });
+}
+
+export function generatePollDraft(input: {
+  nonce: string;
+  proof: string;
+  idea: string;
+  distinctFrom?: string;
+}) {
+  return creationPost<{ draft: PollDraft }>("/api/poll-drafts", input);
+}
+
+export function publishPollDraft(input: {
+  nonce: string;
+  proof: string;
+  requestId: string;
+  draft: PollDraft;
+  confirmed: true;
+  distinctFrom?: string;
+}) {
+  return creationPost<{ id: string }>("/api/polls", input);
+}

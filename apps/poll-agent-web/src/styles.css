@@ -2303,3 +2303,71 @@ svg.line .dot {
   border-top: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
+
+.create-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+.create-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.create-preview-head h3 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+.create-preview-note,
+.create-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+.create-preview-prompt {
+  margin: 0;
+  font-weight: 600;
+}
+.create-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.create-choice-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  min-height: 44px;
+}
+.create-choice-row select {
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  min-width: 112px;
+}
+.create-choice-label {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.create-rank-actions {
+  display: flex;
+  gap: 6px;
+}
+.create-rank-actions .btn {
+  min-height: 44px;
+  min-width: 44px;
+}
