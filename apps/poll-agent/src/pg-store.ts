@@ -18,6 +18,13 @@ import {
   type PollSession,
   type TrendingTheme,
 } from "./domain.js";
+import {
+  RECENT_POLL_LIMIT,
+  checkReplay,
+  matchQuestion,
+  type PollQuestion,
+  type PublishConflict,
+} from "./poll-matches.js";
 import { SessionRegistry } from "./session-registry.js";
 import type { PollStore } from "./store.js";
 import type { VotePair } from "./voting-methods.js";
@@ -224,14 +231,45 @@ export class PgPollStore implements PollStore {
     return this.transaction((db) => this.insertPoll(db, poll, 0));
   }
 
+  async recentQuestions(db: Queryable = this.pool): Promise<PollQuestion[]> {
+    const { rows } = await db.query(
+      "SELECT id, prompt FROM poll_agent_polls ORDER BY created_at DESC, id DESC LIMIT $1",
+      [RECENT_POLL_LIMIT],
+    );
+    return rows.map((row) => ({
+      id: String(row.id),
+      prompt: String(row.prompt),
+    }));
+  }
+
+  publishPoll(
+    poll: Poll,
+    distinctFrom?: string,
+  ): Promise<PublishConflict | undefined> {
+    return this.transaction(async (db) => {
+      // Serialize only the final duplicate check and insert; readers proceed unblocked.
+      await db.query("LOCK TABLE poll_agent_polls IN SHARE ROW EXCLUSIVE MODE");
+      const existing = await this.loadPoll(db, poll.id);
+      if (existing) return checkReplay(existing, poll);
+      const conflict = matchQuestion(
+        await this.recentQuestions(db),
+        poll.prompt,
+        distinctFrom,
+      );
+      if (conflict) return conflict;
+      await this.insertPoll(db, poll, 1000);
+      return undefined;
+    });
+  }
+
   private async insertPoll(
     db: Queryable,
     poll: Poll,
     pollIdx: number,
   ): Promise<void> {
     await db.query(
-      `INSERT INTO poll_agent_polls (${POLL_COLUMNS}, sort_order)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)`,
+      `INSERT INTO poll_agent_polls (${POLL_COLUMNS}, sort_order, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, clock_timestamp())`,
       [
         poll.id,
         poll.title,

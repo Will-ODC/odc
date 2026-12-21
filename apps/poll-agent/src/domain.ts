@@ -5,6 +5,13 @@ import {
   type CommentSort,
   type PollComment,
 } from "./comments.js";
+import {
+  RECENT_POLL_LIMIT,
+  checkReplay,
+  matchQuestion,
+  type PollQuestion,
+  type PublishConflict,
+} from "./poll-matches.js";
 import { SessionRegistry } from "./session-registry.js";
 import type { PollStore } from "./store.js";
 import {
@@ -645,6 +652,7 @@ export function buildComment(poll: Poll, input: NewCommentInput): PollComment {
 
 export class InMemoryPollStore implements PollStore {
   private readonly polls = new Map<string, Poll>();
+  private readonly recent: PollQuestion[] = [];
   private readonly sessions = new SessionRegistry();
   // Map<pollId, Map<voterId, VotePair[]>> — one ADR-0021 ballot per voter per poll.
   private readonly votes = new Map<string, Map<string, VotePair[]>>();
@@ -667,10 +675,25 @@ export class InMemoryPollStore implements PollStore {
   createPoll(poll: Poll): void {
     if (this.polls.has(poll.id))
       throw new PollValidationError("Poll already exists");
+    this.recent.unshift({ id: poll.id, prompt: poll.prompt });
+    if (this.recent.length > RECENT_POLL_LIMIT) this.recent.pop();
     this.polls.set(
       poll.id,
       structuredClone({ ...poll, createdBy: poll.createdBy ?? null }),
     );
+  }
+
+  recentQuestions(): PollQuestion[] {
+    return this.recent.map((q) => ({ ...q }));
+  }
+
+  publishPoll(poll: Poll, distinctFrom?: string): PublishConflict | undefined {
+    const existing = this.polls.get(poll.id);
+    if (existing) return checkReplay(existing, poll);
+    const conflict = matchQuestion(this.recent, poll.prompt, distinctFrom);
+    if (conflict) return conflict;
+    this.createPoll(poll);
+    return undefined;
   }
 
   private ballots(pollId: string): VotePair[][] {

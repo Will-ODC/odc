@@ -1,4 +1,5 @@
 import type { CommentSort, PollComment } from "./comments.js";
+import type { PollQuestion, PublishConflict } from "./poll-matches.js";
 import type {
   NewCommentInput,
   Poll,
@@ -18,6 +19,11 @@ export type Awaitable<T> = T | Promise<T>;
 
 export interface PollStore {
   createPoll(poll: Poll): Awaitable<void>;
+  recentQuestions(): Awaitable<PollQuestion[]>;
+  publishPoll(
+    poll: Poll,
+    distinctFrom?: string,
+  ): Awaitable<PublishConflict | undefined>;
   listPolls(): Awaitable<Poll[]>;
   getPoll(pollId: string): Awaitable<Poll | undefined>;
   addOption(
