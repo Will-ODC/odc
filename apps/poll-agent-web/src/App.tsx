@@ -1065,7 +1065,9 @@ export function Workspace({
       (message) => message.content !== activePoll?.prompt,
     ) ?? [];
   const aiAvailable =
-    Boolean(activePoll) && !showHome && !(readOnly && showBuiltinChat);
+    Boolean(activePoll) &&
+    !showHome &&
+    (!readOnly || embedReady || Boolean(embedAuthError));
   const aiOpen = aiAvailable && aiDrawerOpen;
   const navOpen = isDesktop ? railOpen : mobileNavOpen;
   function setNavigationOpen(open: boolean) {

@@ -391,3 +391,31 @@ it("keeps live tallies out of embed prompt and context until a signed-in voter v
     sessionStorage.clear();
   }
 });
+
+it("keeps the guest AI drawer closed while embed availability is still loading", async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+  const requests = setup(200, false, false, false);
+  const respond = requests.getMockImplementation()!;
+  let releaseEmbed!: () => void;
+  const pendingEmbed = new Promise<Response>((resolve) => {
+    releaseEmbed = () => resolve(Response.json({ enabled: false }));
+  });
+  requests.mockImplementation((url, options) =>
+    url === "/api/embed/token" ? pendingEmbed : respond(url, options),
+  );
+  expect(await screen.findByText("East, please")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
+  const drawer = document.querySelector("#ai-drawer");
+  expect(drawer?.getAttribute("aria-hidden")).toBe("true");
+  releaseEmbed();
+  await waitFor(() =>
+    expect(
+      requests.mock.calls.some(([url]) => url === "/api/embed/token"),
+    ).toBe(true),
+  );
+  expect(drawer?.getAttribute("aria-hidden")).toBe("true");
+});
