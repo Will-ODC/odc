@@ -50,11 +50,9 @@ memory/          # INDEX.md (read first), STATE.md, pulse.md, pulse-development.
 **Exception:** a verifier build session reads only what its ticket lists
 (`odc-verifier-builder`); that list overrides this protocol.
 
-1. **`memory/INDEX.md`** — small on purpose. It names the two workstreams, says
-   where each stands in one line, and routes you to the 20 KB you actually need
-   instead of the 80 KB you do not. Read it before anything else.
-2. The memory entry it points you at: `memory/STATE.md` (ODC core) or
-   `memory/pulse.md` (pulse).
+1. Read `memory/INDEX.md` for routing. A minimal start with no task can stop here.
+2. For work, follow the relevant entry or entries for core, Pulse or Poll Agent.
+   Honor required full reads, including the Pulse plan's memory requirement.
 3. The governing documents for your task: for the ODC core, `docs/charter.md`
    and the current phase's section of `docs/implementation-plan.md`; then your
    GitHub issue (the work queue) and its design detail in
@@ -97,29 +95,12 @@ and limitations.
 
 ## Model routing
 
-The operator's standing instruction, verbatim: **"using opus as an orchestrator
-and for complex implementation, and sonnet for routine exploration and simple
-implementation."** Exception: Codex may take over as orchestrator when Claude
-usage runs out (operator, 2026-11-07), and delegated implementation, fixes, tests and
-lookups split about 50/50 between Codex and Claude, adjusted by usage
-(operator, 2026-11-14), except `contracts/`, ADRs and either verifier;
-see `odc-orchestration`.
-
-**`.claude/skills/odc-orchestration` is the single home** for what that means:
-the routing table, the simple-versus-complex line, how to write a subagent
-brief, how to run parallel agents in one working tree, and when not to spawn at
-all. Each `.claude/agents/*.md` carries its model in its `model:` field. Read the
-skill before delegating. When in doubt between Opus and Sonnet, route Opus.
-
-Default flow per unit of work: Opus plans → implement on a small branch (about half
-Codex, half Opus or Sonnet, per the skill) →
-fresh-context review per `.claude/agents/odc-reviewer.md` and root `REVIEW.md` (plus `odc-ui-reviewer`
-for UI) → the orchestrator merges on green CI, except the PRs the skill's "Merging"
-section lists, which need the operator's approval to merge.
-
-The isolation and fresh-context rules are **unaffected by model choice** — they
-are about what a context has _seen_, not which model it runs. Two Opus contexts
-that saw the same thing are one context.
+Start with one primary agent per ticket. Choose among Neon, Opus and Astra
+by role under [odc-orchestration](.claude/skills/odc-orchestration/SKILL.md).
+There is no allocation target. Keep planning, implementation, checks and
+fixes together. A separate coordinator is optional. Independent reviews,
+operator approvals, reserved roles and isolation remain mandatory under
+“Merging” and the role rules.
 
 ## Workflow
 
