@@ -112,6 +112,7 @@ test(
       "021",
       "022",
       "023",
+      "024",
     ]);
     assert.deepEqual(
       (await pool.query("select id, vote_privacy from polls")).rows,
@@ -162,6 +163,7 @@ test(
       "021",
       "022",
       "023",
+      "024",
     ]);
     await assert.rejects(
       pool.query("update member_profile set display_name = 'verified voter'"),
@@ -320,7 +322,7 @@ test(
 
     await account(pool, "ada");
     await link(pool, orphan, "pub", "pv:orphan", "ada");
-    assert.deepEqual((await migrate(pool)).applied, ["023"]);
+    assert.deepEqual((await migrate(pool)).applied, ["023", "024"]);
   },
 );
 
@@ -332,7 +334,7 @@ test("023_backfills_only_existing_public_votes", options, async (t) => {
   const named = await pairedVote(pool, "pub", "pv:ada", "ada");
   const cookie = await vote(pool, "anon", "b:browser");
 
-  assert.deepEqual((await migrate(pool)).applied, ["023"]);
+  assert.deepEqual((await migrate(pool)).applied, ["023", "024"]);
   assert.deepEqual(
     (await pool.query("select id, public_vote_id from vote order by poll_id"))
       .rows,
@@ -421,7 +423,7 @@ test(
         );
       },
     );
-    assert.deepEqual(result.applied, ["023"]);
+    assert.deepEqual(result.applied, ["023", "024"]);
   },
 );
 
@@ -540,6 +542,7 @@ test(
       "021",
       "022",
       "023",
+      "024",
     ]);
   },
 );

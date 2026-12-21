@@ -17,6 +17,7 @@ import type {
   PublicMemberProfile,
   PublicVotesPage,
   RemoveVoteOutcome,
+  PollAgentInfo,
   PulseApi,
   RequestLinkResult,
   RedeemedVoter,
@@ -46,6 +47,32 @@ export class HttpPulseApi implements PulseApi {
   ) {
     this.#base = base.replace(/\/$/, "");
     this.#fetch = doFetch;
+  }
+
+  async pollAgentInfo(): Promise<PollAgentInfo> {
+    const body = await this.#send<PollAgentInfo>("GET", "/connect/poll-agent");
+    if (body?.enabled === false) return { enabled: false };
+    if (
+      body?.enabled === true &&
+      /^https?:\/\//.test(body.cancelUrl) &&
+      new URL(body.cancelUrl).origin + "/" === body.cancelUrl
+    )
+      return body;
+    throw new ApiError(200, "pulse sent a response the app couldn't read.");
+  }
+
+  async connectPollAgent(state: string, accountId: string): Promise<string> {
+    const body = await this.#send<unknown>(
+      "POST",
+      "/connect/poll-agent",
+      { state },
+      undefined,
+      { "X-Pulse-Account": accountId },
+    );
+    const url = stringField(body, "url");
+    if (!url || !/^https?:\/\//.test(url))
+      throw new ApiError(200, "pulse sent a response the app couldn't read.");
+    return url;
   }
 
   async requestLink(

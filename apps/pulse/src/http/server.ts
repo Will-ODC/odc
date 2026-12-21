@@ -1,3 +1,4 @@
+import { registerConnectRoutes, type ConnectOptions } from "./connect.js";
 import { registerContributionRoutes } from "./contributions.js";
 import type { ContributionsStore } from "../contributions/store.js";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -73,6 +74,7 @@ privateProxies.addSubnet("192.168.0.0", 16);
 privateProxies.addSubnet("fc00::", 7, "ipv6");
 
 export interface ServerDeps {
+  connect?: ConnectOptions;
   /** Public-only MCP reads; defaults to this API’s loopback listener. */
   mcp?: McpReadOptions;
   claims: ClaimService;
@@ -101,7 +103,7 @@ export interface ServerDeps {
   imageReadRateLimit?: { max: number; timeWindow: string };
   /**
    * The web client's origin, exactly as a browser sends it in `Origin`. Every
-   * mutation, including voting and suggestions, must come from
+   * browser mutation, including voting and suggestions, must come from
    * it. Trusted configuration only — never derived from `Host` or a forwarded
    * header. Without it every one of those is refused, since no origin can
    * match.
@@ -163,7 +165,7 @@ export interface ServerDeps {
    * How many proxies sit in front, so `request.ip` is the person and not the
    * proxy.
    *
-   * Every rate limit here keys on `request.ip`. Behind a reverse proxy with
+   * Address-based rate limits key on `request.ip`. Behind a reverse proxy with
    * this unset, every request carries the proxy's address, so one bucket is
    * shared by everyone: the eleventh person to ask for a sign-in link in an
    * hour is told "too many tries", and a single client can lock out the whole
@@ -362,6 +364,15 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
   const noStore = async (_request: FastifyRequest, reply: FastifyReply) => {
     reply.header("Cache-Control", "no-store");
   };
+
+  registerConnectRoutes(app, {
+    connect: deps.connect,
+    webOrigin: deps.webOrigin,
+    voters: deps.voters,
+    currentSession,
+    now,
+    noStore,
+  });
 
   // Confirm only votes held by this browser, without issuing a ballot cookie.
   // The votes store receives one-way codes and a lock key, never an account id.

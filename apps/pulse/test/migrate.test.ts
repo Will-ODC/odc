@@ -47,6 +47,7 @@ const AT = new Date("2026-09-11T09:30:00.123Z");
 const TABLES = [
   "allowed_domain",
   "community",
+  "connect_code",
   "content_change",
   "contribution",
   "contribution_replay",
@@ -121,6 +122,7 @@ test("applies_a_fresh_schema", { skip }, async () => {
       "021",
       "022",
       "023",
+      "024",
     ]);
     assert.deepEqual(await tablesIn(pool, schema), TABLES);
   });
@@ -739,6 +741,8 @@ test(
       assert.deepEqual(await indexesIn(pool, schema), [
         "allowed_domain_pkey",
         "community_pkey",
+        "connect_code_expiry",
+        "connect_code_pkey",
         "content_change_pkey",
         "content_change_target_idx",
         "contribution_image_id_key",

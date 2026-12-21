@@ -1,3 +1,4 @@
+import { PostgresConnectStore } from "../connect/pg-store.js";
 import type { Pool } from "pg";
 import { PostgresCreationStore } from "../authoring/pg-store.js";
 import type { CreationOptions } from "../authoring/store.js";
@@ -31,6 +32,7 @@ export function createPostgresStores(
   const { passwordThrottleSecret } = options;
   let creation: PostgresCreationStore | undefined;
   return {
+    connectCodes: new PostgresConnectStore(pool),
     voters: new PostgresVoterStore(pool),
     votes: new PostgresVotingStore(pool),
     suggestions: new PostgresSuggestionStore(pool),

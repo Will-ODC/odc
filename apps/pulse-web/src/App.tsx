@@ -1,3 +1,4 @@
+import { ConnectPollAgent } from "./screens/ConnectPollAgent.js";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { PulseApi } from "./api/types.js";
@@ -216,6 +217,24 @@ export function App({
             {...(relatedPollIds ? { relatedPollIds } : {})}
             onChoose={(id) => browser.go({ kind: "conversation", pollId: id })}
           />
+        );
+      case "connect":
+        return (
+          <SignInPage key={at.state} api={api}>
+            {(session) => (
+              <ConnectPollAgent
+                key={
+                  session.status === "signedIn" ? session.me.id : session.status
+                }
+                api={api}
+                session={session}
+                state={at.state}
+                onSignIn={() =>
+                  browser.replace({ kind: "signIn", returnTo: at })
+                }
+              />
+            )}
+          </SignInPage>
         );
       case "signIn":
         return (

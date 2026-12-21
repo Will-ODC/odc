@@ -192,7 +192,10 @@ Optional: `PULSE_PASSWORD_SIGN_IN` (defaults off, see [DEPLOY.md](./DEPLOY.md)),
 [the deploy guide](DEPLOY.md#proxy-configuration-required-before-going-live)),
 `PULSE_DATABASE_SCHEMA`, `PULSE_OWNER_EMAIL` (the owner, who may grant
 unlimited posting; unset means nobody, and a value that is not an address
-stops the start). `PULSE_WEB_ORIGIN` is also the only `Origin` that sign-in,
+stops the start), and the Poll Agent sign-in connect group
+(`PULSE_CONNECT_POLL_AGENT_SECRET`, `PULSE_CONNECT_REF_SECRET`,
+`POLL_AGENT_CALLBACK_URL`; off unless all three are set — see
+[DEPLOY.md](./DEPLOY.md) and [API.md](./API.md)). `PULSE_WEB_ORIGIN` is also the only `Origin` that sign-in,
 link redemption, sign-out, voting, suggestions and poll creation accept.
 Plain `RESEND_API_KEY` and `DATABASE_URL` are ignored.
 
