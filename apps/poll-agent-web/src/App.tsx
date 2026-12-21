@@ -174,7 +174,9 @@ export function App() {
     if (access !== null) return;
     let live = true;
     void checkAccess().then((next) => {
-      if (live) setAccess(next);
+      if (!live) return;
+      if (next === "member") setNotice("");
+      setAccess(next);
     });
     return () => {
       live = false;

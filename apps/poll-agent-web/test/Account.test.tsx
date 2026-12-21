@@ -231,3 +231,16 @@ it("drops the previous member's draft when another tab changes the account", asy
   await screen.findByText("Signed in with Pulse");
   expect(screen.queryByDisplayValue("Private")).toBeNull();
 });
+
+it("clears stale sign-in notices after a cached guest page restores as a member", async () => {
+  const requests = setup();
+  await screen.findByText(/Sign-in failed/);
+  requests.mockResolvedValueOnce(Response.json({ signedIn: true }));
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    );
+  });
+  await screen.findByText("Signed in with Pulse");
+  expect(screen.queryByText(/Sign-in failed/)).toBeNull();
+});
