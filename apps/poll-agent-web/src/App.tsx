@@ -175,7 +175,6 @@ export function App() {
     let live = true;
     void checkAccess().then((next) => {
       if (!live) return;
-      if (next === "member") setNotice("");
       setAccess(next);
     });
     return () => {
@@ -183,6 +182,11 @@ export function App() {
     };
   }, [access, revision]);
   useEffect(() => {
+    const url = new URL(location.href);
+    if (url.searchParams.get("signIn") === "failed") {
+      url.searchParams.delete("signIn");
+      history.replaceState(history.state, "", url);
+    }
     if (location.hash === "#connected") {
       history.replaceState(
         history.state,
@@ -199,7 +203,10 @@ export function App() {
     };
     window.addEventListener("storage", changed);
     const restore = (event: PageTransitionEvent) => {
-      if (event.persisted) setAccess(null);
+      if (!event.persisted) return;
+      setNotice("");
+      setAccess(null);
+      setRevision((previous) => previous + 1);
     };
     window.addEventListener("pageshow", restore);
     return () => {
@@ -231,7 +238,11 @@ export function App() {
       onPollChange={(id) => {
         current.current = id;
       }}
-      notice={notice}
+      notice={
+        notice && access === "member"
+          ? "Sign-in failed. Your previous session is still active."
+          : notice
+      }
       onRefresh={() => {
         setNotice("");
         setAccess(null);

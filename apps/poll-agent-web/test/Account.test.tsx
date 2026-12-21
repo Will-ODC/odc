@@ -10,7 +10,12 @@ afterEach(() => {
   history.replaceState(null, "", "/");
 });
 
-function setup(status = 200, member = false, expired = false) {
+function setup(
+  status = 200,
+  member = false,
+  expired = false,
+  failed = !member,
+) {
   vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
   const poll = {
     id: "bus",
@@ -72,7 +77,7 @@ function setup(status = 200, member = false, expired = false) {
   history.replaceState(
     null,
     "",
-    "/?poll=bus" + (member ? "" : "&signIn=failed"),
+    "/?poll=bus" + (failed ? "&signIn=failed" : ""),
   );
   render(<App />);
   return requests;
@@ -243,4 +248,10 @@ it("clears stale sign-in notices after a cached guest page restores as a member"
   });
   await screen.findByText("Signed in with Pulse");
   expect(screen.queryByText(/Sign-in failed/)).toBeNull();
+});
+
+it("reports a failed callback even when a previous sign-in is still valid", async () => {
+  setup(200, true, false, true);
+  await screen.findByText("Signed in with Pulse");
+  expect(screen.getByText(/Sign-in failed/)).toBeTruthy();
 });
