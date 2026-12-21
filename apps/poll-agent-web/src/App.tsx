@@ -178,6 +178,13 @@ export function App() {
     };
   }, [access]);
   useEffect(() => {
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) setAccess(null);
+    };
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
+  }, []);
+  useEffect(() => {
     const expire = () => {
       setNotice("Your session ended. Sign in again.");
       setAccess("guest");
@@ -245,6 +252,12 @@ export function Workspace({
     summary?: string;
   } | null>(null);
   const [questionFocus, setQuestionFocus] = useState(0);
+  const guestCard = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!questionFocus) return;
+    guestCard.current?.scrollIntoView?.({ block: "start" });
+    guestCard.current?.focus();
+  }, [questionFocus]);
   const [startEditing, setStartEditing] = useState(false);
   const [thinking, setThinking] = useState(false);
   const activeSession = session?.pollId === activePollId ? session : null;
@@ -441,6 +454,11 @@ export function Workspace({
       onPollRef.current?.(pollId);
       setView("poll");
       void loadComments(pollId, "balanced");
+      if (readOnly) {
+        setBusy(false);
+        void ensureEmbedToken();
+        return;
+      }
       void fetchResults(pollId)
         .then((res) => {
           if (resultsReqRef.current === resultsReqId) {
@@ -451,11 +469,6 @@ export function Workspace({
         .catch(() => {
           // Results graphic is best-effort on load.
         });
-      if (readOnly) {
-        setBusy(false);
-        void ensureEmbedToken();
-        return;
-      }
       try {
         let created: PollSession | null = null;
         let sessionError: string | null = null;
@@ -1017,7 +1030,8 @@ export function Workspace({
     activeSession?.messages.filter(
       (message) => message.content !== activePoll?.prompt,
     ) ?? [];
-  const aiAvailable = Boolean(activePoll) && !showHome;
+  const aiAvailable =
+    Boolean(activePoll) && !showHome && !(readOnly && showBuiltinChat);
   const aiOpen = aiAvailable && aiDrawerOpen;
   const navOpen = isDesktop ? railOpen : mobileNavOpen;
   function setNavigationOpen(open: boolean) {
@@ -1279,7 +1293,12 @@ export function Workspace({
         {activePoll && (
           <>
             {readOnly ? (
-              <section className="vote-card" aria-labelledby="guest-question">
+              <section
+                ref={guestCard}
+                tabIndex={-1}
+                className="vote-card"
+                aria-labelledby="guest-question"
+              >
                 <p className="pc-top">{activePoll.title}</p>
                 <h2 id="guest-question" className="pc-prompt">
                   {activePoll.prompt}

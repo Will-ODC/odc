@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
@@ -84,6 +84,7 @@ it("keeps guests on the requested poll with public comments and a retryable sign
   expect(screen.getByText(/Sign-in failed/)).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Which route?" })).toBeTruthy();
   expect(document.querySelector(".comment-input")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
   expect(
     requests.mock.calls.some(([url]) => /\/(sessions|my-vote)$/.test(url)),
   ).toBe(false);
@@ -142,4 +143,29 @@ it("keeps voting available on anonymous deployments", async () => {
     ),
   );
   expect(screen.queryByText("Sign in with Pulse")).toBeNull();
+});
+
+it("moves focus to a guest question chosen by keyboard from All polls", async () => {
+  setup();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("link", { name: "← All polls" }));
+  screen.getByRole("button", { name: /Which park/ }).focus();
+  await user.keyboard("{Enter}");
+  const region = await screen.findByRole("region", { name: "Which park?" });
+  expect(document.activeElement === region).toBe(true);
+});
+
+it("rechecks access on back-forward cache restore after leaving for Pulse", async () => {
+  const requests = setup();
+  await screen.findByText("Sign in with Pulse");
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    );
+  });
+  await waitFor(() =>
+    expect(
+      requests.mock.calls.filter(([url]) => url === "/api/auth/me"),
+    ).toHaveLength(2),
+  );
 });

@@ -95,7 +95,8 @@ invalidate an existing Poll Agent session.
 
 The web client checks `/api/auth/me` before opening a voting session. A 404
 selects anonymous mode. Other lookup failures allow browsing with a retry.
-Guests can read questions, results and comments. Signing in returns to
+Guests can read questions, options and comments. The card shows tallies
+only after voting (Q-003). The results API stays public. Signing in returns to
 `/?poll=<id>` when the poll is still listed. A failed callback shows a retry
 notice. Signing out or receiving `401 sign_in_required` drops private edits
 and restores read-only browsing.
