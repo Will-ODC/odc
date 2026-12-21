@@ -310,6 +310,7 @@ export async function checkAccess(): Promise<Access> {
   try {
     const me = await requestJson<{ signedIn: boolean }>("/api/auth/me", {
       cache: "no-store",
+      signal: AbortSignal.timeout(10000),
     });
     if (typeof me.signedIn !== "boolean") return "unavailable";
     return me.signedIn ? "member" : "guest";
@@ -323,13 +324,29 @@ export async function checkAccess(): Promise<Access> {
 
 export function startSignIn(pollId: string | null) {
   return requestJson<{ url: string }>("/api/auth/pulse/start", {
+    signal: AbortSignal.timeout(10000),
     method: "POST",
     body: JSON.stringify({
-      returnTo: pollId ? "/?poll=" + encodeURIComponent(pollId) : "/",
+      returnTo:
+        (pollId ? "/?poll=" + encodeURIComponent(pollId) : "/") + "#connected",
     }),
   });
 }
 
-export function signOut() {
-  return requestJson<void>("/api/auth/sign-out", { method: "POST" });
+export const authChangeKey = "poll-agent:auth-change";
+
+export function notifyOtherTabs() {
+  try {
+    localStorage.setItem(authChangeKey, crypto.randomUUID());
+  } catch {
+    // Browsers may disable storage. Never store credentials or identity here.
+  }
+}
+
+export async function signOut() {
+  await requestJson<void>("/api/auth/sign-out", {
+    method: "POST",
+    signal: AbortSignal.timeout(10000),
+  });
+  notifyOtherTabs();
 }

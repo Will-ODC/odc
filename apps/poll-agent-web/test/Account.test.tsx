@@ -96,7 +96,7 @@ it("keeps guests on the requested poll with public comments and a retryable sign
     "/api/auth/pulse/start",
     expect.objectContaining({
       method: "POST",
-      body: JSON.stringify({ returnTo: "/?poll=bus" }),
+      body: JSON.stringify({ returnTo: "/?poll=bus#connected" }),
     }),
   );
 });
@@ -168,4 +168,66 @@ it("rechecks access on back-forward cache restore after leaving for Pulse", asyn
       requests.mock.calls.filter(([url]) => url === "/api/auth/me"),
     ).toHaveLength(2),
   );
+});
+
+it.each(["/api/auth/me", "/api/auth/pulse/start", "/api/auth/sign-out"])(
+  "recovers from a stalled %s",
+  async (path) => {
+    const member = path.endsWith("out");
+    const requests = setup(200, member);
+    const respond = requests.getMockImplementation()!;
+    requests.mockImplementation(async (url, options) => {
+      if (url !== path) return respond(url, options);
+      const signal = options?.signal;
+      if (!signal) return new Promise<Response>(() => {});
+      return new Promise<Response>((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason)),
+      );
+    });
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const controller = new AbortController();
+      queueMicrotask(() => controller.abort());
+      return controller.signal;
+    });
+    if (path.endsWith("/me")) {
+      // Retry the probe after a cached page restoration.
+      await screen.findByText("Sign in with Pulse");
+      act(() => {
+        window.dispatchEvent(
+          new PageTransitionEvent("pageshow", { persisted: true }),
+        );
+      });
+      expect(await screen.findByText(/Couldn’t check sign-in/)).toBeTruthy();
+    } else {
+      const action = await screen.findByRole("button", {
+        name: member ? "Sign out" : "Sign in with Pulse",
+      });
+      await userEvent.click(action);
+      expect(
+        await screen.findByText(
+          member ? /Couldn’t sign out/ : /Couldn’t open Pulse/,
+        ),
+      ).toBeTruthy();
+      expect(action.hasAttribute("disabled")).toBe(false);
+    }
+    expect(timeout).toHaveBeenCalledWith(10000);
+  },
+);
+
+it("drops the previous member's draft when another tab changes the account", async () => {
+  const requests = setup(200, true);
+  await screen.findByText("Signed in with Pulse");
+  await userEvent.type(document.querySelector(".comment-input")!, "Private");
+  act(() => {
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: "poll-agent:auth-change" }),
+    );
+  });
+  await waitFor(() =>
+    expect(
+      requests.mock.calls.filter(([url]) => url === "/api/auth/me"),
+    ).toHaveLength(2),
+  );
+  await screen.findByText("Signed in with Pulse");
+  expect(screen.queryByDisplayValue("Private")).toBeNull();
 });

@@ -10,6 +10,8 @@ import {
 import {
   addPollOption,
   checkAccess,
+  authChangeKey,
+  notifyOtherTabs,
   type Access,
   endorseComment,
   fetchComments,
@@ -161,6 +163,7 @@ function AiSparkleIcon() {
 
 export function App() {
   const [access, setAccess] = useState<Access | null>(null);
+  const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState(() =>
     new URLSearchParams(location.search).get("signIn") === "failed"
       ? "Sign-in failed. Try again with Pulse."
@@ -176,13 +179,31 @@ export function App() {
     return () => {
       live = false;
     };
-  }, [access]);
+  }, [access, revision]);
   useEffect(() => {
+    if (location.hash === "#connected") {
+      history.replaceState(
+        history.state,
+        "",
+        location.pathname + location.search,
+      );
+      notifyOtherTabs();
+    }
+    const changed = (event: StorageEvent) => {
+      if (event.key !== authChangeKey) return;
+      setNotice("");
+      setAccess(null);
+      setRevision((previous) => previous + 1);
+    };
+    window.addEventListener("storage", changed);
     const restore = (event: PageTransitionEvent) => {
       if (event.persisted) setAccess(null);
     };
     window.addEventListener("pageshow", restore);
-    return () => window.removeEventListener("pageshow", restore);
+    return () => {
+      window.removeEventListener("storage", changed);
+      window.removeEventListener("pageshow", restore);
+    };
   }, []);
   useEffect(() => {
     const expire = () => {

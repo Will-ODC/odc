@@ -99,7 +99,9 @@ Guests can read questions, options and comments. The card shows tallies
 only after voting (Q-003). The results API stays public. Signing in returns to
 `/?poll=<id>` when the poll is still listed. A failed callback shows a retry
 notice. Signing out or receiving `401 sign_in_required` drops private edits
-and restores read-only browsing.
+and restores read-only browsing. The web client consumes the temporary
+`#connected` return fragment and uses a random storage event on login and
+logout to refresh other tabs. Auth requests time out after ten seconds.
 
 ## Live endpoints
 
