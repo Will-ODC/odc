@@ -660,14 +660,40 @@ it(
           },
         ],
       };
-      const outcomes = await Promise.all([
-        reopened.publishPoll(proposal),
-        store.publishPoll({
+      const barrier = await pool.connect();
+      let outcomes: Awaited<ReturnType<typeof store.publishPoll>>[];
+      try {
+        await barrier.query("BEGIN");
+        await barrier.query(
+          "LOCK TABLE poll_agent_polls IN SHARE ROW EXCLUSIVE MODE",
+        );
+        const { rows: pidRows } = await barrier.query<{ pid: number }>(
+          "SELECT pg_backend_pid() AS pid",
+        );
+        const holderPid = pidRows[0]!.pid;
+        const p1 = reopened.publishPoll(proposal);
+        const p2 = store.publishPoll({
           ...proposal,
           id: "concurrent-2",
           createdBy: "pulse:b",
-        }),
-      ]);
+        });
+        let blocked = 0;
+        const deadline = Date.now() + 2000;
+        while (blocked < 2 && Date.now() < deadline) {
+          const { rows } = await pool.query<{ n: number }>(
+            "SELECT count(*)::int AS n FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+            [holderPid],
+          );
+          blocked = rows[0]?.n ?? 0;
+          if (blocked < 2) await new Promise((r) => setTimeout(r, 15));
+        }
+        assert.equal(blocked, 2);
+        await barrier.query("ROLLBACK");
+        outcomes = await Promise.all([p1, p2]);
+      } finally {
+        await barrier.query("ROLLBACK").catch(() => undefined);
+        barrier.release();
+      }
       assert.equal(outcomes.filter((c) => c === undefined).length, 1);
       assert.equal(outcomes.filter((c) => c?.error === "duplicate").length, 1);
       const fresh = await PgPollStore.open(pool);

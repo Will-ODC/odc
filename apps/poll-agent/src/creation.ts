@@ -126,7 +126,11 @@ export function registerCreationRoutes(
         try {
           const draft = draftSchema.parse(await makeDraft(idea));
           return { draft };
-        } catch {
+        } catch (err) {
+          req.log.warn(
+            { errName: err instanceof Error ? err.name : "Error" },
+            "poll_draft_unavailable",
+          );
           return reply.code(503).send({ error: "draft_unavailable" });
         }
       },
@@ -157,7 +161,11 @@ export function registerCreationRoutes(
         if (!review.allowed) {
           return reply.code(422).send({ error: "poll_rejected" });
         }
-      } catch {
+      } catch (err) {
+        req.log.warn(
+          { errName: err instanceof Error ? err.name : "Error" },
+          "poll_screening_unavailable",
+        );
         return reply.code(503).send({ error: "screening_unavailable" });
       }
       // Stable opaque ID scoped to creator + requestId makes retries safe

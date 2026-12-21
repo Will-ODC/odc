@@ -21,7 +21,8 @@ error"}` without internal detail.
 Both stores keep the creator's voter ID privately as `createdBy`
 (`poll_agent_polls.created_by TEXT NULL` in PostgreSQL). Startup adds the column
 to existing databases. Seeded and legacy polls have no creator (`NULL`).
-There is no HTTP poll-creation endpoint yet.
+Pulse deployments create polls through `POST /api/polls` (see Signed-in
+creation).
 
 ## Pulse sign-in (ADR-0056)
 
@@ -145,9 +146,10 @@ distinctFrom? }`. Send only after explicit confirmation and screening
   explicitly acknowledge the match ID in `distinctFrom`. A newer unacknowledged
   similar match requires another check.
 - Invalid input returns 400 (`invalid_poll`), missing sign-in 401
-  (`sign_in_required`), invalid `Origin` 403 (`invalid_origin`), and changed
-  sessions 409 (`session_changed`). Generation and publication each allow ten
-  requests per account per minute per process (429 `rate_limited`).
+  (`sign_in_required`), invalid `Origin` 403 (`invalid_origin`), changed
+  sessions 409 (`session_changed`), bodies over 8 KiB 413, and non-JSON
+  content types 415. Generation and publication each allow ten requests per
+  account per minute per process (429 `rate_limited`).
 
 ## Live endpoints
 

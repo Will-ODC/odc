@@ -272,7 +272,13 @@ describe("Q-047 poll creation routes", () => {
     await assert.rejects(
       provider({ ...DRAFT, labels: ["Other / Unsure", "Yes"] })(IDEA),
     );
-    await assert.rejects(provider("x".repeat(40_000))(IDEA));
+    const oversized = createDraftProvider(env, async () =>
+      Response.json({
+        choices: [{ message: { content: JSON.stringify(DRAFT) } }],
+        padding: "x".repeat(40_000),
+      }),
+    );
+    await assert.rejects(oversized(IDEA), /draft_response_too_large/);
     assert.equal(
       draftSchema.safeParse({ ...DRAFT, labels: ["Yes", "Yes!"] }).success,
       false,
