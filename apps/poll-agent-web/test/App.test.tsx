@@ -2017,6 +2017,12 @@ describe("Poll Agent Web UI", () => {
         if (url === "/api/polls/park-upgrade/results") {
           return parkResultsPromise;
         }
+        // Q-003: the embed sees results only after this voter has voted.
+        if (url === "/api/polls/transit-priority/my-vote") {
+          return jsonResponse({
+            ballot: [{ optionId: "bus-lanes", value: 1 }],
+          });
+        }
         if (url === "/api/polls/transit-priority/results") {
           return jsonResponse({
             results: {

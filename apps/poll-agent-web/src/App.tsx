@@ -1440,7 +1440,7 @@ export function Workspace({
                   poll={activePoll}
                   embedToken={embedInfo.embedToken}
                   appOrigin={embedInfo.appOrigin}
-                  results={results}
+                  results={hasVoted ? results : null}
                   comments={comments}
                   cards={cardContent}
                   isFirstVisit={isFirstVisit}
@@ -1451,7 +1451,7 @@ export function Workspace({
                   onProposeBallot={
                     readOnly ? signInRequired : handleBridgeProposeBallot
                   }
-                  onGetResults={handleGetResults}
+                  onGetResults={hasVoted ? handleGetResults : async () => null}
                   onGetComments={handleBridgeGetComments}
                   onProposeComment={
                     readOnly ? signInRequired : handleBridgeProposeComment

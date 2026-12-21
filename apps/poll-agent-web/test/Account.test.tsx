@@ -255,3 +255,43 @@ it("reports a failed callback even when a previous sign-in is still valid", asyn
   await screen.findByText("Signed in with Pulse");
   expect(screen.getByText(/Sign-in failed/)).toBeTruthy();
 });
+
+it("keeps live tallies out of guest chat tools even with the embed enabled", async () => {
+  let getResults: (() => unknown) | undefined;
+  window.OnStep = {
+    defineTool: (tool) => {
+      if (tool.name === "get_results") getResults = () => tool.handler({});
+      return tool;
+    },
+    embed: () => {
+      const bridge = {
+        setContext: () => bridge,
+        defineAgent: () => bridge,
+        on: () => bridge,
+        openSession: () => bridge,
+      };
+      return bridge;
+    },
+  };
+  try {
+    const requests = setup();
+    const respond = requests.getMockImplementation()!;
+    requests.mockImplementation(async (url, options) =>
+      url === "/api/embed/token"
+        ? Response.json({
+            enabled: true,
+            embedToken: "token",
+            appOrigin: "https://ll-lamb.com",
+          })
+        : respond(url, options),
+    );
+    await waitFor(() => expect(getResults).toBeDefined());
+    expect(await getResults?.()).toMatchObject({ ok: false });
+    expect(requests.mock.calls.some(([url]) => url.endsWith("/results"))).toBe(
+      false,
+    );
+  } finally {
+    delete window.OnStep;
+    sessionStorage.clear();
+  }
+});
