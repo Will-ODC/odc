@@ -26,7 +26,7 @@ Run it headless in its own worktree:
   `denied_actions`; an empty `response` or any denied action means the run
   did not finish. Continue a run with `agy --resume <conversation_id> -p "…"`.
 - It loads neither `CLAUDE.md` nor `.claude/agents/`, so the brief names the
-  role file to read and follows "Writing a brief that actually works", with
+  role file to read and follows [“Writing a brief that actually works”](delegation.md#writing-a-brief-that-actually-works), with
   the git guardrails and a `Title:` line. The orchestrator commits, pushes
   and runs anything the sandbox cannot.
 - Never assign Antigravity `contracts/`, an ADR or either

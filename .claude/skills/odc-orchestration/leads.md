@@ -3,17 +3,18 @@
 Part of the `odc-orchestration` skill. A quoted section name refers to
 `SKILL.md` unless the section is in this file.
 
-## Leads: one level between the orchestrator and the implementers
+## Optional leads for independent features
 
-Decided by the operator 2026-10-08. Use this when an initiative has two or more
+Offer this optional workflow only when an initiative has two or more
 whole features that live in **separate folders** and the operator's direction
 is broad rather than step by step. One feature, or features that share files:
 stay flat and use `SKILL.md`.
 
 **Three levels.** The **orchestrator** is the session the operator talks to. It
 turns the operator's direction into one goal per lead. A **lead** owns one
-feature and one set of folders, and decides how to build it. **Implementers**
-and helpers are subagents the lead starts, routed by the routing table in `SKILL.md`.
+feature and one set of folders, and decides how to build it. The lead normally implements the feature directly. Use the routing table in
+`SKILL.md` and [delegation.md](delegation.md) for any required specialist or
+independent helper.
 
 **A lead must be its own session, not a subagent.** A subagent cannot start
 subagents, so a lead started with the Agent tool could not run implementers.
@@ -36,7 +37,7 @@ is the go-ahead. Each lead works in its own worktree. The two sessions talk with
 
 ### The lead's brief
 
-The five sections of "Writing a brief that actually works", plus:
+The five sections of [“Writing a brief that actually works”](delegation.md#writing-a-brief-that-actually-works), plus:
 
 - the goal in the operator's words, and every answer the operator has given;
 - its tickets, if any, and branch names;
@@ -59,9 +60,9 @@ The five sections of "Writing a brief that actually works", plus:
    Show it in the lead's own session and send it to the orchestrator. **Build
    nothing until a go arrives by the channel the brief names. Silence is not a
    yes:** never write "my pick goes ahead unless told otherwise".
-2. **Build the whole feature** on one local branch, with implementer and helper
-   subagents. The lead is the one context in its worktree that commits, and it
-   commits as it goes; its subagents get the git guardrails in "Parallel agents in one working tree".
+2. **Build the whole feature** on one local branch, keeping one author
+   through fixes. The lead is the one context in its worktree that commits, and it
+   commits as it goes; its subagents get the git guardrails in [“Parallel agents in one working tree”](delegation.md#parallel-agents-in-one-working-tree).
 3. **Check it itself:** the unit's tests, `pnpm -s format:check`, and for any
    screen, the real browser — green jsdom tests are not proof a screen works.
    `preview_start` reads `.claude/launch.json` from the checkout the session

@@ -95,11 +95,12 @@ and limitations.
 
 ## Model routing
 
-Use [odc-orchestration](.claude/skills/odc-orchestration/SKILL.md) before
-dispatching. Its routing table governs engine choice and its "Merging"
-section governs independent reviews and operator approval. Keep one author
-through fixes. A different model with the same history is still the same
-context for isolation purposes.
+Start with one primary agent per ticket. Choose among Neon, Opus and Astra
+by role under [odc-orchestration](.claude/skills/odc-orchestration/SKILL.md).
+There is no allocation target. Keep planning, implementation, checks and
+fixes together. A separate coordinator is optional. Independent reviews,
+operator approvals, reserved roles and isolation remain mandatory under
+“Merging” and the role rules.
 
 ## Workflow
 

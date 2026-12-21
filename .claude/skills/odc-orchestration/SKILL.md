@@ -1,89 +1,140 @@
 ---
 name: odc-orchestration
-description: Route ODC work by role, brief delegates, manage isolated worktrees, run independent reviews and apply the merge gate. Read before planning multi-step work, delegating, leading or merging.
+description: Select the ODC primary model, enforce independent review and merge gates, and coordinate optional delegated work. Use for routing, delegation, leads, review setup and merging.
 ---
 
-# ODC Orchestration
+# ODC development
 
-## The operator sets direction; the orchestrator settles the rest
+## Single-agent first
 
-The operator sets direction. The orchestrator turns it into work and decides
-everything the operator has not kept for themself. Ask the operator only about:
+Choose **one primary agent per ticket**. The primary owns the plan, edits,
+tests, documentation, self-check, PR and fixes. Keep routine decisions,
+lookups and test runs in that session. Run independent commands in parallel
+when safe. A multi-step task alone needs no coordinator.
 
-- **Direction** — what to build next, what to drop, which workstream goes
-  first.
-- **User-facing features** — what a user should see or be able to do, and
-  what "good enough" means for it.
-- **Critical functionality** — what votes count, who may vote, what stays
-  private, what is hashed or goes into `contracts/`, and charter rules. Use the routing table for implementation.
-- **Goals in tension** — when two goals pull apart and nothing written says
-  which wins.
-- **What the operator owns** — approving merges of the PRs listed in "Merging", audits, deploys, spending, a charter
-  conflict, and anything an ADR or memory entry reserves to the operator.
+In the rules below, **orchestrator** means the session responsible for
+the run. Normally that is the primary. It follows its engine’s review and
+merge procedure even when it authored the change. It can never serve as
+its own independent reviewer. Explicit leads and sandboxed delegates retain
+their limits on commits, reviews and merges.
 
-**Check the written goals before asking.** For the ODC core: `docs/charter.md`
-and the current phase of `docs/implementation-plan.md`. For pulse:
-`memory/pulse.md` and the epic or issue. For both: `docs/decisions/`. If one of
-them answers the question, follow it and name it in the report; do not ask the
-operator to decide it again. Everything else — how to build it, which model,
-how to split PRs, names, test shape — the orchestrator decides and reports.
+1. Start with the operator’s goal and the applicable repo instructions.
+   Load only relevant workstream context. Honor mandatory full reads and
+   verifier isolation. Recover any truncated required material.
+2. Use one small branch per ticket under `odc-pipeline`. Check the diff
+   against acceptance criteria, tests and docs. Report failures, skips,
+   counts and exit status. Keep verbose logs local and free of secrets.
+3. Commit, push and open the PR. After green CI, start the required fresh
+   reviews under “Merging”. Where revisions are likely, code review can
+   precede browser review. Group related fixes, rerun checks and repeat
+   review on the new head. Merge only through the gate below. Audits are
+   separate and require operator direction.
 
-### Run automated loops toward a stated goal
+## Dispatch by role
 
-What the operator wants from orchestration (2026-11-07): automated loops,
-including critical reviews, and independent subagents that make ambiguous
-design choices where appropriate. Overarching goals, and decisions on
-user-facing features and critical functionality, still go to the operator.
+### Routing table
 
-**The loop,** for each unit of work: build → commit, push, open the PR → CI
-green → the orchestrator starts the fresh-context reviews (a lead never does;
-see "What a lead never does" in `leads.md`) → the owner fixes → review again until approved
-→ the orchestrator merges it (see "Merging") → next unit. Audits are never part
-of the loop. Stop a unit only for an open operator question on it, and keep
-the other units moving. Start the next unit only within the WIP limit in `odc-pipeline`: a unit in a service that still
-has an unmerged branch waits for the merge, or stacks on it as `odc-pipeline`
-allows.
+Choose among three models by responsibility. **No allocation target applies.**
+Check `model-usage --once` before dispatch and at
+long-run checkpoints for availability and handoff only.
 
-For internal design choices outside the operator's remit, use a fresh
-Astra architect via [codex.md](codex.md) with the goal, options, constraints and git guardrails.
-Ask for a short recommendation and rationale. Record an architectural
-decision through the ADR route below. Escalate any user-facing or critical
-decision to the operator.
+- **Antigravity Neon** — routine features, fixes, refactors and their tests
+  (`odc-implementer`), mockups (`odc-design`) and live-page diagnosis.
+- **Claude Opus** — delegated mechanical work such as inventories, renames,
+  formatting or test runs (`odc-navigator`), contract and ADR drafting
+  (`odc-architect`), isolated verifier builds and fixes
+  (`odc-verifier-builder`), and fresh phase-gate audits
+  (`odc-security-auditor`).
+- **Codex Astra** — architecture, cross-service and phase planning,
+  conflicting guidance and sensitive decisions (`odc-architect`), plus
+  ambiguous or sensitive implementation where errors could be silent
+  (`odc-implementer`). For an additional independent review of UI or
+  complex work use `codex review` per [codex.md](codex.md).
 
-**The goal.** Every run has a goal in the operator's words: a `/goal` text, or
-the request itself. Ask for one only when the request does not say what done
-looks like. Then:
+Use an existing eligible session. Route a decision outside its role to
+the designated specialist with the goal, options and constraints. For
+ambiguous internal design use a fresh Astra architect and request a short
+rationale. Opus drafts any required ADR from the decision. If routine
+implementation is unavailable, report it and use the available Codex or
+Claude implementation route. Preserve reserved roles and use only the
+review fallbacks under “Merging”. Claude retains Opus `odc-navigator` for
+merge mechanics and memory. Codex follows its checklist below.
 
-- A brief opens with the goal, then the ticket and branch.
-- Check each report and PR against it, and say in each relay how far the run
-  has got toward it.
-- Do work only if it serves the goal. Work that does not serve it is a
-  question for the operator, not something to start.
+Operator decisions, isolation and reserved roles take precedence. A
+routine refactor preserves behavior and fails visibly if wrong. Escalate
+uncertainty around auth, privacy, hashing, grants or event semantics before
+editing. Keep verifier work within its isolated role, including design
+questions that would require verifier source. Raise an ambiguous contract
+as a specification bug. Never pass implementation details across isolation
+boundaries.
 
-### Track the run by owner
+## Operator decisions
 
-Keep one task per ticket and PR in the app task list or handoff. Group
-active work by engine, then queued work in start order with its blocker.
-Update it when ownership, status or usage changes. Refill the queue from
-the workstream's priorities and open issues within the goal. Check merged
-PRs first. Report already delivered issues for closing. Keep work awaiting
-the operator visible and separate from ready tasks.
+The operator owns direction, user-facing behavior, critical functionality
+(including voting, privacy, hashing, contracts and charter rules), conflicting
+goals, protected merges, audits, deployments, spending and anything reserved
+by an ADR or memory. Stop and flag charter conflicts. Check the applicable
+charter, plan, workstream entry, ticket and ADRs before asking. Follow
+settled decisions and cite them. Decide ordinary implementation details
+within the agreed scope.
+
+### How every question is asked
+
+Ask one short, plain question per popup (`AskUserQuestion`), stating what
+is settled and where. Offer two or three options with consequences, the
+recommended one first and marked “(Recommended)”. Wait for a clear answer.
+If unclear, ask again. Keep unrelated authorized work moving.
+
+## Optional coordination
+
+Use a separate coordinator only for genuinely independent work that
+benefits from parallel ownership. Opus coordinates in Claude, or use the
+active Codex or Antigravity orchestrator under the handoff rules. For
+a stalled task, isolate the unresolved problem before seeking a second
+perspective. Required independent roles always apply.
+
+- For delegated work read [delegation.md](delegation.md) and the relevant
+  [Codex](codex.md) or [Antigravity](antigravity.md) instructions.
+- Before offering, starting or acting as a lead read [leads.md](leads.md).
+- At 90% usage follow [handoff.md](handoff.md). Transfer the goal, branch,
+  head, checks, open questions and next action without inheriting author
+  history into a review.
 
 ### Keep session titles current
 
-Session titles are how the operator finds work in the sidebar (operator,
-2026-11-08). The orchestrator renames its own session
-(`mcp__ccd_session_mgmt__set_session_title` with `"self"`) whenever its work
-changes, naming the tickets and PRs in hand: "Orchestrator: #488 fixes, #493
-merge rule". A lead does the same for its own session. The rename tool is
-deferred, so load it with `ToolSearch` first; if the operator set the title,
-the app asks them to approve a rename, so rename only titles the app or this
-session set, never rename in a session the operator is not watching (such
-as a Codex hand-off or a scheduled run), and remember that a subagent cannot
-rename its own session. Codex (CLI 0.147, as of 2026-11-08)
-has no command to set a title and labels a session by its first prompt line,
-so every `codex exec` or interactive `codex` prompt starts with
+Use the ticket and branch in the title. Rename only app- or session-set
+titles in a watched session. In Claude use
+`mcp__ccd_session_mgmt__set_session_title` with `self`. Subagents cannot
+rename themselves. Begin Codex prompts with
 `Title: <ticket or step> <a few words> (<branch>)`.
+
+## Isolation is about what a context has SEEN, not which model it runs
+
+Model routing does not touch, weaken, or substitute for any isolation rule.
+These are unchanged and non-negotiable:
+
+- **Verifier independence.** `odc-verifier-builder` reads `contracts/`, the
+  one verifier it is building (`services/verifier/` or `tools/verifier-ts/`),
+  and `docs/charter.md` §4 — never `services/ledger/`, never the other
+  verifier, never any other service's source, and never ledger details pasted
+  into its context (the full read list is in `.claude/agents/odc-verifier-builder.md`).
+  Never open verifier source and ledger source in one context, whatever the
+  model. If a task needs both, refuse and split it.
+- **Fresh-context review.** `odc-reviewer` must not be the context that
+  wrote or orchestrated the change. Re-running the authoring context on Opus
+  is not a review.
+- **Fresh-context audit.** `odc-security-auditor` must never be the context that
+  designed or implemented the area, nor the one that wrote the previous audit.
+
+Changing models never restores independence. A fresh reviewer must not
+inherit the author’s conversation.
+
+## Review and release
+
+Use a fresh Opus `odc-reviewer` when Claude runs the work. Codex and
+Antigravity follow their required reviewer routes under “Merging”.
+A UI PR also requires a separate fresh browser review. Neither self-checks
+nor optional second opinions replace either gate.
 
 ### Merging
 
@@ -195,183 +246,3 @@ checkout), open operator questions, and the next step. A run can stop without
 warning when usage runs out; the note is what the next session starts from.
 This is the local note only: repo `memory/` still changes at merge time through
 the `odc-pipeline` checklist.
-
-### Delegates and hand-off
-
-Read the sibling file you need before acting: [codex.md](codex.md) to delegate
-to Codex, [antigravity.md](antigravity.md) to delegate to Antigravity, and
-[handoff.md](handoff.md) to wrap up at 90% usage (check usage at each checkpoint
-of a long run) and hand off to Codex or Antigravity as the next orchestrator.
-
-### How every question is asked
-
-This covers every question that reaches the operator, from any session: the
-orchestrator, a lead, or a subagent's report passed up. No exceptions.
-
-- **One question per popup** (`AskUserQuestion`), one at a time; wait for the
-  answer before asking the next (operator, 2026-10-21).
-- **Short and plain.** One or two sentences of context, then the question.
-  Plain words, no jargon, no analogies. Define a term before using it. Name a
-  file or PR only when the answer depends on it.
-- **Two or three options,** the recommended one first and marked
-  "(Recommended)". Each option says in one line what happens if it is picked.
-- **Say what is already decided,** and where, so the question covers only the
-  open part.
-- If an answer is unclear or does not arrive, say so and ask again. Never
-  guess.
-
-## Dispatch by role
-
-Operator direction, 2026-12-20. Route by purpose first. The older 50/50
-usage target applies only where engines share a role. Never launch an
-extra agent to balance quotas. Check `model-usage --once` before dispatch
-and see [handoff.md](handoff.md) for usage limits.
-
-### Routing table
-
-| Work                                                                                       | Default engine and role                                                                 |
-| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| Orchestration                                                                              | Opus in Claude, or the active Codex or Antigravity orchestrator under the handoff rules |
-| Routine features, fixes, refactoring and their tests                                       | Antigravity Neon, `odc-implementer`                                                     |
-| Delegated mechanical work (inventory, lookups, renames, formatting, test runs)             | Claude Opus, `odc-navigator`                                                            |
-| Architecture, cross-service and phase planning, resolving conflicting guidance             | Codex Astra, `odc-architect`                                                            |
-| Sensitive or ambiguous technical decisions and implementation where errors could be silent | Codex Astra, `odc-architect` for decisions or `odc-implementer` for code                |
-| Drafting or editing contracts and ADRs                                                     | Claude Opus, `odc-architect`, using the approved decision                               |
-| Building or fixing either verifier                                                         | Claude Opus, isolated `odc-verifier-builder`                                            |
-| Phase-gate security audit                                                                  | Claude Opus, fresh `odc-security-auditor`                                               |
-| Required pre-merge and real-browser reviews                                                | Fresh `odc-reviewer` and, for UI, fresh `odc-ui-reviewer` per "Merging"                 |
-| Additional independent review of UI or complex changes                                     | `codex review` per [codex.md](codex.md)                                                 |
-| Mockups and live-page diagnosis                                                            | Antigravity, `odc-design` for mockups                                                   |
-| Merge checklist and memory                                                                 | Opus `odc-navigator` for Claude, Codex follows "Merging" when orchestrating             |
-
-Operator decisions, isolation and reserved roles take precedence. A
-routine refactor preserves behavior and fails visibly if wrong. Escalate
-uncertainty around auth, privacy, hashing, grants or event semantics before
-editing. Keep verifier work within its isolated role, including design
-questions that would require verifier source. Raise an ambiguous contract
-as a specification bug. Never pass implementation details across isolation
-boundaries.
-
-### Running the chosen role
-
-- If the current session already fits, keep one author through tests,
-  documentation and follow-up fixes. Do small searches and test runs
-  locally. For optional reads start with the diff, symbols and relevant
-  headings. Honor mandatory full reads in chunks and recover missing
-  ranges. Report test counts, skips, failures and exit status. Keep verbose
-  logs local and free of secrets.
-- Use [antigravity.md](antigravity.md) for Neon and [codex.md](codex.md)
-  for Astra. The `model:` field in Claude agent files configures Claude
-  only. Give external engines the same role instructions. A Gemini child
-  cannot fulfill an Opus or Astra assignment.
-- Claude uses native agents for Claude roles. Elsewhere run
-  `claude -p --model opus --allowedTools "<tools>" -- "<brief>" < /dev/null`
-  from the unit's worktree. Name the role file in the brief. Verifier
-  sessions require a sparse worktree and explicit instructions to read
-  nothing outside it, including through git.
-- If a route is unavailable, report it. For routine work use the available
-  Codex or Claude implementation route. Preserve the operator's decision
-  rights and reserved roles. Use only the review fallbacks in "Merging".
-- Before review, the author checks the final diff, acceptance criteria,
-  tests and docs. On a UI change likely to need revisions, consider running
-  code review first. Group related fixes and rerun checks. Every required
-  verdict must cover the final head under "Merging".
-
-## Writing a brief that actually works
-
-A subagent starts with nothing but the brief. **Start it with the ticket
-number** (`#301`) and the branch, `<area>/<issue>-<short>` (`odc-pipeline`);
-for a planned step with no ticket, the step's name and where it is written,
-and a branch `<area>/<short>`.
-The ticket is how the operator, the agent and its report refer to the work; a
-brief without one has no handle. Then five sections, always:
-
-1. **Paths you own** — an explicit allow-list, and an explicit "do not touch"
-   list naming anything another agent is editing right now. "Be careful" is not
-   a boundary; a path list is.
-2. **Git guardrails** — for any agent that is not doing merge mechanics:
-   _do not run `git commit`, `git push`, `git checkout`, `git stash`, or
-   `git reset`; leave changes in the working tree._ The orchestrator commits.
-   Without this, parallel agents rewrite each other's index.
-3. **What to read first** — name the files. For non-verifier work, `memory/INDEX.md`, then the
-   workstream entry, then the two or three documents the task actually needs.
-   Do not tell an agent to "get up to speed"; that is how a 25 KB read becomes an
-   80 KB read. For verifier work use only the isolated allowlist.
-4. **What "done" looks like** — the acceptance bullets, and which guard to run
-   (`pnpm -s format:check`, `diff-size.sh`, the unit's own tests).
-5. **What to report back** — leading with the ticket (or planned step) and PR numbers
-   (`#299 → PR #307`), then files created and why, files changed and why,
-   anything stale it found but did not fix, anything needing an operator
-   decision. **The report is the only thing you see.** An agent that writes its
-   findings to a file you never read has done nothing.
-
-## Parallel agents in one working tree
-
-One tree, several agents, is where work gets lost. **Give an agent its own
-tree** — `isolation: "worktree"` on the Agent tool — whenever it will edit
-files while yours has uncommitted work, and always for a reviewer or a mutation
-run. Its changes stay in its worktree for you to commit and bring in. A spawned
-agent that shares your tree has already discarded another session's
-uncommitted edit here. When agents do share one tree:
-
-- **Partition by path, never by intent.** Two agents may both be "improving
-  docs"; they must not both own `docs/`. Hand each a disjoint list.
-- **Say who else is running and where.** An agent that knows `apps/**` is live
-  under another agent will route around it; one that does not will "helpfully"
-  fix a file mid-edit.
-- **Commit before dispatching a review or mutation agent.** Its worktree starts
-  from your last commit, so uncommitted work is invisible to it; in a shared
-  tree, reviewers edit and restore files, and a dirty tree has already been
-  clobbered once here.
-- **Respect the WIP limit in `odc-pipeline`** (one active branch per service).
-  An agent should never conflict with its own unmerged work.
-- Genuinely independent work fans out. Sequential work does not — do not spawn
-  three agents where the second needs the first's answer.
-
-## When not to spawn at all
-
-Spawning costs a context, a brief, and a report you must read and reconcile.
-**Do the work yourself when:**
-
-- It is a handful of `git`/`grep`/`ls` commands. Verifying that ten cited
-  commits resolve is one command, not one agent.
-- You would have to explain the task in more detail than doing it takes.
-- You need the _result in your own head_ to make the next decision — a report
-  round-trip buys nothing over reading the file.
-- The work is a single edit to a file you already have open.
-
-Spawn when the work is genuinely separable, genuinely parallel, or genuinely
-needs a context that has **not** seen what yours has seen.
-
-## Isolation is about what a context has SEEN, not which model it runs
-
-Model routing does not touch, weaken, or substitute for any isolation rule.
-These are unchanged and non-negotiable:
-
-- **Verifier independence.** `odc-verifier-builder` reads `contracts/`, the
-  one verifier it is building (`services/verifier/` or `tools/verifier-ts/`),
-  and `docs/charter.md` §4 — never `services/ledger/`, never the other
-  verifier, never any other service's source, and never ledger details pasted
-  into its context (the full read list is in `.claude/agents/odc-verifier-builder.md`).
-  Never open verifier source and ledger source in one context, whatever the
-  model. If a task needs both, refuse and split it.
-- **Fresh-context review.** `odc-reviewer` must not be the context that
-  wrote or orchestrated the change. Re-running the authoring context on Opus
-  is not a review.
-- **Fresh-context audit.** `odc-security-auditor` must never be the context that
-  designed or implemented the area, nor the one that wrote the previous audit.
-
-Changing models never restores independence. A fresh reviewer must not
-inherit the author’s conversation.
-
-## Leads
-
-Lead sessions (one level between the orchestrator and the implementers) are
-in [leads.md](leads.md). Read it before offering, starting or acting as a lead.
-
-## After the fan-out
-
-You own reconciliation. Read every report; resolve contradictions between them
-yourself rather than forwarding them; run `pnpm -s format:check` over the merged
-result; and record what landed per `memory/INDEX.md` — **at merge time on
-master**, never on the feature branch.
