@@ -21,7 +21,8 @@ error"}` without internal detail.
 Both stores keep the creator's voter ID privately as `createdBy`
 (`poll_agent_polls.created_by TEXT NULL` in PostgreSQL). Startup adds the column
 to existing databases. Seeded and legacy polls have no creator (`NULL`).
-There is no HTTP poll-creation endpoint yet.
+Pulse deployments create polls through `POST /api/polls` (see Signed-in
+creation).
 
 ## Pulse sign-in (ADR-0056)
 
@@ -102,6 +103,53 @@ notice. Signing out or receiving `401 sign_in_required` drops private edits
 and restores read-only browsing. The web client consumes the temporary
 `#connected` return fragment and uses a random storage event on login and
 logout to refresh other tabs. Auth requests time out after ten seconds.
+
+### Signed-in creation (Q-047)
+
+Only Pulse deployments register these JSON POSTs (anonymous deployments return
+404). Send the Poll Agent `Origin` and session cookie. Responses are private
+and `Cache-Control: no-store`. These operations never start a voting session.
+Keep the idea and draft only in the current tab's component state and discard
+them on reload, sign-out or session change.
+
+- `POST /api/poll-drafts/session` with `{ nonce }` (fresh UUID per editor)
+  returns 200 `{ proof }` bound to that nonce and the current sign-in. Recheck
+  with the same nonce when the tab regains focus. Send both fields on the
+  following requests. The proof alone cannot authenticate a request.
+- `POST /api/poll-drafts` accepts `{ nonce, proof, idea, distinctFrom? }`
+  (`idea` 5–300 characters). Returns 200 `{ draft }` without persistence.
+  Disclose processing before submission. Only the idea is sent to the
+  configured OpenAI-compatible model (`POLL_AGENT_API_KEY`,
+  `POLL_AGENT_BASE_URL` and `POLL_AGENT_MODEL`). Without a key, a local
+  template supplies a starting question. No provider calls on editing or
+  preview. Provider, timeout, size or schema failure returns 503
+  `{ "error": "draft_unavailable" }` with no silent fallback.
+- `POST /api/polls` takes `{ nonce, proof, requestId, draft, confirmed: true,
+distinctFrom? }`. Send only after explicit confirmation and screening
+  disclosure. The server screens the final title, question and answers with the
+  same moderation service as comments. Refusal returns 422
+  `{ "error": "poll_rejected" }`; unavailable screening fails closed with 503
+  `{ "error": "screening_unavailable" }`. Success immediately publishes a
+  community poll and returns 200 `{ id }`. Reuse the same random UUID
+  `requestId` on retry with unchanged content. A changed draft under the same
+  creator and `requestId` returns 409 `{ "error": "request_reused" }`.
+- A draft contains `title` (1–80 characters), `prompt` (5–300), `labels`
+  (2–6 distinct answers of 1–80 characters, excluding `Other` / `Unsure`) and
+  `method` (`single`, `approval`, `ranked`, or `score` from 1–5). The server
+  derives the private `createdBy` (`pulse:<accountRef>`), generates opaque poll
+  IDs, and appends the exclusive `Other / Unsure` option (`Q-009`).
+- Before generation and atomically at publication, the server compares the
+  question with the latest 100 polls by creation time. A 409 with
+  `{ "error": "duplicate" | "similar", "match": { "id", "prompt" } }` blocks
+  normalized exact matches (`duplicate`, cannot be overridden). For similar
+  wording (`similar`), open the existing poll or clarify the difference and
+  explicitly acknowledge the match ID in `distinctFrom`. A newer unacknowledged
+  similar match requires another check.
+- Invalid input returns 400 (`invalid_poll`), missing sign-in 401
+  (`sign_in_required`), invalid `Origin` 403 (`invalid_origin`), changed
+  sessions 409 (`session_changed`), bodies over 8 KiB 413, and non-JSON
+  content types 415. Generation and publication each allow ten requests per
+  account per minute per process (429 `rate_limited`).
 
 ## Live endpoints
 

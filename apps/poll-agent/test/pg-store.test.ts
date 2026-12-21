@@ -20,6 +20,7 @@ type Row = Record<string, unknown>;
  */
 class FakePool implements PgPoolLike {
   polls: Row[] = [];
+  nextCreatedAt = 1;
   options: Row[] = [];
   votes: Row[] = [];
   comments: Row[] = [];
@@ -86,7 +87,11 @@ class FakePool implements PgPoolLike {
 
   private run(sql: string, v: unknown[]): Row[] {
     const [a, b, c, d, e, f, g, h] = v;
-    if (/^(BEGIN\b|COMMIT$|ROLLBACK$)|pg_advisory_xact_lock/.test(sql))
+    if (
+      /^(BEGIN\b|COMMIT$|ROLLBACK$|LOCK TABLE poll_agent_polls IN SHARE ROW EXCLUSIVE MODE$)|pg_advisory_xact_lock/.test(
+        sql,
+      )
+    )
       return [];
     if (sql.startsWith("CREATE TABLE IF NOT EXISTS poll_agent_polls")) {
       this.schemaRuns += 1;
@@ -98,7 +103,7 @@ class FakePool implements PgPoolLike {
     if (sql.startsWith("INSERT INTO poll_agent_polls")) {
       assert.match(
         sql,
-        /method_params, created_by, sort_order\) VALUES .*\$7, \$8\)/,
+        /method_params, created_by, sort_order, created_at\) VALUES .*\$7, \$8, clock_timestamp\(\)\)/,
       );
       const row = { id: a, title: b, prompt: c, category: d, method: e };
       const params = f === null ? null : JSON.parse(String(f));
@@ -107,6 +112,7 @@ class FakePool implements PgPoolLike {
         method_params: params,
         created_by: g,
         sort_order: h,
+        created_at: this.nextCreatedAt++,
       });
       return [];
     }
@@ -142,9 +148,25 @@ class FakePool implements PgPoolLike {
     if (/FROM poll_agent_polls WHERE id = \$1/.test(sql)) {
       return this.polls.filter((p) => p.id === a);
     }
+    if (
+      /^SELECT id, prompt FROM poll_agent_polls ORDER BY created_at DESC, id DESC LIMIT \$1$/.test(
+        sql,
+      )
+    ) {
+      return [...this.polls]
+        .sort(
+          (x, y) =>
+            Number(y.created_at) - Number(x.created_at) ||
+            String(y.id).localeCompare(String(x.id)),
+        )
+        .slice(0, Number(a));
+    }
     if (/FROM poll_agent_polls ORDER BY/.test(sql)) {
       return [...this.polls].sort(
-        (x, y) => Number(x.sort_order) - Number(y.sort_order),
+        (x, y) =>
+          Number(x.sort_order) - Number(y.sort_order) ||
+          Number(x.created_at) - Number(y.created_at) ||
+          String(x.id).localeCompare(String(y.id)),
       );
     }
     if (/FROM poll_agent_options WHERE poll_id = \$1/.test(sql)) {
@@ -521,6 +543,57 @@ describe("PgPollStore", () => {
       await app.close();
     }
   });
+
+  it("publishes polls atomically, enforces duplicates/replays, and rolls back on option failure", async () => {
+    const pool = new FakePool();
+    const store = await PgPollStore.open(pool);
+    const base = {
+      id: "pub-1",
+      title: "Library hours",
+      prompt: "Should the library open on Sunday?",
+      method: "single" as const,
+      category: "community" as const,
+      createdBy: "pulse:creator-a",
+      options: [
+        {
+          id: "initial_0",
+          label: "Yes",
+          description: "Yes",
+          keywords: ["yes"],
+        },
+        { id: "initial_1", label: "No", description: "No", keywords: ["no"] },
+        {
+          id: "other",
+          label: "Other / Unsure",
+          description: "Other / Unsure",
+          keywords: ["other"],
+        },
+      ],
+    };
+    assert.equal(await store.publishPoll(base), undefined);
+    assert.equal((await store.recentQuestions())[0]?.id, "pub-1");
+    // Replay with unchanged content succeeds; changed content conflicts.
+    assert.equal(await store.publishPoll(base), undefined);
+    assert.deepEqual(await store.publishPoll({ ...base, method: "approval" }), {
+      error: "request_reused",
+    });
+    // Exact duplicate from another request is blocked even with distinctFrom.
+    assert.deepEqual(
+      await store.publishPoll({ ...base, id: "pub-2" }, "pub-1"),
+      { error: "duplicate", match: { id: "pub-1", prompt: base.prompt } },
+    );
+    // Rollback leaves no partial poll if option insert fails.
+    pool.failOn = /^INSERT INTO poll_agent_options/;
+    await assert.rejects(
+      store.publishPoll({
+        ...base,
+        id: "pub-3",
+        prompt: "What park shade do we need?",
+      }),
+    );
+    pool.failOn = null;
+    assert.equal(await store.getPoll("pub-3"), undefined);
+  });
 });
 
 const testDatabaseUrl = process.env.POLL_AGENT_TEST_DATABASE_URL;
@@ -566,6 +639,73 @@ it(
         reopened.endorseComment("park-upgrade", "c-park-1", "v1"),
         { code: "23514" },
       );
+      const proposal = {
+        ...seed,
+        id: "concurrent-1",
+        createdBy: "pulse:a",
+        prompt: "Should we add a new neighborhood playground?",
+        options: [
+          {
+            id: "initial_0",
+            label: "Yes",
+            description: "Yes",
+            keywords: ["yes"],
+          },
+          { id: "initial_1", label: "No", description: "No", keywords: ["no"] },
+          {
+            id: "other",
+            label: "Other / Unsure",
+            description: "Other / Unsure",
+            keywords: ["other"],
+          },
+        ],
+      };
+      const barrier = await pool.connect();
+      let outcomes: Awaited<ReturnType<typeof store.publishPoll>>[];
+      try {
+        await barrier.query("BEGIN");
+        await barrier.query(
+          "LOCK TABLE poll_agent_polls IN SHARE ROW EXCLUSIVE MODE",
+        );
+        const { rows: pidRows } = await barrier.query<{ pid: number }>(
+          "SELECT pg_backend_pid() AS pid",
+        );
+        const holderPid = pidRows[0]!.pid;
+        const p1 = reopened.publishPoll(proposal);
+        const p2 = store.publishPoll({
+          ...proposal,
+          id: "concurrent-2",
+          createdBy: "pulse:b",
+        });
+        let blocked = 0;
+        const deadline = Date.now() + 2000;
+        while (blocked < 2 && Date.now() < deadline) {
+          const { rows } = await pool.query<{ n: number }>(
+            "SELECT count(*)::int AS n FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+            [holderPid],
+          );
+          blocked = rows[0]?.n ?? 0;
+          if (blocked < 2) await new Promise((r) => setTimeout(r, 15));
+        }
+        assert.equal(blocked, 2);
+        await barrier.query("ROLLBACK");
+        outcomes = await Promise.all([p1, p2]);
+      } finally {
+        await barrier.query("ROLLBACK").catch(() => undefined);
+        barrier.release();
+      }
+      assert.equal(outcomes.filter((c) => c === undefined).length, 1);
+      assert.equal(outcomes.filter((c) => c?.error === "duplicate").length, 1);
+      const fresh = await PgPollStore.open(pool);
+      const winner = (await fresh.recentQuestions())[0]!;
+      assert.equal(winner.prompt, proposal.prompt);
+      const winnerPoll = (await fresh.getPoll(winner.id))!;
+      assert.equal(await fresh.publishPoll(winnerPoll), undefined);
+      assert.deepEqual(
+        await fresh.publishPoll({ ...winnerPoll, method: "approval" }),
+        { error: "request_reused" },
+      );
+      assert.equal((await fresh.getResults(winner.id))?.totalVotes, 0);
       const endorsed = await store.getEndorsedCommentIds("park-upgrade", "v1");
       assert.deepEqual(endorsed, []);
     } finally {

@@ -14,6 +14,8 @@ import {
 } from "./pulse-session.js";
 import { getPollCards } from "./cards.js";
 import { registerCommentRoutes } from "./comment-routes.js";
+import { registerCreationRoutes } from "./creation.js";
+import type { DraftGenerator } from "./draft-provider.js";
 import {
   COLLECTIVE_ACTION_FRAMING,
   DefaultModerationService,
@@ -108,6 +110,7 @@ function ballotErrorMessage(err: unknown): string {
 export interface ServerDeps {
   auth?: PulseConfig | null;
   pulseFetch?: typeof fetch;
+  makeDraft?: DraftGenerator;
   now?: () => number;
   store?: PollStore;
   llm?: LlmAdapter;
@@ -149,6 +152,15 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
       throw new Error("Separate session and embed secrets required");
     const cookies = createPulseCookies(auth, deps.now);
     registerAuthRoutes(app, auth, cookies, deps.pulseFetch, deps.now);
+    registerCreationRoutes(
+      app,
+      auth,
+      cookies,
+      store,
+      moderation,
+      deps.makeDraft,
+      deps.now,
+    );
     callerIdentity =
       deps.callerIdentityResolver ??
       createPulseSessionCallerIdentityResolver(
