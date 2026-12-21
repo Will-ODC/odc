@@ -29,14 +29,16 @@ boundaries, and memory updates) still applies in full.
 
 ## Branch & PR Status
 
-Snapshot against master `22b14bd1`. Check live heads before resuming.
+Snapshot against master `a8230bee`. Check live heads before resuming.
 History is in `git log -- apps/poll-agent apps/poll-agent-web`. For the
 earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
 
 - **Sign-in.** ADR-0056 (#918, Q-045) uses a one-time-code exchange over
   HTTP. #919 added signed connect and session cookies, auth routes and
   strict production validation of `POLL_AGENT_AUTH_MODE`. #920 records
-  nullable `created_by` in both stores. In `pulse` mode all eight HTTP
+  nullable `created_by` in both stores. #922 (`a8230bee`, Q-045 PR 1) landed
+  the Pulse connect endpoints, migration `024_connect_codes.sql`, and
+  `/connect/poll-agent` screen. In `pulse` mode all eight HTTP
   writes and MCP `add_option` require a voter. Reads and `/api/embed/token`
   stay public. Keep embed identity separate from caller authentication.
 - **Storage.** Async `PollStore` supports memory and PostgreSQL (#886/#888).
@@ -61,12 +63,12 @@ earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
 ## Pending code follow-ups & operator notes
 
 - **Open follow-ups & operator notes:**
-  - A real PostgreSQL smoke run against the Docker Compose database is still owed. Set `POLL_AGENT_TEST_DATABASE_URL` to run the live tests.
+  - Real PostgreSQL smoke run passed at `b30c3c0f` on temporary Compose PostgreSQL 16.14 and 17.11 (16 store tests + 124 backend tests including live case, 0 skips).
   - Verify 48 px cropped top-bar Tab focus in the live demo.
   - Minor doc nits in `apps/poll-agent/API.md`: note 502 `Set-Cookie` behavior on `POST /api/embed/token` and the 503 moderation-unavailable response on `POST /api/polls/:pollId/comments` (pre-existing).
-  - PR `#917` (`a251d328`, Refactor Plan Wave 1 Web PR 2 `useEmbedToken.ts`, 115 web tests) is 6/6 CI green and code-APPROVED by fresh Claude Opus `odc-reviewer`; awaits real-browser `odc-ui-reviewer` before merge.
-  - Remaining web refactor waves (`PR 4` `parseVoteProposal.ts`, `PR 6` `ballotEditor.ts`, `PR 8` `path-cards.css`) are queued behind PR `#917` merging.
-  - `Q-045` remaining work per ADR-0056: open PR #922 (PR 1, Pulse connect endpoints + migration 024 + pulse-web `/connect/poll-agent` screen) and PR 4 (Poll Agent web sign-in UI). Both need browser `odc-ui-reviewer`.
+  - PR `#917` (`5efa289c`, Refactor Plan Wave 1 Web PR 2 `useEmbedToken.ts`) merged after fresh Claude Opus delta review and real-browser UI review (noted pre-existing sticky comment composer overlap at 1440×900 when partially scrolled).
+  - Remaining web refactor waves (`PR 4` `parseVoteProposal.ts`, `PR 6` `ballotEditor.ts`, `PR 8` `path-cards.css`) are now unblocked.
+  - `Q-045` remaining work per ADR-0056: PR `#922` (`a8230bee`, PR 1 Pulse connect + migration 024 + `/connect/poll-agent`) merged; only PR 4 (Poll Agent web sign-in UI, needs browser `odc-ui-reviewer`) remains.
   - `~/.poll-agent.env` is saved locally and auto-loaded by `dev-stack.sh` for live LL-Lamb runs.
   - Observed upstream LL-Lamb iframe conflict when stale cookies exist: `Token exchange failed: Your sign-in changed before the request finished`.
 - **Operator decisions** are in [the question log](poll-agent-questions.md).
@@ -76,8 +78,8 @@ earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
 
 ## Next Steps (Handoff)
 
-1. Run the real PostgreSQL smoke tests against Docker Compose with `POLL_AGENT_TEST_DATABASE_URL`.
-2. Finish the Q-045 work above, then address `Q-047` (AI-streamlined poll creation).
+1. Finish `Q-045` PR 4 (Poll Agent web sign-in UI), then address `Q-047` (AI-streamlined poll creation; proposal drafted).
+2. Run remaining Poll Agent web refactor waves (`PR 4` `parseVoteProposal.ts`, `PR 6` `ballotEditor.ts`, `PR 8` `path-cards.css`).
 3. Use `Q-048` to decide how proposed solutions and projects build on the expandable `ArticleCard`.
 4. Live demo on `http://127.0.0.1:5174/` (API `8081`) — runs in `mock-llm` out of the box or with `ON_STEP_API_KEY` for live LL-Lamb.
 5. Ticket hygiene: rewrite `#833`, `#834`, `#837`–`#840`; close `#836` and `#841` if covered by `#858`/`#859` + `docs/mockups/poll-agent-path.html`.
