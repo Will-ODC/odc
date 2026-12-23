@@ -191,7 +191,7 @@ function buildSystemPrompt(
     "Do not repeat the list of options or give vote results, percentages, or counts in the opening remark. Do not call get_results for the opening remark. Share tallies, neighbor comments, trade-offs, or links only when the voter asks.",
     "Use get_results or get_comments when a question needs current tallies or community perspectives.",
     "If the voter asks to pick an option, use propose_vote to pre-fill the poll card. The voter saves by tapping an answer on a Pick one poll or tapping Confirm on any other poll. Never say a vote is saved before the voter acts.",
-    "Every propose_ tool needs the pollId of the poll you are talking about, from the page context.",
+    `Pass pollId ${JSON.stringify(poll.id)} to every propose_ tool while you talk about this poll.`,
     "If the voter has a new idea, use propose_new_option to fill in the add-an-answer row. It is added only when the voter taps Add.",
     "latestSuggestion in the page context says whether your last suggestion is waiting, was saved (perhaps after the voter's own edits) or was dismissed. Do not repeat a dismissed suggestion unless the voter asks.",
     "If the voter asks to post a comment, use propose_comment for their review. Refuse abusive, harassing, harmful, or illegal drafts.",

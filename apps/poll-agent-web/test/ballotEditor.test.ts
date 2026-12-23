@@ -62,14 +62,19 @@ describe("ballotEditorReducer: tapping", () => {
     expect(next.limitNote).toBeNull();
   });
 
-  it("ticks an added option and leaves the note as it was", () => {
+  it("ticks an added option, or says why it cannot", () => {
     const next = tap(state({ limitNote: "note" }), "new", {
       type: "optionAdded",
       shown: picked("a"),
     });
-    expect(next).toEqual(
-      state({ taps: picked("a", "new"), editing: true, limitNote: "note" }),
-    );
+    expect(next).toEqual(state({ taps: picked("a", "new"), editing: true }));
+    const full = tap(state(), "new", {
+      type: "optionAdded",
+      maxSelections: 1,
+      shown: picked("a"),
+    });
+    expect(full.taps).toEqual(picked("a"));
+    expect(full.limitNote).toBe("1 of 1 picked. Untick one to pick another.");
   });
 
   it("rates from the answer on screen, and Other / Unsure clears ratings", () => {

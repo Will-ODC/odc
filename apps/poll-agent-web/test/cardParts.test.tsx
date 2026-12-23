@@ -69,32 +69,47 @@ describe("resultLine", () => {
 });
 
 describe("ResultBars", () => {
-  it("score: no 0.0 for unrated items, bars from min to max, other as a count only", () => {
-    const { container, getByRole } = render(
+  it("score: shows how many gave each score, your score, and no 0.0 for unrated items", () => {
+    const { container, getByRole, getAllByRole } = render(
       <ResultBars
         method="score"
-        params={{ minScore: 1, maxScore: 5 }}
+        params={{ minScore: 1, maxScore: 3 }}
         results={{
           pollId: "p",
           method: "score",
-          totalVotes: 2,
+          totalVotes: 4,
           counts: [
-            { optionId: "a", label: "Trails", count: 2, average: 4 },
-            { optionId: "b", label: "Parks", count: 0 },
+            {
+              optionId: "a",
+              label: "Trails",
+              count: 3,
+              average: 2.33,
+              distribution: { 1: 1, 2: 0, 3: 2 },
+            },
+            {
+              optionId: "b",
+              label: "Parks",
+              count: 0,
+              average: 0,
+              distribution: { 1: 0, 2: 0, 3: 0 },
+            },
             { optionId: "other", label: "Other / Unsure", count: 1 },
           ],
         }}
-        ballot={[{ optionId: "a", value: 5 }]}
+        ballot={[{ optionId: "a", value: 3 }]}
       />,
     );
     const text = getByRole("region", { name: "Poll results" }).textContent;
-    expect(text).toContain("Trails · you gave 54.0 / 5");
+    expect(text).toContain("Trails · you gave 32.3 / 3");
     expect(text).toContain("No ratings yet");
     expect(text).toContain("1 not sure");
     expect(text).not.toContain("0.0");
-    const bars = container.querySelectorAll<HTMLElement>(".pc-bar-fill");
-    expect(bars).toHaveLength(1);
-    expect(bars[0]!.style.width).toBe("75%");
+    expect(
+      getAllByRole("img").map((e) => e.getAttribute("aria-label")),
+    ).toEqual(["Trails, people per score. 1: 1, 2: 0, 3: 2."]);
+    const bars = [...container.querySelectorAll<HTMLElement>(".pc-spread-bar")];
+    expect(bars.map((b) => b.style.height)).toEqual(["50%", "0%", "100%"]);
+    expect(container.querySelectorAll(".pc-spread-col.mine")).toHaveLength(1);
   });
 
   it("ranked: names the winner and the voter's ranks", () => {
@@ -116,6 +131,118 @@ describe("ResultBars", () => {
     expect(text).toContain("Winner so far: Trails.");
     expect(text).toContain("Trails · your 1st40%");
     expect(text).toContain("Parks · your 2nd40%");
+  });
+
+  it("ranked: opens on the final round, and each round says who is out", async () => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <ResultBars
+        method="ranked"
+        params={undefined}
+        results={{
+          ...SINGLE,
+          methodResults: {
+            kind: "ranked",
+            winnerOptionId: "a",
+            rounds: [
+              {
+                round: 1,
+                counts: { a: 2, b: 2, other: 1 },
+                eliminatedOptionId: "other",
+              },
+              { round: 2, counts: { a: 3, b: 1 }, winnerOptionId: "a" },
+            ],
+          },
+        }}
+        ballot={[{ optionId: "b", value: 1 }]}
+      />,
+    );
+    const rows = () =>
+      [...container.querySelectorAll(".pc-bar")].map((r) => r.textContent);
+    const final = screen.getByRole("button", { name: "Final", pressed: true });
+    expect(screen.getByText("Trails has more than half.")).toBeTruthy();
+    expect(rows()).toEqual([
+      "Trails75%",
+      "Parks · your 1st25%",
+      "Other / UnsureOut in round 1",
+    ]);
+    await user.tab();
+    await user.keyboard("{Enter}");
+    expect(final.getAttribute("aria-pressed")).toBe("false");
+    expect(rows()).toEqual([
+      "Trails40%",
+      "Parks · your 1st40%",
+      "Other / Unsure20%",
+    ]);
+    expect(
+      screen
+        .getByText(
+          "Other / Unsure has the fewest votes, so it is out. Those votes move to each voter's next choice.",
+        )
+        .getAttribute("aria-live"),
+    ).toBe("polite");
+  });
+
+  it("ranked: says when an answer went out on a tie, or with no votes", async () => {
+    render(
+      <ResultBars
+        method="ranked"
+        params={undefined}
+        results={{
+          ...SINGLE,
+          methodResults: {
+            kind: "ranked",
+            rounds: [
+              { round: 1, counts: { a: 2, b: 2 }, eliminatedOptionId: "b" },
+              {
+                round: 2,
+                counts: { a: 2, b: 2, other: 0 },
+                eliminatedOptionId: "other",
+              },
+              { round: 3, counts: { a: 2 }, winnerOptionId: "a" },
+            ],
+          },
+        }}
+        ballot={[]}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Round 1" }));
+    expect(screen.getByText(/^Parks tied for the fewest votes/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Round 2" }));
+    expect(
+      screen.getByText(
+        "Other / Unsure has no votes in this round, so it is out.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it.each([
+    [{ a: 2, b: 1 }, "a", "Trails has more than half."],
+    [{ a: 1 }, "a", "Trails is the last one left."],
+    [{ a: 0, b: 0 }, undefined, "No votes are left to count."],
+  ])("ranked: one round needs no steps (%o)", (counts, winner, note) => {
+    render(
+      <ResultBars
+        method="ranked"
+        params={undefined}
+        results={{
+          ...SINGLE,
+          methodResults: {
+            kind: "ranked",
+            rounds: [
+              {
+                round: 1,
+                counts,
+                ...(winner ? { winnerOptionId: winner } : {}),
+              },
+            ],
+          },
+        }}
+        ballot={[]}
+      />,
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByText(note)).toBeTruthy();
   });
 });
 

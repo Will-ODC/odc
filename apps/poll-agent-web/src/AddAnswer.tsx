@@ -29,8 +29,11 @@ export function AddAnswer({
   const ids = useId();
   const formRef = useRef<HTMLFormElement | null>(null);
   const fieldRef = useRef<HTMLInputElement | null>(null);
+  const addRef = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
-  const [focusNext, setFocusNext] = useState<"field" | "row" | null>(null);
+  const [focusNext, setFocusNext] = useState<"field" | "row" | "add" | null>(
+    null,
+  );
   const [label, setLabel] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +69,8 @@ export function AddAnswer({
     if (!focusNext) return;
     if (focusNext === "field") {
       fieldRef.current?.focus();
+    } else if (focusNext === "add") {
+      addRef.current?.focus();
     } else {
       // A suggested row can be below the screen on a phone. Focusing the form,
       // not its field, keeps the keyboard closed.
@@ -88,6 +93,11 @@ export function AddAnswer({
     setAdding(false);
     if (!res.ok) {
       setError(res.error);
+      // The button lost focus while it was disabled.
+      const at = document.activeElement;
+      if (at === null || at === document.body || at === addRef.current) {
+        setFocusNext("add");
+      }
       return;
     }
     setOpen(false);
@@ -163,6 +173,7 @@ export function AddAnswer({
       )}
       <div className="pc-add-actions">
         <button
+          ref={addRef}
           type="submit"
           className="btn btn-primary btn-sm"
           disabled={disabled || label.trim().length < 2}

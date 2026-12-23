@@ -251,7 +251,13 @@ describe("chat suggestions", () => {
     await SUGGEST.answer();
     await user.click(ACCEPT.answer());
     expect(DISMISS.answer()).toHaveProperty("disabled", true);
+    // Browsers drop focus from a disabled button. jsdom does not.
+    const other = screen.getByLabelText("Add your perspective");
+    other.focus();
+    other.blur();
+    expect(document.activeElement).toBe(document.body);
     await finish(false);
+    expect(document.activeElement).toBe(ACCEPT.answer());
     expect(DISMISS.answer()).toHaveProperty("disabled", false);
     await user.click(DISMISS.answer());
     expect(latest()).toEqual({ kind: "answer", outcome: "dismissed" });
@@ -271,6 +277,23 @@ describe("chat suggestions", () => {
     expect(screen.getByLabelText<HTMLInputElement>("New answer").value).toBe(
       "Slide",
     );
+  });
+
+  it("is refused until every running write has finished", async () => {
+    const user = userEvent.setup();
+    await open();
+    await SUGGEST.answer();
+    await user.click(ACCEPT.answer());
+    const finishAdd = finish;
+    await user.type(screen.getByLabelText("Add your perspective"), "My own");
+    await user.click(ACCEPT.comment());
+    await finish();
+    // The voter's own comment says nothing about the suggested answer.
+    expect(latest()).toEqual({ kind: "answer", outcome: "waiting" });
+    expect(await SUGGEST.answer()).toMatchObject({ ok: false });
+    await finishAdd();
+    expect(latest()).toEqual({ kind: "answer", outcome: "saved" });
+    expect(await SUGGEST.vote()).toMatchObject({ ok: true });
   });
 
   describe("for a voter who has already voted", () => {
@@ -302,10 +325,23 @@ describe("chat suggestions", () => {
       expect(calls.some((c) => c.includes("/ballot"))).toBe(false);
     });
 
+    it("answer: Change my vote keeps the voter's edits to the suggestion", async () => {
+      const user = userEvent.setup();
+      await open();
+      await SUGGEST.answer();
+      const field = () => screen.getByLabelText<HTMLInputElement>("New answer");
+      await user.type(field(), " and net");
+      await user.click(button("Change my vote"));
+      expect(field().value).toBe("Climbing wall and net");
+      await user.click(DISMISS.answer());
+      expect(screen.queryByLabelText("New answer")).toBeNull();
+    });
+
     it("vote: tapping the suggested answer counts as accepted when it is the saved one", async () => {
       const user = userEvent.setup();
       await open();
       await use("propose_vote", { optionId: "one-alpha" });
+      expect(screen.getByText(/This is already your vote/)).toBeTruthy();
       await user.click(button(/^one Alpha/));
       expect(latest()).toEqual({ kind: "vote", outcome: "saved" });
       await SUGGEST.vote();
