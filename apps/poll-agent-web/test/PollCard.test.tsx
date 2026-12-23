@@ -319,7 +319,10 @@ describe("Poll card answers", () => {
     const user = userEvent.setup();
     const onSaveVote = vi
       .fn<(pairs: VotePair[]) => Promise<SaveOutcome>>()
-      .mockResolvedValueOnce({ ok: false, error: "Request failed (500)" })
+      .mockImplementationOnce(async () => {
+        document.querySelector<HTMLElement>(".vote-card")!.focus();
+        return { ok: false, error: "Request failed (500)" };
+      })
       .mockResolvedValueOnce({ ok: true });
     renderCard("approval", { onSaveVote });
     await user.click(screen.getByRole("checkbox", { name: /Fenced dog park/ }));
@@ -328,6 +331,7 @@ describe("Poll card answers", () => {
     expect(alert.textContent).toBe(
       "Your vote didn't save. Check your connection and tap Confirm again.",
     );
+    expect(document.activeElement).toBe(confirmVote());
     expect(
       checked(screen.getByRole("checkbox", { name: /Fenced dog park/ })),
     ).toBe("true");

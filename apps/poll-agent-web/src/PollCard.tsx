@@ -64,6 +64,9 @@ const ARROW_STEPS: Record<string, number> = {
   ArrowUp: -1,
 };
 
+/** Focus target for the Confirm button. No option id contains "#". */
+const CONFIRM = "#confirm";
+
 const CHECK = (
   <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
     <path d="M3.5 8.5l3 3 6-7" className="line" strokeWidth="2" />
@@ -129,7 +132,8 @@ export function PollCard({
     el.focus();
   }, [focusRequest]);
 
-  // Move focus after a render: "ticked" (first ticked answer) or an option id.
+  // Move focus after a render: "ticked" (first ticked answer), CONFIRM or an
+  // option id.
   useEffect(() => {
     const root = sectionRef.current;
     if (!focusNext || !root) return;
@@ -141,7 +145,9 @@ export function PollCard({
         ? (tiles.find((b) =>
             b.matches("[aria-checked=true],[aria-pressed=true]"),
           ) ?? tiles[0])
-        : tiles.find((b) => b.dataset.option === focusNext);
+        : focusNext === CONFIRM
+          ? root.querySelector<HTMLElement>(".pc-lock")
+          : tiles.find((b) => b.dataset.option === focusNext);
     target?.focus();
     setFocusNext(null);
   }, [focusNext]);
@@ -188,7 +194,7 @@ export function PollCard({
       sectionRef.current?.focus();
     } else {
       dispatch({ type: "saveFailed", pick });
-      if (pick !== undefined) setFocusNext(pick);
+      setFocusNext(pick ?? CONFIRM);
     }
   }
 

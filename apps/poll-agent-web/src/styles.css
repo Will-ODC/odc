@@ -1566,6 +1566,7 @@ svg.line .dot {
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-card);
   scroll-margin-top: 72px;
+  overflow-wrap: anywhere;
 }
 
 .vote-card:focus:not(:focus-visible) {
@@ -1658,7 +1659,6 @@ svg.line .dot {
   gap: 8px;
   font-size: 1rem;
   font-weight: 600;
-  overflow-wrap: anywhere;
 }
 
 .pc-tile-sub {
@@ -1780,7 +1780,7 @@ svg.line .dot {
   }
 }
 
-@media (max-width: 360px) {
+@media (max-width: 365px) {
   .pc-answers {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1871,7 +1871,9 @@ svg.line .dot {
 
 .path-header a {
   flex: none;
-  padding: 0;
+  /* Room for the focus ring, without moving the text. */
+  padding: 0 4px;
+  margin-inline: -4px;
   border: 0;
   background: none;
   font: inherit;
