@@ -184,7 +184,7 @@ describe("EmbedChatPane & pollReferences", () => {
         isFirstVisit
         onAuthError={onAuthError}
         onSelectOption={async () => ({ ok: true })}
-        onAddAndSelectOption={async () => ({ ok: true })}
+        onProposeNewOption={() => ({ ok: true })}
       />,
     );
 
@@ -234,7 +234,7 @@ describe("EmbedChatPane & pollReferences", () => {
         isFirstVisit={false}
         onAuthError={onAuthError}
         onSelectOption={async () => ({ ok: true })}
-        onAddAndSelectOption={async () => ({ ok: true })}
+        onProposeNewOption={() => ({ ok: true })}
       />,
     );
 
@@ -287,7 +287,7 @@ describe("EmbedChatPane & pollReferences", () => {
       appOrigin="https://ll-lamb.com"
       isFirstVisit={isFirstVisit}
       onSelectOption={async () => ({ ok: true })}
-      onAddAndSelectOption={async () => ({ ok: true })}
+      onProposeNewOption={() => ({ ok: true })}
       {...overrides}
     />
   );
@@ -807,7 +807,7 @@ describe("propose_vote tool", () => {
       appOrigin: "https://ll-lamb.com",
       onSelectOption: vi.fn(async () => ({ ok: true })),
       ...(wireBallot ? { onProposeBallot: vi.fn(() => ({ ok: true })) } : {}),
-      onAddAndSelectOption: vi.fn(async () => ({ ok: true })),
+      onProposeNewOption: vi.fn(() => ({ ok: true })),
       ...props,
     };
     const view = render(<EmbedChatPane {...base} />);
@@ -817,7 +817,8 @@ describe("propose_vote tool", () => {
     ) as unknown as { handler: Handler };
     return {
       base,
-      propose: tool.handler,
+      propose: (args: Record<string, unknown>) =>
+        tool.handler({ pollId: "park-upgrade", ...args }),
       rerender: (next: Partial<EmbedChatPaneProps>) =>
         view.rerender(<EmbedChatPane {...base} {...next} />),
     };
@@ -897,11 +898,11 @@ describe("propose_vote tool", () => {
   it("checks options against the poll on screen after a switch", async () => {
     const { base, propose, rerender } = await mountTool();
     rerender({ poll: POLL_B });
-    expect(await propose({ optionId: "lighting" })).toEqual({
+    expect(await propose({ pollId: POLL_B.id, optionId: "lighting" })).toEqual({
       ok: false,
       error: "Unknown optionId for this poll",
     });
-    expect(await propose({ optionId: "bus" })).toEqual({
+    expect(await propose({ pollId: POLL_B.id, optionId: "bus" })).toEqual({
       ok: true,
       proposedOptionId: "bus",
     });

@@ -19,6 +19,8 @@ export interface BallotEditorState {
   saveError: boolean;
   /** Shown when a tap goes past the poll's limit. */
   limitNote: string | null;
+  /** What a chat suggestion replaced, to bring back if it is dismissed. */
+  beforeDraft: Pick<BallotEditorState, "taps" | "editing"> | null;
 }
 
 /** `shown` is the answer on screen, which the first tap starts from. */
@@ -47,6 +49,7 @@ export function initialBallotEditor(editing: boolean): BallotEditorState {
     saving: false,
     saveError: false,
     limitNote: null,
+    beforeDraft: null,
   };
 }
 
@@ -57,14 +60,17 @@ export function ballotEditorReducer(
   switch (action.type) {
     case "opened":
       return { ...state, editing: action.editing };
-    case "draftChanged":
-      return {
-        ...state,
-        taps: null,
-        editing: state.editing || action.hasDraft,
-        saveError: false,
-        limitNote: null,
-      };
+    case "draftChanged": {
+      const { taps, editing, beforeDraft } = state;
+      const next = action.hasDraft
+        ? {
+            taps: null,
+            editing: true,
+            beforeDraft: beforeDraft ?? { taps, editing },
+          }
+        : { taps: null, editing, ...beforeDraft, beforeDraft: null };
+      return { ...state, ...next, saveError: false, limitNote: null };
+    }
     case "changeVote":
       return { ...state, editing: true };
     case "tapped":
@@ -115,8 +121,14 @@ export function ballotEditorReducer(
     case "saveFailed":
       return {
         ...state,
-        // A failed Pick one tap must not look chosen. Other taps are kept.
-        taps: action.pick === undefined ? state.taps : EMPTY_ANSWER,
+        // A failed Pick one tap must not look chosen, so the card goes back to
+        // the chat's suggestion, if any. Other taps are kept.
+        taps:
+          action.pick === undefined
+            ? state.taps
+            : state.beforeDraft
+              ? null
+              : EMPTY_ANSWER,
         saving: false,
         saveError: true,
       };
@@ -127,6 +139,7 @@ export function ballotEditorReducer(
         editing: false,
         saving: false,
         saveError: false,
+        beforeDraft: null,
       };
   }
 }

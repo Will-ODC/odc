@@ -105,7 +105,37 @@ describe("ballotEditorReducer: drafts and saving", () => {
   it("a new draft replaces taps and messages, and opens the editor", () => {
     expect(
       ballotEditorReducer(messy, { type: "draftChanged", hasDraft: true }),
-    ).toEqual(state({ editing: true }));
+    ).toEqual(
+      state({
+        editing: true,
+        beforeDraft: { taps: picked("a"), editing: false },
+      }),
+    );
+  });
+
+  it("losing an unsaved draft brings back what the card showed before it", () => {
+    const draft = (from: BallotEditorState, hasDraft: boolean) =>
+      ballotEditorReducer(from, { type: "draftChanged", hasDraft });
+    const before = state({ taps: picked("a"), editing: true });
+    const edited = tap(draft(draft(before, true), true), "c", {
+      shown: picked("b"),
+    });
+    expect(draft(edited, false)).toEqual(before);
+    const save = (from: BallotEditorState, pick: string | undefined) =>
+      ballotEditorReducer(from, { type: "saveStarted", pick });
+    for (const pick of [undefined, "b"]) {
+      const failed = ballotEditorReducer(save(draft(before, true), pick), {
+        type: "saveFailed",
+        pick,
+      });
+      // Pick one: the suggestion is highlighted again, not the failed tap.
+      expect(failed.taps).toBeNull();
+      expect(draft(failed, false)).toEqual(before);
+    }
+    const saved = ballotEditorReducer(save(draft(before, true), undefined), {
+      type: "settled",
+    });
+    expect(draft(saved, false)).toEqual(state());
   });
 
   it.each([true, false])("losing the draft leaves editing at %s", (editing) => {
