@@ -29,7 +29,7 @@ boundaries, and memory updates) still applies in full.
 
 ## Branch & PR Status
 
-Snapshot against master `cd164ed9`. Check live heads before resuming.
+Snapshot against master `@@HEAD@@`. Check live heads before resuming.
 History is in `git log -- apps/poll-agent apps/poll-agent-web`. For the
 earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
 
@@ -83,23 +83,29 @@ earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
   agent's `propose_vote` arguments. `ballotEditor` owns the poll card's
   taps, saving, error and limit-note state, and `PollCard.tsx` keeps focus
   and the save call. `main.tsx` loads `path-cards.css` right after `styles.css`.
+- **Chat suggestions (#840, #936, #939).** The chat only fills things in. A
+  suggested vote, answer or comment waits for the voter's tap, and Dismiss
+  brings back what was there before. Every `propose_` tool needs the `pollId`
+  of the poll on screen. A suggestion is refused when it names another poll,
+  breaks the poll's limits (`parseVoteProposal`), or arrives while something
+  is being saved. The embedded chat reads the outcome from `latestSuggestion`
+  in the page context. The built-in fallback chat is not told the outcome.
+- **Cards (#937, @@837@@, @@834@@).** Rating scales are one tab stop with arrow
+  keys. On phones the tick or rank sits on the tile's corner. After a save,
+  focus moves only if the voter has not moved on. Ranked results step through
+  the counting rounds (`RankedRounds.tsx`), rating results show how many people
+  gave each score (`ScoreSpread.tsx`, both styled in `results.css`), and an
+  "All done!" card ends the path.
 
 ## Pending code follow-ups & operator notes
 
 - **Open follow-ups & operator notes:**
   - Real PostgreSQL smoke run passed at `#928` (`43e583fc`) on temporary Docker PostgreSQL 16.14 and 17.11 (17 `pg-store` tests including a live `pg_blocking_pids()` lock-barrier concurrency test + 132 backend tests, 0 skips, 0 leftover schemas).
-  - Verify 48 px cropped top-bar Tab focus in the live demo.
-  - Minor doc nits in `apps/poll-agent/API.md`: note 502 `Set-Cookie` behavior on `POST /api/embed/token` and the 503 moderation-unavailable response on `POST /api/polls/:pollId/comments` (pre-existing).
-  - Minor UI polish nits from PR `#930` browser review: heuristic 60-char draft title truncation can land mid-word (editable), and clicking LeftNav `Home` while on the create screen leaves create open (`Cancel`/`Discard` exits).
-  - PR `#917` (`5efa289c`, Refactor Plan Wave 1 Web PR 2 `useEmbedToken.ts`) merged after fresh Claude Opus delta review and real-browser UI review (noted pre-existing sticky comment composer overlap at 1440×900 when partially scrolled).
-  - Bugs seen in the #932–#934 reviews, all older than those PRs, not fixed:
-    - `propose_vote` returns `ok: true` for a score outside the poll's range (the card fills in nothing) and for more picks than `maxSelections` (the extras are dropped).
-    - The “2 of 2 picked” limit note survives a save and shows again after “Change my vote”.
-    - On score polls, adding an answer drops focus to the page body, and the rating faces are radios without arrow keys.
-    - A saved “Other / Unsure” tile looks like a pending chat suggestion apart from its tick.
-    - Long text: the site-roadmap tick sits 9 px outside its tile at 375 px, a long answer squeezes the folded row's title from 761 px up, and a long unbroken word in an article title scrolls the page sideways at 375 px.
-    - “+ Add an answer” has no disabled look while a vote saves.
-  - Test gaps from #933: a second rating from existing taps in `ballotEditor.test.ts`, and a card test for refocus after a failed Pick one save.
+  - After a failed save, a voter who has scrolled down to the comments sees no
+    sign of it, because the error shows in the poll card. Screen readers do
+    announce it (#937 UI review).
+  - Editing `docs/mockups/` makes CI run every package's tests (about seven
+    minutes, not ninety seconds), so an unrelated flake can block the PR.
   - `~/.poll-agent.env` is saved locally and auto-loaded by `dev-stack.sh` for live LL-Lamb runs.
   - Observed upstream LL-Lamb iframe conflict when stale cookies exist: `Token exchange failed: Your sign-in changed before the request finished`.
 - **Operator decisions** are in [the question log](poll-agent-questions.md).
@@ -109,8 +115,13 @@ earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
 
 ## Next Steps (Handoff)
 
-1. Fix the chat-suggestion and limit-note bugs listed above, then the keyboard and long-text ones.
-2. Use `Q-048` to decide how proposed solutions and projects build on the expandable `ArticleCard`.
-3. Live demo on `http://127.0.0.1:5174/` (API `8081`) — runs in `mock-llm` out of the box or with `ON_STEP_API_KEY` for live LL-Lamb.
-4. Ticket hygiene: rewrite `#833`, `#834`, `#837`–`#840`; close `#836` and `#841` if covered by `#858`/`#859` + `docs/mockups/poll-agent-path.html`.
-5. Run `/poll` on the open questions in `memory/poll-agent-questions.md`, including the five candidates for pruning.
+1. Operator decisions: `Q-048` (how proposed solutions build on the expandable
+   `ArticleCard`) and `Q-049` (whether to keep voting days for a day streak).
+2. Live demo on `http://127.0.0.1:5174/` (API `8081`). It runs in `mock-llm`
+   out of the box, or with `ON_STEP_API_KEY` for live LL-Lamb.
+3. Check with the live LL-Lamb agent that it sends `pollId` and handles a
+   refused or dismissed suggestion well. Reviews used a stand-in chat.
+4. Run `/poll` on the open questions in `memory/poll-agent-questions.md`,
+   including the five candidates for pruning.
+5. Epic `#833` is done apart from the streak question. Close it once `Q-049`
+   is answered.
