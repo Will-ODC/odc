@@ -48,8 +48,9 @@ function titleFrom(idea: string): string {
   const cut = chars.slice(0, 60).join("").trim();
   if (chars.length <= 60 || /\s/u.test(chars[60]!)) return cut;
   const lastSpace = cut.search(/\s\S*$/u);
-  // A very long word is cut instead of leaving only the few words before it.
-  return lastSpace < 30 ? cut : cut.slice(0, lastSpace).trim();
+  const whole = cut.slice(0, Math.max(lastSpace, 0)).trim();
+  // Cut a very long word when little, or only punctuation, comes before it.
+  return lastSpace < 30 || !/[\p{L}\p{N}]/u.test(whole) ? cut : whole;
 }
 
 export function createDraftProvider(

@@ -345,6 +345,10 @@ it("a draft made without a provider ends its title on a whole word", async () =>
     [long, "Should the city museum stay open later on Sundays during"],
     [`${sixty} more`, sixty],
     [`- ${"a".repeat(80)}`, `- ${"a".repeat(58)}`],
+    [
+      `${"?".repeat(45)} ${"a".repeat(30)}`,
+      `${"?".repeat(45)} ${"a".repeat(14)}`,
+    ],
   ] as const) {
     const made = await draft(idea);
     assert.equal(made.title, title);
