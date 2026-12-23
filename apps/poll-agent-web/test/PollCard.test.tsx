@@ -340,6 +340,29 @@ describe("Poll card answers", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it.each([
+    ["single", { ok: true }],
+    ["single", { ok: false, error: "Request failed (500)" }],
+    ["approval", { ok: true }],
+    ["approval", { ok: false, error: "Request failed (500)" }],
+  ] as const)(
+    "%s: leaves focus where the voter moved it during a save (%o)",
+    async (method, outcome) => {
+      const user = userEvent.setup();
+      let finish!: (outcome: SaveOutcome) => void;
+      renderCard(method, {
+        onSaveVote: () => new Promise((resolve) => (finish = resolve)),
+      });
+      render(<input aria-label="Elsewhere" />);
+      await user.click(screen.getByText("Fenced dog park"));
+      if (method === "approval") await user.click(confirmVote());
+      const elsewhere = screen.getByLabelText("Elsewhere");
+      await user.click(elsewhere);
+      await act(async () => finish(outcome));
+      expect(document.activeElement).toBe(elsewhere);
+    },
+  );
+
   it("describes a chat suggestion without saving it", () => {
     const { onSaveVote } = renderCard("single", {
       draftPairs: [{ optionId: "dog-park", value: 1 }],

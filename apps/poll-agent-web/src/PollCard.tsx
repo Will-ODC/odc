@@ -189,12 +189,16 @@ export function PollCard({
     dispatch({ type: "saveStarted", pick });
     const outcome = await onSaveVote(pairs);
     saveInFlight.current = false;
+    // The voter may have moved on, such as to write a comment.
+    const at = document.activeElement;
+    const movedOn =
+      at !== null && at !== document.body && !sectionRef.current?.contains(at);
     if (outcome.ok) {
       dispatch({ type: "settled" });
-      sectionRef.current?.focus();
+      if (!movedOn) sectionRef.current?.focus();
     } else {
       dispatch({ type: "saveFailed", pick });
-      setFocusNext(pick ?? CONFIRM);
+      if (!movedOn) setFocusNext(pick ?? CONFIRM);
     }
   }
 
