@@ -126,6 +126,7 @@ export function ballotEditorReducer(
         editing: false,
         saving: false,
         saveError: false,
+        limitNote: null,
       };
   }
 }

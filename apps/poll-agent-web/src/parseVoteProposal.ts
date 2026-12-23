@@ -1,4 +1,5 @@
 import type { PollSummary, VotePair } from "./api.js";
+import { UNSURE_ID, scoreRange } from "./questionAnswer.js";
 
 /** What the chat agent's `propose_vote` arguments ask the poll card to show. */
 export type VoteProposal =
@@ -14,12 +15,45 @@ function invalid(error: string): VoteProposal {
 }
 
 /**
- * Check untrusted `propose_vote` arguments against a poll's options. Options
- * match by id, or by label ignoring case and outer spaces. One unknown option
- * rejects the whole proposal, so the card never shows part of what was asked.
+ * Why the poll card could not show or save this whole ballot, or null. The
+ * card silently drops what does not fit, so the agent must hear about it here.
+ */
+function limitProblem(
+  poll: Pick<PollSummary, "method" | "methodParams" | "themes">,
+  pairs: readonly VotePair[],
+): string | null {
+  const labelOf = (id: string) =>
+    poll.themes.find((t) => t.optionId === id)?.label.trim() ?? id;
+  const ids = pairs.map((p) => p.optionId);
+  const repeated = ids.find((id, i) => ids.indexOf(id) !== i);
+  if (repeated !== undefined) {
+    return `${labelOf(repeated)} is listed more than once`;
+  }
+  if (ids.includes(UNSURE_ID)) {
+    return ids.length > 1
+      ? `${labelOf(UNSURE_ID)} can't be combined with other answers`
+      : null;
+  }
+  if (poll.method === "score") {
+    const [min, max] = scoreRange(poll.methodParams);
+    const outside = pairs.find((p) => p.value < min || p.value > max);
+    return outside
+      ? `Rate ${labelOf(outside.optionId)} from ${min} to ${max}`
+      : null;
+  }
+  const limit = poll.methodParams?.maxSelections;
+  return limit !== undefined && ids.length > limit
+    ? `This poll allows at most ${limit} ${limit === 1 ? "pick" : "picks"}, not ${ids.length}`
+    : null;
+}
+
+/**
+ * Check untrusted `propose_vote` arguments against a poll's options and limits.
+ * Options match by id, or by label ignoring case and outer spaces. One unknown
+ * option rejects the whole proposal. A Pick one poll uses the first valid one.
  */
 export function parseVoteProposal(
-  poll: Pick<PollSummary, "method" | "themes">,
+  poll: Pick<PollSummary, "method" | "methodParams" | "themes">,
   args: Record<string, unknown>,
 ): VoteProposal {
   const method = poll.method ?? "single";
@@ -66,7 +100,9 @@ export function parseVoteProposal(
     const optionId = resolveId(args.optionId);
     if (optionId) pairs.push({ optionId, value: 1 });
   }
-  return pairs.length > 0
-    ? { kind: "ballot", pairs }
-    : invalid(`Provide valid pairs for this ${method} poll`);
+  if (pairs.length === 0) {
+    return invalid(`Provide valid pairs for this ${method} poll`);
+  }
+  const problem = limitProblem(poll, pairs);
+  return problem === null ? { kind: "ballot", pairs } : invalid(problem);
 }

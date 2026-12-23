@@ -167,9 +167,7 @@ describe("ballotEditorReducer: drafts and saving", () => {
       saving: false,
       saveError: true,
     });
-    expect(ballotEditorReducer(failed, { type: "settled" })).toEqual(
-      state({ limitNote: "note" }),
-    );
+    expect(ballotEditorReducer(failed, { type: "settled" })).toEqual(state());
   });
 });
 

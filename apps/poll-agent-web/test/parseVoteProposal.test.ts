@@ -1,16 +1,22 @@
 import { describe, expect, it } from "vitest";
-import type { VotingMethodName } from "../src/api.js";
+import type { MethodParams, VotingMethodName } from "../src/api.js";
 import { parseVoteProposal } from "../src/parseVoteProposal.js";
 
 const themes = [
   { optionId: "lighting", label: "Night trail lighting", summary: "" },
   { optionId: "dog-park", label: " Fenced dog park ", summary: "" },
+  { optionId: "other", label: "Other / Unsure", summary: "" },
 ];
 
 const parse = (
   method: VotingMethodName | undefined,
   args: Record<string, unknown>,
-) => parseVoteProposal({ themes, ...(method ? { method } : {}) }, args);
+  methodParams: MethodParams = {},
+) =>
+  parseVoteProposal(
+    { themes, methodParams, ...(method ? { method } : {}) },
+    args,
+  );
 
 const ballot = (...pairs: Array<[string, number]>) => ({
   kind: "ballot",
@@ -120,5 +126,57 @@ describe("parseVoteProposal: other polls", () => {
     expect(parse("ranked", { pairs: [null, "x"] })).toEqual(
       invalid("Provide valid pairs for this ranked poll"),
     );
+  });
+});
+
+describe("parseVoteProposal: the poll's limits", () => {
+  const pairs = (...list: Array<[string, number]>) => ({
+    pairs: list.map(([optionId, value]) => ({ optionId, value })),
+  });
+
+  it.each([
+    ["the default range", {}, 0, 6, "1 to 5"],
+    ["the poll's own range", { minScore: 0, maxScore: 10 }, -1, 11, "0 to 10"],
+  ])("score: rejects ratings outside %s", (_name, params, low, high, range) => {
+    for (const value of [low, high]) {
+      expect(
+        parse("score", pairs(["lighting", 3], ["dog-park", value]), params),
+      ).toEqual(invalid(`Rate Fenced dog park from ${range}`));
+    }
+    for (const value of [low + 1, high - 1]) {
+      expect(parse("score", pairs(["lighting", value]), params)).toEqual(
+        ballot(["lighting", value]),
+      );
+    }
+  });
+
+  it.each(["approval", "ranked"] as const)(
+    "%s: rejects more picks than the poll allows, however they are sent",
+    (method) => {
+      const error = invalid("This poll allows at most 1 pick, not 2");
+      const both = pairs(["lighting", 1], ["dog-park", 2]);
+      const labels = { optionLabels: ["lighting", "dog-park"] };
+      expect(parse(method, both, { maxSelections: 1 })).toEqual(error);
+      expect(parse(method, labels, { maxSelections: 1 })).toEqual(error);
+      expect(parse(method, both, { maxSelections: 2 })).toEqual(
+        ballot(["lighting", 1], ["dog-park", 2]),
+      );
+    },
+  );
+
+  it.each(["approval", "ranked", "score"] as const)(
+    "%s: rejects an option given twice, or Other / Unsure with others",
+    (method) => {
+      expect(
+        parse(method, pairs(["dog-park", 1], ["Fenced dog park", 2])),
+      ).toEqual(invalid("Fenced dog park is listed more than once"));
+      expect(parse(method, pairs(["lighting", 1], ["other", 1]))).toEqual(
+        invalid("Other / Unsure can't be combined with other answers"),
+      );
+    },
+  );
+
+  it("score: accepts Other / Unsure alone, whatever its value", () => {
+    expect(parse("score", pairs(["other", 0]))).toEqual(ballot(["other", 0]));
   });
 });

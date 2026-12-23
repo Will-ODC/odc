@@ -307,6 +307,24 @@ describe("Poll card answers", () => {
     expect(screen.getByRole("button", { name: "Change my vote" })).toBeTruthy();
   });
 
+  it("drops the pick-limit note once the vote is saved", async () => {
+    const user = userEvent.setup();
+    const { updateVote } = renderCard("approval", {
+      params: { maxSelections: 2 },
+    });
+    for (const name of [/lighting/, /dog park/, /benches/]) {
+      await user.click(screen.getByRole("checkbox", { name }));
+    }
+    expect(status().textContent).toContain("Untick one");
+    await user.click(confirmVote());
+    updateVote([
+      { optionId: "lighting", value: 1 },
+      { optionId: "dog-park", value: 1 },
+    ]);
+    await user.click(screen.getByRole("button", { name: "Change my vote" }));
+    expect(status().textContent).toBe("2 picked.");
+  });
+
   it("shows a saved ballot as results; Change my vote focuses the first ticked answer", async () => {
     const user = userEvent.setup();
     renderCard("ranked", {
