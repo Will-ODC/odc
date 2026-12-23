@@ -29,7 +29,7 @@ boundaries, and memory updates) still applies in full.
 
 ## Branch & PR Status
 
-Snapshot against master `db242d11`. Check live heads before resuming.
+Snapshot against master `cd164ed9`. Check live heads before resuming.
 History is in `git log -- apps/poll-agent apps/poll-agent-web`. For the
 earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
 
@@ -77,6 +77,12 @@ earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
   A summary appears immediately. The eight-second timeout offers Retry
   without disabling native voting (#889). Long topic titles need hover
   and desktop toggles differ vertically by half a pixel.
+- **Refactor plan complete.** The web steps landed as `useEmbedToken.ts`
+  (#917), `parseVoteProposal.ts` (#932), `ballotEditor.ts` (#933) and
+  `path-cards.css` (#934, `cd164ed9`). `parseVoteProposal` checks the chat
+  agent's `propose_vote` arguments. `ballotEditor` owns the poll card's
+  taps, saving, error and limit-note state, and `PollCard.tsx` keeps focus
+  and the save call. `main.tsx` loads `path-cards.css` right after `styles.css`.
 
 ## Pending code follow-ups & operator notes
 
@@ -86,7 +92,14 @@ earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
   - Minor doc nits in `apps/poll-agent/API.md`: note 502 `Set-Cookie` behavior on `POST /api/embed/token` and the 503 moderation-unavailable response on `POST /api/polls/:pollId/comments` (pre-existing).
   - Minor UI polish nits from PR `#930` browser review: heuristic 60-char draft title truncation can land mid-word (editable), and clicking LeftNav `Home` while on the create screen leaves create open (`Cancel`/`Discard` exits).
   - PR `#917` (`5efa289c`, Refactor Plan Wave 1 Web PR 2 `useEmbedToken.ts`) merged after fresh Claude Opus delta review and real-browser UI review (noted pre-existing sticky comment composer overlap at 1440×900 when partially scrolled).
-  - Remaining web refactor waves (`PR 4` `parseVoteProposal.ts`, `PR 6` `ballotEditor.ts`, `PR 8` `path-cards.css`) are unblocked.
+  - Bugs seen in the #932–#934 reviews, all older than those PRs, not fixed:
+    - `propose_vote` returns `ok: true` for a score outside the poll's range (the card fills in nothing) and for more picks than `maxSelections` (the extras are dropped).
+    - The “2 of 2 picked” limit note survives a save and shows again after “Change my vote”.
+    - On score polls, adding an answer drops focus to the page body, and the rating faces are radios without arrow keys.
+    - A saved “Other / Unsure” tile looks like a pending chat suggestion apart from its tick.
+    - Long text: the site-roadmap tick sits 9 px outside its tile at 375 px, a long answer squeezes the folded row's title from 761 px up, and a long unbroken word in an article title scrolls the page sideways at 375 px.
+    - “+ Add an answer” has no disabled look while a vote saves.
+  - Test gaps from #933: a second rating from existing taps in `ballotEditor.test.ts`, and a card test for refocus after a failed Pick one save.
   - `~/.poll-agent.env` is saved locally and auto-loaded by `dev-stack.sh` for live LL-Lamb runs.
   - Observed upstream LL-Lamb iframe conflict when stale cookies exist: `Token exchange failed: Your sign-in changed before the request finished`.
 - **Operator decisions** are in [the question log](poll-agent-questions.md).
@@ -96,7 +109,7 @@ earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
 
 ## Next Steps (Handoff)
 
-1. Run remaining Poll Agent web refactor waves (`PR 4` `parseVoteProposal.ts`, `PR 6` `ballotEditor.ts`, `PR 8` `path-cards.css`).
+1. Fix the chat-suggestion and limit-note bugs listed above, then the keyboard and long-text ones.
 2. Use `Q-048` to decide how proposed solutions and projects build on the expandable `ArticleCard`.
 3. Live demo on `http://127.0.0.1:5174/` (API `8081`) — runs in `mock-llm` out of the box or with `ON_STEP_API_KEY` for live LL-Lamb.
 4. Ticket hygiene: rewrite `#833`, `#834`, `#837`–`#840`; close `#836` and `#841` if covered by `#858`/`#859` + `docs/mockups/poll-agent-path.html`.
