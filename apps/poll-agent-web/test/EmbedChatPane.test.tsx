@@ -880,6 +880,20 @@ describe("propose_vote tool", () => {
     expect(base.onProposeBallot).not.toHaveBeenCalled();
   });
 
+  it("tells the agent when a suggestion breaks the poll's limits", async () => {
+    const { base, propose } = await mountTool({
+      poll: {
+        ...POLL_A,
+        method: "score",
+        methodParams: { minScore: 1, maxScore: 3 },
+      },
+    });
+    expect(
+      await propose({ pairs: [{ optionId: "lighting", value: 4 }] }),
+    ).toEqual({ ok: false, error: "Rate Night trail lighting from 1 to 3" });
+    expect(base.onProposeBallot).not.toHaveBeenCalled();
+  });
+
   it("checks options against the poll on screen after a switch", async () => {
     const { base, propose, rerender } = await mountTool();
     rerender({ poll: POLL_B });
