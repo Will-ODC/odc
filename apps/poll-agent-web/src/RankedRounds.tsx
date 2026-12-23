@@ -40,12 +40,13 @@ function roundNote(
   if (eliminatedOptionId) {
     const out = labelOf(eliminatedOptionId);
     const fewest = counts[eliminatedOptionId] ?? 0;
+    if (fewest === 0) return `${out} has no votes, so it is out.`;
     const tied = Object.values(counts).filter((n) => n === fewest).length > 1;
-    const why = `${fewest === 0 ? "has no" : tied ? "tied for the fewest" : "has the fewest"} votes`;
-    // The server drops the last of the tied answers.
-    const goes = tied ? "and the one listed last goes out" : "so it is out";
+    const why = tied
+      ? "tied for the fewest votes, and one of them has to go out"
+      : "has the fewest votes, so it is out";
     const left = votesIn(round) - (next ? votesIn(next) : 0);
-    return `${out} ${why}, ${goes}.${fewest === 0 ? "" : ` ${movedNote(fewest, left)}`}`;
+    return `${out} ${why}. ${movedNote(fewest, left)}`;
   }
   if (!winnerOptionId) return "No votes are left to count.";
   const winner = labelOf(winnerOptionId);

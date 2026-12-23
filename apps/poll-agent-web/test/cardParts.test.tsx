@@ -200,7 +200,7 @@ describe("ResultBars", () => {
       expect(note.getAttribute("aria-live")).toBe("polite");
       await step("Round 2");
       expect(note.textContent).toBe(
-        "Parks tied for the fewest votes, and the one listed last goes out. 1 vote moves to a next choice and 1 leaves the count.",
+        "Parks tied for the fewest votes, and one of them has to go out. 1 vote moves to a next choice and 1 leaves the count.",
       );
 
       const from = (b: number, after: number, a = 4): RankedRound[] => [
@@ -223,7 +223,11 @@ describe("ResultBars", () => {
     it("says when an answer goes out with no votes", async () => {
       render(
         ranked([
-          { round: 1, counts: { a: 2, b: 2, c: 0 }, eliminatedOptionId: "c" },
+          {
+            round: 1,
+            counts: { a: 2, b: 2, d: 0, c: 0 },
+            eliminatedOptionId: "c",
+          },
           { round: 2, counts: { a: 2, b: 2 }, eliminatedOptionId: "b" },
           { round: 3, counts: { a: 2 }, winnerOptionId: "a" },
         ]),
