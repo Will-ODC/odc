@@ -100,10 +100,12 @@ describe("parseVoteProposal: other polls", () => {
     },
   );
 
-  it("needs a rating, not a lone optionId, on a score poll", () => {
-    expect(parse("score", { optionId: "lighting" })).toEqual(
-      invalid("Provide valid pairs for this score poll"),
-    );
+  it("needs ratings, not just options, on a score poll", () => {
+    const error = invalid("Provide valid pairs for this score poll");
+    expect(parse("score", { optionId: "lighting" })).toEqual(error);
+    for (const optionLabels of [["lighting"], ["other", "lighting"]]) {
+      expect(parse("score", { optionLabels })).toEqual(error);
+    }
   });
 
   it.each([
@@ -176,7 +178,23 @@ describe("parseVoteProposal: the poll's limits", () => {
     },
   );
 
+  it("approval: reads a value of 0 as not picked", () => {
+    const params = { maxSelections: 1 };
+    const yes = ballot(["lighting", 1]);
+    for (const no of ["dog-park", "other"]) {
+      const answer = pairs([no, 0], ["lighting", 1]);
+      expect(parse("approval", answer, params)).toEqual(yes);
+      expect(parse("approval", answer)).toEqual(yes);
+    }
+    expect(parse("approval", pairs(["lighting", 0]))).toEqual(
+      invalid("Provide valid pairs for this approval poll"),
+    );
+  });
+
   it("score: accepts Other / Unsure alone, whatever its value", () => {
     expect(parse("score", pairs(["other", 0]))).toEqual(ballot(["other", 0]));
+    expect(parse("score", { optionLabels: ["Other / Unsure"] })).toEqual(
+      ballot(["other", 1]),
+    );
   });
 });

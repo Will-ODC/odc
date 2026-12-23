@@ -67,6 +67,7 @@ export function parseVoteProposal(
     return idByLabel.get(trimmed.toLowerCase()) ?? "";
   };
 
+  const noPairs = invalid(`Provide valid pairs for this ${method} poll`);
   const pairs: VotePair[] = [];
   if (Array.isArray(args.pairs)) {
     for (const raw of args.pairs) {
@@ -79,12 +80,16 @@ export function parseVoteProposal(
           `Invalid option or value: ${String(pair.optionId ?? "")}`,
         );
       }
+      // Agents may answer yes or no for every option on a Pick any poll.
+      if (method === "approval" && value === 0) continue;
       pairs.push({ optionId, value });
     }
   } else if (Array.isArray(args.optionLabels)) {
     for (const raw of args.optionLabels) {
       const optionId = resolveId(raw);
       if (!optionId) return invalid(`Unknown option: ${String(raw)}`);
+      // A label carries no rating, and 1 would mean the worst one.
+      if (method === "score" && optionId !== UNSURE_ID) return noPairs;
       pairs.push({ optionId, value: 1 });
     }
   }
@@ -100,9 +105,7 @@ export function parseVoteProposal(
     const optionId = resolveId(args.optionId);
     if (optionId) pairs.push({ optionId, value: 1 });
   }
-  if (pairs.length === 0) {
-    return invalid(`Provide valid pairs for this ${method} poll`);
-  }
+  if (pairs.length === 0) return noPairs;
   const problem = limitProblem(poll, pairs);
   return problem === null ? { kind: "ballot", pairs } : invalid(problem);
 }
