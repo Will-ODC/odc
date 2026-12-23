@@ -266,6 +266,7 @@ export function PollCard({
         value,
       });
     function onArrow(event: KeyboardEvent<HTMLElement>) {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
       const step = ARROW_STEPS[event.key];
       if (step === undefined || controlsDisabled || values.length < 2) return;
       event.preventDefault();

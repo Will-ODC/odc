@@ -133,7 +133,11 @@ describe("Poll card answers", () => {
     const user = userEvent.setup();
     const onSaveVote = vi
       .fn<(pairs: VotePair[]) => Promise<SaveOutcome>>()
-      .mockResolvedValueOnce({ ok: false, error: "Request failed (500)" })
+      .mockImplementationOnce(async () => {
+        // Browsers drop focus from a disabled tile. jsdom does not.
+        document.querySelector<HTMLElement>(".vote-card")!.focus();
+        return { ok: false, error: "Request failed (500)" };
+      })
       .mockResolvedValueOnce({ ok: true });
     renderCard("single", {
       onSaveVote,
@@ -272,10 +276,30 @@ describe("Poll card answers", () => {
     await press("{ArrowRight}", one);
     await press("{ArrowLeft}", three);
     await press("{ArrowUp}", two);
+    // Cmd, Alt and Ctrl with an arrow belong to the browser, such as Back.
+    await press("{Meta>}{ArrowLeft}{/Meta}", two);
+    await press("{Alt>}{ArrowLeft}{/Alt}", two);
+    await press("{Control>}{ArrowLeft}{/Control}", two);
     await user.tab();
     expect(document.activeElement).toBe(faces("Fenced dog park")[0]);
     await user.tab({ shift: true });
     expect(document.activeElement).toBe(two);
+  });
+
+  it("score: an arrow key keeps a rating it lands on, and a one-step scale ignores arrows", async () => {
+    const user = userEvent.setup();
+    renderCard("score", { params: { minScore: 1, maxScore: 2 } });
+    const [one, two] = screen.getAllByRole("radio");
+    await user.click(two!);
+    one!.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(checked(two!)).toBe("true");
+    cleanup();
+    renderCard("score", { params: { minScore: 3, maxScore: 3 } });
+    const only = screen.getAllByRole("radio")[0]!;
+    only.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(checked(only)).toBe("false");
   });
 
   it("score: moves focus to the scale of an answer just added", async () => {

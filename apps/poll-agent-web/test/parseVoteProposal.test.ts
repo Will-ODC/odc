@@ -63,6 +63,13 @@ describe("parseVoteProposal: Pick one polls", () => {
     },
   );
 
+  it("asks for a pick when every pair is marked 0", () => {
+    const pairs = [{ optionId: "lighting", value: 0 }];
+    expect(parse("single", { pairs })).toEqual(
+      invalid("Pick at least one option on this poll"),
+    );
+  });
+
   it("rejects an unknown label even beside a valid optionId", () => {
     expect(
       parse("single", { optionId: "lighting", optionLabels: ["Pool"] }),

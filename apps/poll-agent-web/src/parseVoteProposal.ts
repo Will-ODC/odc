@@ -102,8 +102,9 @@ export function parseVoteProposal(
 
   if (method === "single") {
     const optionId = resolveId(args.optionId) || pairs[0]?.optionId;
-    return optionId
-      ? { kind: "option", optionId }
+    if (optionId) return { kind: "option", optionId };
+    return Array.isArray(args.pairs) && args.optionId === undefined
+      ? noPairs
       : invalid("Unknown optionId for this poll");
   }
 
