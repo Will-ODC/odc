@@ -238,7 +238,7 @@ enabled if missing, empty, or invalid. Defaults to pinning `carbon`
 - **200 OK:** `{ "enabled": false }` or `{ "enabled": true, "embedToken", "appOrigin", "expiresAt", "mode": "bridge" }`
 - **403 Forbidden:** Untrusted `Origin` header (checked first), or `?refresh=1|true` without a valid HMAC-signed `poll_embed_session` cookie.
 - **429 Too Many Requests:** Force-refresh rate limit exceeded (five force-refresh mint attempts per embed session per five minutes across all origins; failed attempts count toward the quota).
-- **502 Bad Gateway:** Upstream LL-Lamb child/token mint failure.
+- **502 Bad Gateway:** Upstream LL-Lamb child/token mint failure. A request without a valid `poll_embed_session` still gets a fresh one in `Set-Cookie`, so a retry keeps the same embed session.
 
 ### `GET /api/media/:fileId`
 
@@ -352,6 +352,7 @@ threats) before storing, treating comment text strictly as untrusted data.
 - **400 Bad Request:** Invalid body or unknown `optionId` on this poll.
 - **404 Not Found:** Unknown `pollId`.
 - **422 Unprocessable Entity:** `{ "error", "category" }` when blocked by moderation.
+- **503 Service Unavailable:** `{ "error" }` when moderation cannot run. The comment is not stored.
 
 ### `POST /api/polls/:pollId/comments/:commentId/endorse`
 
