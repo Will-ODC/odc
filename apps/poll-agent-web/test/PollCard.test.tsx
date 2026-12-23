@@ -146,6 +146,7 @@ describe("Poll card answers", () => {
     );
     expect(screen.queryAllByRole("button", { pressed: true })).toHaveLength(0);
     expect(tile).toHaveProperty("disabled", false);
+    expect(document.activeElement).toBe(tile);
     await user.click(tile);
     expect(onSaveVote).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("alert")).toBeNull();
@@ -249,6 +250,47 @@ describe("Poll card answers", () => {
     expect(onSaveVote).toHaveBeenCalledWith([{ optionId: "other", value: 0 }]);
   });
 
+  it("score: each scale is one tab stop, and arrow keys move the rating", async () => {
+    const user = userEvent.setup();
+    renderCard("score", { params: { minScore: 1, maxScore: 3 } });
+    const faces = (label: string) =>
+      within(
+        screen.getByRole("radiogroup", { name: `Rate ${label}` }),
+      ).getAllByRole("radio");
+    const [one, two, three] = faces("Night trail lighting");
+    const press = async (key: string, face: HTMLElement | undefined) => {
+      await user.keyboard(key);
+      expect(document.activeElement).toBe(face);
+      expect(checked(face!)).toBe("true");
+      expect(status().textContent).toBe("1 of 3 rated.");
+    };
+    await user.tab();
+    expect(document.activeElement).toBe(one);
+    expect(checked(one!)).toBe("false");
+    await press("{ArrowRight}", two);
+    await press("{ArrowDown}", three);
+    await press("{ArrowRight}", one);
+    await press("{ArrowLeft}", three);
+    await press("{ArrowUp}", two);
+    await user.tab();
+    expect(document.activeElement).toBe(faces("Fenced dog park")[0]);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(two);
+  });
+
+  it("score: moves focus to the scale of an answer just added", async () => {
+    const user = userEvent.setup();
+    const { onAddOption } = renderCard("score");
+    await user.click(screen.getByRole("button", { name: "+ Add an answer" }));
+    await user.type(screen.getByLabelText("New answer"), "Shaded benches");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    expect(onAddOption).toHaveBeenCalledTimes(1);
+    const scale = screen.getByRole("radiogroup", {
+      name: "Rate Shaded benches",
+    });
+    expect(document.activeElement).toBe(within(scale).getAllByRole("radio")[0]);
+  });
+
   it("keeps the taps and shows a plain retry message when saving fails", async () => {
     const user = userEvent.setup();
     const onSaveVote = vi
@@ -323,6 +365,7 @@ describe("Poll card answers", () => {
     ]);
     await user.click(screen.getByRole("button", { name: "Change my vote" }));
     expect(status().textContent).toBe("2 picked.");
+    expect(screen.queryByText("Results after you vote")).toBeNull();
   });
 
   it("shows a saved ballot as results; Change my vote focuses the first ticked answer", async () => {

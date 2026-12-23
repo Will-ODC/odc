@@ -9,6 +9,7 @@
   color: var(--text);
   text-align: left;
   font: inherit;
+  overflow-wrap: anywhere;
 }
 
 .folded-poll {
@@ -51,7 +52,7 @@
 .folded-answer {
   flex: 0 1 auto;
   min-width: 0;
-  overflow-wrap: anywhere;
+  max-width: 50%;
   font-size: 0.875rem;
   color: var(--text-muted);
 }
@@ -74,6 +75,9 @@
   }
   .folded-check {
     grid-row: 1 / span 2;
+  }
+  .folded-answer {
+    max-width: none;
   }
   .folded-change {
     grid-column: 3;
@@ -172,6 +176,7 @@
   color: var(--on-accent);
   font: inherit;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 

@@ -1220,6 +1220,11 @@ body {
   outline-offset: 2px;
 }
 
+/* The bar is only as tall as the link's ring, so keep the ring inside it. */
+.path-header a:focus-visible {
+  outline-offset: 0;
+}
+
 /* ── Floating Composer ────────────────────────────────────────────── */
 
 .composer {
@@ -1435,6 +1440,11 @@ body {
   cursor: pointer;
 }
 
+.pc-add-trigger:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .pc-add {
   display: flex;
   flex-direction: column;
@@ -1623,6 +1633,7 @@ svg.line .dot {
 .pc-tile[aria-checked="true"]:hover:not(:disabled),
 .pc-tile[aria-pressed="true"]:hover:not(:disabled) {
   border-color: var(--accent-hover);
+  border-style: solid;
   background: var(--accent-soft);
 }
 
@@ -1647,6 +1658,7 @@ svg.line .dot {
   gap: 8px;
   font-size: 1rem;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .pc-tile-sub {
@@ -1752,6 +1764,19 @@ svg.line .dot {
   from {
     opacity: 0;
     transform: translateY(8px);
+  }
+}
+
+/* On phones the tick sits on the tile's corner, so long words keep the width. */
+@media (max-width: 480px) {
+  .pc-tile {
+    position: relative;
+  }
+
+  .pc-mark {
+    position: absolute;
+    top: -9px;
+    right: -9px;
   }
 }
 

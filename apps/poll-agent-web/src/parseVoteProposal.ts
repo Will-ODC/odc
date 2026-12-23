@@ -67,7 +67,12 @@ export function parseVoteProposal(
     return idByLabel.get(trimmed.toLowerCase()) ?? "";
   };
 
-  const noPairs = invalid(`Provide valid pairs for this ${method} poll`);
+  const [min, max] = scoreRange(poll.methodParams);
+  const noPairs = invalid(
+    method === "score"
+      ? `Send pairs that rate at least one option from ${min} to ${max}`
+      : "Pick at least one option on this poll",
+  );
   const pairs: VotePair[] = [];
   if (Array.isArray(args.pairs)) {
     for (const raw of args.pairs) {
@@ -80,8 +85,9 @@ export function parseVoteProposal(
           `Invalid option or value: ${String(pair.optionId ?? "")}`,
         );
       }
-      // Agents may answer yes or no for every option on a Pick any poll.
-      if (method === "approval" && value === 0) continue;
+      // Agents may answer yes or no for every option on a Pick poll.
+      const pickPoll = method === "single" || method === "approval";
+      if (pickPoll && value === 0) continue;
       pairs.push({ optionId, value });
     }
   } else if (Array.isArray(args.optionLabels)) {

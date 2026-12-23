@@ -110,6 +110,7 @@ export function ballotEditorReducer(
         editing: true,
         saving: true,
         saveError: false,
+        limitNote: null,
       };
     case "saveFailed":
       return {
@@ -126,7 +127,6 @@ export function ballotEditorReducer(
         editing: false,
         saving: false,
         saveError: false,
-        limitNote: null,
       };
   }
 }

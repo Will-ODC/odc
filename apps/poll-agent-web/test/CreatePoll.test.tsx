@@ -94,6 +94,15 @@ async function draftAndConfirm(user: User, text = DRAFT.prompt) {
 }
 
 describe("Q-047 CreatePoll integration", () => {
+  it("leaves the create screen from Home in the navigation", async () => {
+    setupApp(200, true);
+    const user = userEvent.setup();
+    await openCreator(user);
+    await screen.findByLabelText(/neighbors to decide/i);
+    await user.click(btn("Home"));
+    expect(screen.queryByLabelText(/neighbors to decide/i)).toBeNull();
+  });
+
   it("shows Create a poll only for signed-in Pulse members", async () => {
     setupApp(404, false);
     await screen.findAllByText("Park Upgrade");

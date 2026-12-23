@@ -1,4 +1,11 @@
-import { useEffect, useId, useReducer, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useReducer,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { AddAnswer, type AddOutcome } from "./AddAnswer.js";
 import type {
   CardCopy,
@@ -48,6 +55,14 @@ export interface PollCardProps {
   onClearDraft: () => void;
   onAddOption: (label: string, summary?: string) => Promise<AddOutcome>;
 }
+
+/** Arrow keys on a rating scale, as steps along it. */
+const ARROW_STEPS: Record<string, number> = {
+  ArrowRight: 1,
+  ArrowDown: 1,
+  ArrowLeft: -1,
+  ArrowUp: -1,
+};
 
 const CHECK = (
   <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
@@ -243,6 +258,26 @@ export function PollCard({
       { length: maxScore - minScore + 1 },
       (_, i) => minScore + i,
     );
+    const rate = (value: number) =>
+      dispatch({
+        type: "rated",
+        shown: answer,
+        optionId: opt.optionId,
+        value,
+      });
+    function onArrow(event: KeyboardEvent<HTMLElement>) {
+      const step = ARROW_STEPS[event.key];
+      if (step === undefined || controlsDisabled || values.length < 2) return;
+      event.preventDefault();
+      const faces = Array.from(
+        event.currentTarget.querySelectorAll<HTMLElement>("[role=radio]"),
+      );
+      const from = faces.indexOf(event.target as HTMLElement);
+      const to = (from + step + values.length) % values.length;
+      faces[to]?.focus();
+      // Rating the current value again would clear it.
+      if (values[to] !== current) rate(values[to]!);
+    }
     return (
       <div key={opt.optionId} className="pc-score-row">
         <b>{opt.label}</b>
@@ -250,6 +285,7 @@ export function PollCard({
           className="pc-score-scale"
           role="radiogroup"
           aria-label={`Rate ${opt.label}`}
+          onKeyDown={onArrow}
         >
           {values.map((val) => (
             <button
@@ -259,15 +295,13 @@ export function PollCard({
               role="radio"
               aria-checked={current === val}
               aria-label={`${val} out of ${maxScore}`}
-              disabled={controlsDisabled}
-              onClick={() =>
-                dispatch({
-                  type: "rated",
-                  shown: answer,
-                  optionId: opt.optionId,
-                  value: val,
-                })
+              // One tab stop per scale: the rating, else the first face.
+              tabIndex={val === (current ?? minScore) ? 0 : -1}
+              data-option={
+                val === (current ?? minScore) ? opt.optionId : undefined
               }
+              disabled={controlsDisabled}
+              onClick={() => rate(val)}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true" className="line">
                 <circle cx="12" cy="12" r="10" />
@@ -295,7 +329,7 @@ export function PollCard({
           {poll.title} · {METHOD_LABEL[method]}
         </span>
         <span>
-          {showResults
+          {ballot.length > 0
             ? `${total} ${total === 1 ? "vote" : "votes"}`
             : "Results after you vote"}
         </span>
