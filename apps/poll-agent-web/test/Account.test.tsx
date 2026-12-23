@@ -428,8 +428,12 @@ it("keeps the guest AI drawer open and focused while reconnecting after Retry", 
     return respond(url, options);
   });
   for (let n = 1; n <= 3; n++) {
-    await waitFor(() => expect(tokenCount).toBe(n));
-    await act(async () => embed.onError?.({ message: "401" }));
+    // The chat attaches a new handler a moment after each token arrives.
+    await waitFor(() => expect(embed.onError).toBeDefined());
+    expect(tokenCount).toBe(n);
+    const reject = embed.onError!;
+    delete embed.onError;
+    await act(async () => reject({ message: "401" }));
   }
   const drawer = document.querySelector("#ai-drawer")!;
   await userEvent.click(await screen.findByRole("button", { name: "Retry" }));

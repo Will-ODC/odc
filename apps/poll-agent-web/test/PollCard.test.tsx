@@ -133,7 +133,11 @@ describe("Poll card answers", () => {
     const user = userEvent.setup();
     const onSaveVote = vi
       .fn<(pairs: VotePair[]) => Promise<SaveOutcome>>()
-      .mockResolvedValueOnce({ ok: false, error: "Request failed (500)" })
+      .mockImplementationOnce(async () => {
+        // Browsers drop focus from a disabled tile. jsdom does not.
+        document.querySelector<HTMLElement>(".vote-card")!.focus();
+        return { ok: false, error: "Request failed (500)" };
+      })
       .mockResolvedValueOnce({ ok: true });
     renderCard("single", {
       onSaveVote,
@@ -146,6 +150,7 @@ describe("Poll card answers", () => {
     );
     expect(screen.queryAllByRole("button", { pressed: true })).toHaveLength(0);
     expect(tile).toHaveProperty("disabled", false);
+    expect(document.activeElement).toBe(tile);
     await user.click(tile);
     expect(onSaveVote).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("alert")).toBeNull();
@@ -249,11 +254,75 @@ describe("Poll card answers", () => {
     expect(onSaveVote).toHaveBeenCalledWith([{ optionId: "other", value: 0 }]);
   });
 
+  it("score: each scale is one tab stop, and arrow keys move the rating", async () => {
+    const user = userEvent.setup();
+    renderCard("score", { params: { minScore: 1, maxScore: 3 } });
+    const faces = (label: string) =>
+      within(
+        screen.getByRole("radiogroup", { name: `Rate ${label}` }),
+      ).getAllByRole("radio");
+    const [one, two, three] = faces("Night trail lighting");
+    const press = async (key: string, face: HTMLElement | undefined) => {
+      await user.keyboard(key);
+      expect(document.activeElement).toBe(face);
+      expect(checked(face!)).toBe("true");
+      expect(status().textContent).toBe("1 of 3 rated.");
+    };
+    await user.tab();
+    expect(document.activeElement).toBe(one);
+    expect(checked(one!)).toBe("false");
+    await press("{ArrowRight}", two);
+    await press("{ArrowDown}", three);
+    await press("{ArrowRight}", one);
+    await press("{ArrowLeft}", three);
+    await press("{ArrowUp}", two);
+    // Cmd, Alt and Ctrl with an arrow belong to the browser, such as Back.
+    await press("{Meta>}{ArrowLeft}{/Meta}", two);
+    await press("{Alt>}{ArrowLeft}{/Alt}", two);
+    await press("{Control>}{ArrowLeft}{/Control}", two);
+    await user.tab();
+    expect(document.activeElement).toBe(faces("Fenced dog park")[0]);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(two);
+  });
+
+  it("score: an arrow key keeps a rating it lands on, and a one-step scale ignores arrows", async () => {
+    const user = userEvent.setup();
+    renderCard("score", { params: { minScore: 1, maxScore: 2 } });
+    const [one, two] = screen.getAllByRole("radio");
+    await user.click(two!);
+    one!.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(checked(two!)).toBe("true");
+    cleanup();
+    renderCard("score", { params: { minScore: 3, maxScore: 3 } });
+    const only = screen.getAllByRole("radio")[0]!;
+    only.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(checked(only)).toBe("false");
+  });
+
+  it("score: moves focus to the scale of an answer just added", async () => {
+    const user = userEvent.setup();
+    const { onAddOption } = renderCard("score");
+    await user.click(screen.getByRole("button", { name: "+ Add an answer" }));
+    await user.type(screen.getByLabelText("New answer"), "Shaded benches");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    expect(onAddOption).toHaveBeenCalledTimes(1);
+    const scale = screen.getByRole("radiogroup", {
+      name: "Rate Shaded benches",
+    });
+    expect(document.activeElement).toBe(within(scale).getAllByRole("radio")[0]);
+  });
+
   it("keeps the taps and shows a plain retry message when saving fails", async () => {
     const user = userEvent.setup();
     const onSaveVote = vi
       .fn<(pairs: VotePair[]) => Promise<SaveOutcome>>()
-      .mockResolvedValueOnce({ ok: false, error: "Request failed (500)" })
+      .mockImplementationOnce(async () => {
+        document.querySelector<HTMLElement>(".vote-card")!.focus();
+        return { ok: false, error: "Request failed (500)" };
+      })
       .mockResolvedValueOnce({ ok: true });
     renderCard("approval", { onSaveVote });
     await user.click(screen.getByRole("checkbox", { name: /Fenced dog park/ }));
@@ -262,6 +331,7 @@ describe("Poll card answers", () => {
     expect(alert.textContent).toBe(
       "Your vote didn't save. Check your connection and tap Confirm again.",
     );
+    expect(document.activeElement).toBe(confirmVote());
     expect(
       checked(screen.getByRole("checkbox", { name: /Fenced dog park/ })),
     ).toBe("true");
@@ -269,6 +339,29 @@ describe("Poll card answers", () => {
     expect(onSaveVote).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it.each([
+    ["single", { ok: true }],
+    ["single", { ok: false, error: "Request failed (500)" }],
+    ["approval", { ok: true }],
+    ["approval", { ok: false, error: "Request failed (500)" }],
+  ] as const)(
+    "%s: leaves focus where the voter moved it during a save (%o)",
+    async (method, outcome) => {
+      const user = userEvent.setup();
+      let finish!: (outcome: SaveOutcome) => void;
+      renderCard(method, {
+        onSaveVote: () => new Promise((resolve) => (finish = resolve)),
+      });
+      render(<input aria-label="Elsewhere" />);
+      await user.click(screen.getByText("Fenced dog park"));
+      if (method === "approval") await user.click(confirmVote());
+      const elsewhere = screen.getByLabelText("Elsewhere");
+      await user.click(elsewhere);
+      await act(async () => finish(outcome));
+      expect(document.activeElement).toBe(elsewhere);
+    },
+  );
 
   it("describes a chat suggestion without saving it", () => {
     const { onSaveVote } = renderCard("single", {
@@ -323,6 +416,7 @@ describe("Poll card answers", () => {
     ]);
     await user.click(screen.getByRole("button", { name: "Change my vote" }));
     expect(status().textContent).toBe("2 picked.");
+    expect(screen.queryByText("Results after you vote")).toBeNull();
   });
 
   it("shows a saved ballot as results; Change my vote focuses the first ticked answer", async () => {

@@ -82,6 +82,13 @@ describe("ballotEditorReducer: tapping", () => {
     expect(rated).toEqual(
       state({ taps: { picked: [], scores: { a: 2, b: 5 } }, editing: true }),
     );
+    const again = ballotEditorReducer(rated, {
+      type: "rated",
+      shown: EMPTY_ANSWER,
+      optionId: "a",
+      value: 4,
+    });
+    expect(again.taps).toEqual({ picked: [], scores: { a: 4, b: 5 } });
     expect(tap(rated, UNSURE_ID, { method: "score" }).taps).toEqual(
       picked(UNSURE_ID),
     );
@@ -136,7 +143,6 @@ describe("ballotEditorReducer: drafts and saving", () => {
         taps: picked("b"),
         editing: true,
         saving: true,
-        limitNote: "note",
       }),
     );
     const failed = ballotEditorReducer(saving, {

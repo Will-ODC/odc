@@ -32,6 +32,15 @@ describe("parseVoteProposal: Pick one polls", () => {
     ["the first label", { optionLabels: ["Fenced dog park", "lighting"] }],
     ["the first pair", { pairs: [{ optionId: "dog-park", value: 1 }] }],
     [
+      "the first pair not marked 0",
+      {
+        pairs: [
+          { optionId: "lighting", value: 0 },
+          { optionId: "dog-park", value: 1 },
+        ],
+      },
+    ],
+    [
       "optionId ahead of labels",
       { optionId: "dog-park", optionLabels: ["lighting"] },
     ],
@@ -53,6 +62,13 @@ describe("parseVoteProposal: Pick one polls", () => {
       );
     },
   );
+
+  it("asks for a pick when every pair is marked 0", () => {
+    const pairs = [{ optionId: "lighting", value: 0 }];
+    expect(parse("single", { pairs })).toEqual(
+      invalid("Pick at least one option on this poll"),
+    );
+  });
 
   it("rejects an unknown label even beside a valid optionId", () => {
     expect(
@@ -101,7 +117,9 @@ describe("parseVoteProposal: other polls", () => {
   );
 
   it("needs ratings, not just options, on a score poll", () => {
-    const error = invalid("Provide valid pairs for this score poll");
+    const error = invalid(
+      "Send pairs that rate at least one option from 1 to 5",
+    );
     expect(parse("score", { optionId: "lighting" })).toEqual(error);
     for (const optionLabels of [["lighting"], ["other", "lighting"]]) {
       expect(parse("score", { optionLabels })).toEqual(error);
@@ -126,7 +144,7 @@ describe("parseVoteProposal: other polls", () => {
       }),
     ).toEqual(ballot(["lighting", 1]));
     expect(parse("ranked", { pairs: [null, "x"] })).toEqual(
-      invalid("Provide valid pairs for this ranked poll"),
+      invalid("Pick at least one option on this poll"),
     );
   });
 });
@@ -187,7 +205,7 @@ describe("parseVoteProposal: the poll's limits", () => {
       expect(parse("approval", answer)).toEqual(yes);
     }
     expect(parse("approval", pairs(["lighting", 0]))).toEqual(
-      invalid("Provide valid pairs for this approval poll"),
+      invalid("Pick at least one option on this poll"),
     );
   });
 
