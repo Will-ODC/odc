@@ -41,6 +41,7 @@ export function ResultBars({
         <RankedRounds
           rounds={rounds}
           options={results.counts}
+          totalVotes={results.totalVotes}
           tagFor={tagFor}
         />
       ) : (

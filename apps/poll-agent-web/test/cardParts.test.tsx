@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PollResults } from "../src/api.js";
+import type { PollResults, RankedRound, VotePair } from "../src/api.js";
 import { AddAnswer } from "../src/AddAnswer.js";
 import { resultLine } from "../src/cardCopy.js";
 import {
@@ -133,116 +133,135 @@ describe("ResultBars", () => {
     expect(text).toContain("Parks · your 2nd40%");
   });
 
-  it("ranked: opens on the final round, and each round says who is out", async () => {
-    const user = userEvent.setup();
-    const { container } = render(
+  describe("ranked rounds", () => {
+    const ranked = (
+      rounds: RankedRound[],
+      ballot: VotePair[] = [],
+      totalVotes = 5,
+    ) => (
       <ResultBars
         method="ranked"
         params={undefined}
         results={{
           ...SINGLE,
-          methodResults: {
-            kind: "ranked",
-            winnerOptionId: "a",
-            rounds: [
-              {
-                round: 1,
-                counts: { a: 2, b: 2, other: 1 },
-                eliminatedOptionId: "other",
-              },
-              { round: 2, counts: { a: 3, b: 1 }, winnerOptionId: "a" },
-            ],
-          },
+          totalVotes,
+          methodResults: { kind: "ranked", rounds },
         }}
-        ballot={[{ optionId: "b", value: 1 }]}
-      />,
+        ballot={ballot}
+      />
     );
+    // What the server counts for the ballots a, a, b, b>a and other.
+    const COUNT: RankedRound[] = [
+      {
+        round: 1,
+        counts: { a: 2, b: 2, other: 1 },
+        eliminatedOptionId: "other",
+      },
+      { round: 2, counts: { a: 2, b: 2 }, eliminatedOptionId: "b" },
+      { round: 3, counts: { a: 3 }, winnerOptionId: "a" },
+    ];
     const rows = () =>
-      [...container.querySelectorAll(".pc-bar")].map((r) => r.textContent);
-    const final = screen.getByRole("button", { name: "Final", pressed: true });
-    expect(screen.getByText("Trails has more than half.")).toBeTruthy();
-    expect(rows()).toEqual([
-      "Trails75%",
-      "Parks · your 1st25%",
-      "Other / UnsureOut in round 1",
-    ]);
-    await user.tab();
-    await user.keyboard("{Enter}");
-    expect(final.getAttribute("aria-pressed")).toBe("false");
-    expect(rows()).toEqual([
-      "Trails40%",
-      "Parks · your 1st40%",
-      "Other / Unsure20%",
-    ]);
-    expect(
-      screen
-        .getByText(
-          "Other / Unsure has the fewest votes, so it is out. Those votes move to each voter's next choice.",
-        )
-        .getAttribute("aria-live"),
-    ).toBe("polite");
-  });
+      [...document.querySelectorAll(".pc-bar")].map((r) => r.textContent);
+    const step = (name: string) =>
+      userEvent.click(screen.getByRole("button", { name }));
 
-  it("ranked: says when an answer went out on a tie, or with no votes", async () => {
-    render(
-      <ResultBars
-        method="ranked"
-        params={undefined}
-        results={{
-          ...SINGLE,
-          methodResults: {
-            kind: "ranked",
-            rounds: [
-              { round: 1, counts: { a: 2, b: 2 }, eliminatedOptionId: "b" },
-              {
-                round: 2,
-                counts: { a: 2, b: 2, other: 0 },
-                eliminatedOptionId: "other",
-              },
-              { round: 3, counts: { a: 2 }, winnerOptionId: "a" },
-            ],
-          },
-        }}
-        ballot={[]}
-      />,
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Round 1" }));
-    expect(screen.getByText(/^Parks tied for the fewest votes/)).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Round 2" }));
-    expect(
-      screen.getByText(
-        "Other / Unsure has no votes in this round, so it is out.",
-      ),
-    ).toBeTruthy();
-  });
+    it("opens on the final round and steps back by keyboard", async () => {
+      const user = userEvent.setup();
+      render(ranked(COUNT, [{ optionId: "b", value: 1 }]));
+      expect(
+        screen.getByRole("button", { name: "Final", pressed: true }),
+      ).toBeTruthy();
+      expect(screen.getByText("3 of 5 votes still counting.")).toBeTruthy();
+      expect(screen.getByText("Trails is the last one left.")).toBeTruthy();
+      expect(rows()).toEqual([
+        "Trails3 votes · 100%",
+        "Parks · your 1stOut in round 2",
+        "Other / UnsureOut in round 1",
+      ]);
+      await user.tab();
+      await user.keyboard("{Enter}");
+      expect(
+        screen.getByRole("button", { name: "Round 1", pressed: true }),
+      ).toBeTruthy();
+      expect(screen.getByText("5 of 5 votes still counting.")).toBeTruthy();
+      expect(rows()).toEqual([
+        "Trails2 votes · 40%",
+        "Parks · your 1st2 votes · 40%",
+        "Other / Unsure1 vote · 20%",
+      ]);
+    });
 
-  it.each([
-    [{ a: 2, b: 1 }, "a", "Trails has more than half."],
-    [{ a: 1 }, "a", "Trails is the last one left."],
-    [{ a: 0, b: 0 }, undefined, "No votes are left to count."],
-  ])("ranked: one round needs no steps (%o)", (counts, winner, note) => {
-    render(
-      <ResultBars
-        method="ranked"
-        params={undefined}
-        results={{
-          ...SINGLE,
-          methodResults: {
-            kind: "ranked",
-            rounds: [
-              {
-                round: 1,
-                counts,
-                ...(winner ? { winnerOptionId: winner } : {}),
-              },
-            ],
-          },
-        }}
-        ballot={[]}
-      />,
-    );
-    expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.getByText(note)).toBeTruthy();
+    it("says where an eliminated answer's votes went", async () => {
+      const { rerender } = render(ranked(COUNT));
+      await step("Round 1");
+      const note = screen.getByText(
+        "Other / Unsure has the fewest votes, so it is out. That vote has no next choice, so it leaves the count.",
+      );
+      expect(note.getAttribute("aria-live")).toBe("polite");
+      await step("Round 2");
+      expect(note.textContent).toBe(
+        "Parks tied for the fewest votes, and the one listed last goes out. 1 vote moves to a next choice and 1 leaves the count.",
+      );
+
+      const from = (b: number, after: number, a = 4): RankedRound[] => [
+        { round: 1, counts: { a, b }, eliminatedOptionId: "b" },
+        { round: 2, counts: { a: after }, winnerOptionId: "a" },
+      ];
+      for (const [rounds, text] of [
+        [from(3, 7), "Those 3 votes move to the voters' next choices."],
+        [from(1, 5), "That vote moves to the voter's next choice."],
+        [from(2, 4), "Those 2 votes have no next choice, so they leave"],
+        [from(3, 5), "1 vote moves to a next choice and 2 leave the count."],
+        [from(3, 6), "2 votes move to a next choice and 1 leaves the count."],
+      ] as const) {
+        rerender(ranked([...rounds]));
+        await step("Round 1");
+        expect(note.textContent).toContain(text);
+      }
+    });
+
+    it("says when an answer goes out with no votes", async () => {
+      render(
+        ranked([
+          { round: 1, counts: { a: 2, b: 2, c: 0 }, eliminatedOptionId: "c" },
+          { round: 2, counts: { a: 2, b: 2 }, eliminatedOptionId: "b" },
+          { round: 3, counts: { a: 2 }, winnerOptionId: "a" },
+        ]),
+      );
+      await step("Round 1");
+      expect(screen.getByText("c has no votes, so it is out.")).toBeTruthy();
+    });
+
+    it("keeps to the chosen round, or the final one, when new votes change the rounds", async () => {
+      const { rerender } = render(ranked(COUNT.slice(1)));
+      await step("Round 2");
+      await step("Final");
+      rerender(ranked(COUNT));
+      expect(
+        screen.getByRole("button", { name: "Final", pressed: true }),
+      ).toBeTruthy();
+      await step("Round 2");
+      rerender(ranked([COUNT[2]!]));
+      expect(screen.getByText("Trails is the last one left.")).toBeTruthy();
+    });
+
+    it.each([
+      [
+        { a: 2, b: 1 },
+        "a",
+        "Trails has more than half of the votes still counting.",
+      ],
+      [{ a: 1 }, "a", "Trails is the last one left."],
+      [{ a: 0, b: 0 }, undefined, "No votes are left to count."],
+    ])("one round needs no steps (%o)", (counts, winnerOptionId, note) => {
+      render(
+        ranked([
+          { round: 1, counts, ...(winnerOptionId ? { winnerOptionId } : {}) },
+        ]),
+      );
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.getByText(note)).toBeTruthy();
+    });
   });
 });
 
