@@ -2240,7 +2240,9 @@ describe("Poll Agent Web UI", () => {
     expect(posted()).toHaveLength(before);
     await user.click(within(card).getByRole("button", { name: "Add" }));
     expect(posted()).toHaveLength(before + 1);
-    expect(latest()).toEqual({ kind: "answer", outcome: "saved" });
+    await waitFor(() =>
+      expect(latest()).toEqual({ kind: "answer", outcome: "saved" }),
+    );
 
     await use("propose_vote", { optionId: "dog-park" });
     expect(latest()).toEqual({ kind: "vote", outcome: "waiting" });

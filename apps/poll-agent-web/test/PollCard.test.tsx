@@ -1,4 +1,11 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -78,6 +85,9 @@ function renderCard(
 
 const confirmVote = () => screen.getByRole("button", { name: /Confirm/ });
 const status = () => document.querySelector(".pc-status")!;
+/** After an async add or save, focus moves one render later. */
+const focused = (el: HTMLElement) =>
+  waitFor(() => expect(document.activeElement).toBe(el));
 const checked = (el: HTMLElement) =>
   el.getAttribute("aria-checked") ?? el.getAttribute("aria-pressed");
 
@@ -151,7 +161,7 @@ describe("Poll card answers", () => {
     );
     expect(screen.queryAllByRole("button", { pressed: true })).toHaveLength(0);
     expect(tile).toHaveProperty("disabled", false);
-    expect(document.activeElement).toBe(tile);
+    await focused(tile);
     await user.click(tile);
     expect(onSaveVote).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("alert")).toBeNull();
@@ -313,7 +323,7 @@ describe("Poll card answers", () => {
     const scale = screen.getByRole("radiogroup", {
       name: "Rate Shaded benches",
     });
-    expect(document.activeElement).toBe(within(scale).getAllByRole("radio")[0]);
+    await focused(within(scale).getAllByRole("radio")[0]!);
   });
 
   it("keeps the taps and shows a plain retry message when saving fails", async () => {
@@ -332,7 +342,7 @@ describe("Poll card answers", () => {
     expect(alert.textContent).toBe(
       "Your vote didn't save. Check your connection and tap Confirm again.",
     );
-    expect(document.activeElement).toBe(confirmVote());
+    await focused(confirmVote());
     expect(
       checked(screen.getByRole("checkbox", { name: /Fenced dog park/ })),
     ).toBe("true");
@@ -503,7 +513,7 @@ describe("Poll card answers", () => {
     await user.click(screen.getByRole("button", { name: "Add" }));
     expect(onAddOption).toHaveBeenCalledWith("Pickleball courts", undefined);
     const added = screen.getByRole("checkbox", { name: /Shaded benches/ });
-    expect(document.activeElement).toBe(added);
+    await focused(added);
     expect(checked(added)).toBe("true");
   });
 
