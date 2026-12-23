@@ -336,6 +336,8 @@ export function PollCard({
 
   const addAnswer = (
     <AddAnswer
+      // One row in both views, so "Change my vote" keeps what was typed.
+      key="add-answer"
       suggestion={suggestedOption}
       resetKey={poll.id}
       disabled={controlsDisabled}
@@ -410,9 +412,11 @@ export function PollCard({
             <div className="chat-note">
               <span id={`${ids}-note`}>
                 We filled this in from the chat.
-                {method === "single"
-                  ? " Tap it to vote."
-                  : " Change anything, then tap Confirm."}
+                {method !== "single"
+                  ? " Change anything, then tap Confirm."
+                  : pendingPick
+                    ? " Tap it to vote."
+                    : " This is already your vote."}
               </span>
               <button
                 type="button"
