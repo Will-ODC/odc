@@ -334,3 +334,24 @@ describe("Q-047 poll creation routes", () => {
     );
   });
 });
+
+it("a draft made without a provider ends its title on a whole word", async () => {
+  const draft = createDraftProvider({});
+  const long =
+    "Should the city museum stay open later on Sundays during summer?";
+  const sixty = `${"a".repeat(29)} ${"b".repeat(30)}`;
+  for (const [idea, title] of [
+    [IDEA, IDEA],
+    [long, "Should the city museum stay open later on Sundays during"],
+    [`${sixty} more`, sixty],
+    [`- ${"a".repeat(80)}`, `- ${"a".repeat(58)}`],
+    [
+      `${"?".repeat(45)} ${"a".repeat(30)}`,
+      `${"?".repeat(45)} ${"a".repeat(14)}`,
+    ],
+  ] as const) {
+    const made = await draft(idea);
+    assert.equal(made.title, title);
+    assert.equal(made.prompt, idea);
+  }
+});

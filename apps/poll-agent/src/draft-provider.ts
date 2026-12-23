@@ -42,6 +42,17 @@ export const draftSchema = z
 export type PollDraft = z.infer<typeof draftSchema>;
 export type DraftGenerator = (idea: string) => Promise<PollDraft>;
 
+/** The idea's first 60 characters, ending on a whole word where it can. */
+function titleFrom(idea: string): string {
+  const chars = Array.from(idea);
+  const cut = chars.slice(0, 60).join("").trim();
+  if (chars.length <= 60 || /\s/u.test(chars[60]!)) return cut;
+  const lastSpace = cut.search(/\s\S*$/u);
+  const whole = cut.slice(0, Math.max(lastSpace, 0)).trim();
+  // Cut a very long word when little, or only punctuation, comes before it.
+  return lastSpace < 30 || !/[\p{L}\p{N}]/u.test(whole) ? cut : whole;
+}
+
 export function createDraftProvider(
   env: NodeJS.ProcessEnv = process.env,
   fetchFn: typeof fetch = fetch,
@@ -50,9 +61,8 @@ export function createDraftProvider(
   return async (idea: string): Promise<PollDraft> => {
     const trimmed = idea.trim();
     if (!key) {
-      const title = Array.from(trimmed).slice(0, 60).join("").trim();
       return draftSchema.parse({
-        title,
+        title: titleFrom(trimmed),
         prompt: trimmed,
         labels: ["Yes", "No"],
         method: "single",
