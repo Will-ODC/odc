@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { scrollBehavior } from "./scrollBehavior.js";
 
 export type AddOutcome =
   { ok: true; optionId: string } | { ok: false; error: string };
@@ -26,12 +27,14 @@ export function AddAnswer({
   onClosed,
 }: AddAnswerProps) {
   const ids = useId();
+  const formRef = useRef<HTMLFormElement | null>(null);
   const fieldRef = useRef<HTMLInputElement | null>(null);
   const [open, setOpen] = useState(false);
-  const [focusField, setFocusField] = useState(false);
+  const [focusNext, setFocusNext] = useState<"field" | "row" | null>(null);
   const [label, setLabel] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   // What a chat suggestion replaced, to bring back if it is dismissed.
   const beforeSuggestion = useRef<{
     open: boolean;
@@ -56,20 +59,33 @@ export function AddAnswer({
     setOpen(true);
     setLabel(suggestion.label);
     setNote(suggestion.summary ?? "");
+    setFocusNext("row");
   }, [suggestion]);
 
   useEffect(() => {
-    if (!focusField) return;
-    fieldRef.current?.focus();
-    setFocusField(false);
-  }, [focusField]);
+    if (!focusNext) return;
+    if (focusNext === "field") {
+      fieldRef.current?.focus();
+    } else {
+      // A suggested row can be below the screen on a phone. Focusing the form,
+      // not its field, keeps the keyboard closed.
+      formRef.current?.focus({ preventScroll: true });
+      formRef.current?.scrollIntoView?.({
+        behavior: scrollBehavior(),
+        block: "center",
+      });
+    }
+    setFocusNext(null);
+  }, [focusNext]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     const clean = label.trim();
     if (clean.length < 2 || disabled) return;
     setError(null);
+    setAdding(true);
     const res = await onAdd(clean, note.trim() || undefined);
+    setAdding(false);
     if (!res.ok) {
       setError(res.error);
       return;
@@ -99,7 +115,7 @@ export function AddAnswer({
         disabled={disabled}
         onClick={() => {
           setOpen(true);
-          setFocusField(true);
+          setFocusNext("field");
         }}
       >
         + Add an answer
@@ -108,7 +124,13 @@ export function AddAnswer({
   }
 
   return (
-    <form className="pc-add" onSubmit={(e) => void submit(e)}>
+    <form
+      ref={formRef}
+      className="pc-add"
+      aria-label="Add an answer"
+      tabIndex={-1}
+      onSubmit={(e) => void submit(e)}
+    >
       <label htmlFor={`${ids}-new`}>New answer</label>
       <input
         ref={fieldRef}
@@ -130,7 +152,9 @@ export function AddAnswer({
       />
       <p className="pc-note">
         {suggestion && "We filled this in from the chat. "}
-        It will be added for everyone.
+        {/* The one-line field can cut a long suggestion short. */}
+        {suggestion && label.trim() ? `“${label.trim()}”` : "It"} will be added
+        for everyone.
       </p>
       {error && (
         <p className="pc-error" role="alert">
@@ -148,6 +172,8 @@ export function AddAnswer({
         <button
           type="button"
           className="btn btn-secondary btn-sm"
+          aria-label={suggestion ? "Dismiss the suggested answer" : undefined}
+          disabled={adding}
           onClick={close}
         >
           {suggestion ? "Dismiss" : "Cancel"}

@@ -76,7 +76,11 @@ function installCommentProposal() {
   window.OnStep = {
     defineTool: (tool) => {
       if (tool.name === "propose_comment") {
-        propose = () => tool.handler({ content: "A draft comment" });
+        propose = () =>
+          tool.handler({
+            pollId: SAMPLE_POLL.id,
+            content: "A draft comment",
+          });
       }
       return tool;
     },
@@ -880,7 +884,7 @@ describe("Poll Agent Web UI", () => {
       const proposeVote = tools.find((t) => t.name === "propose_vote")!;
       const optionLabels = ["Night trail lighting"];
       await act(async () => {
-        await proposeVote.handler!({ optionLabels });
+        await proposeVote.handler!({ pollId: poll.id, optionLabels });
       });
       const card = questionCard();
       expect(document.activeElement).toBe(card);
@@ -918,7 +922,7 @@ describe("Poll Agent Web UI", () => {
 
       if (method === "single") {
         await act(async () => {
-          await proposeVote.handler!({ optionLabels });
+          await proposeVote.handler!({ pollId: poll.id, optionLabels });
         });
         const question = within(card);
         const suggestionNote = /We filled this in from the chat/;
@@ -2202,7 +2206,10 @@ describe("Poll Agent Web UI", () => {
     const use = async (name: string, args: object) => {
       let result: unknown;
       await act(async () => {
-        result = await tools.find((t) => t.name === name)!.handler!(args);
+        result = await tools.find((t) => t.name === name)!.handler!({
+          pollId: SAMPLE_POLL.id,
+          ...args,
+        });
       });
       return result;
     };
@@ -2217,9 +2224,15 @@ describe("Poll Agent Web UI", () => {
     // Nothing is added for everyone until the voter taps Add.
     await use("propose_new_option", { label: "Climbing wall" });
     const card = questionCard();
-    expect(document.activeElement).toBe(card);
+    const addRow = () =>
+      within(card).getByRole("form", { name: "Add an answer" });
+    expect(document.activeElement).toBe(addRow());
     expect(latest()).toEqual({ kind: "answer", outcome: "waiting" });
-    await user.click(within(card).getByRole("button", { name: "Dismiss" }));
+    await user.click(
+      within(card).getByRole("button", {
+        name: "Dismiss the suggested answer",
+      }),
+    );
     expect(within(card).queryByLabelText("New answer")).toBeNull();
     expect(document.activeElement).toBe(card);
     expect(latest()).toEqual({ kind: "answer", outcome: "dismissed" });
@@ -2270,7 +2283,7 @@ describe("Poll Agent Web UI", () => {
       "A splash pad",
     );
     await user.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(document.activeElement).toBe(questionCard()));
+    await waitFor(() => expect(document.activeElement).toBe(addRow()));
     expect(
       (within(card).getByLabelText("New answer") as HTMLInputElement).value,
     ).toBe("Splash pad");

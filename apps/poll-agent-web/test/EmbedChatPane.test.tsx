@@ -817,7 +817,8 @@ describe("propose_vote tool", () => {
     ) as unknown as { handler: Handler };
     return {
       base,
-      propose: tool.handler,
+      propose: (args: Record<string, unknown>) =>
+        tool.handler({ pollId: "park-upgrade", ...args }),
       rerender: (next: Partial<EmbedChatPaneProps>) =>
         view.rerender(<EmbedChatPane {...base} {...next} />),
     };
@@ -897,11 +898,11 @@ describe("propose_vote tool", () => {
   it("checks options against the poll on screen after a switch", async () => {
     const { base, propose, rerender } = await mountTool();
     rerender({ poll: POLL_B });
-    expect(await propose({ optionId: "lighting" })).toEqual({
+    expect(await propose({ pollId: POLL_B.id, optionId: "lighting" })).toEqual({
       ok: false,
       error: "Unknown optionId for this poll",
     });
-    expect(await propose({ optionId: "bus" })).toEqual({
+    expect(await propose({ pollId: POLL_B.id, optionId: "bus" })).toEqual({
       ok: true,
       proposedOptionId: "bus",
     });

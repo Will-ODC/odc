@@ -52,8 +52,8 @@ export interface PollCardProps {
   startEditing: boolean;
   busy: boolean;
   onSaveVote: (pairs: VotePair[]) => Promise<SaveOutcome>;
-  /** The voter kept their own answer instead of the suggested one. */
-  onClearDraft: () => void;
+  /** The voter dismissed the suggested vote, or it was their saved vote. */
+  onClearDraft: (outcome: "saved" | "dismissed") => void;
   onDismissOption: () => void;
   onAddOption: (label: string, summary?: string) => Promise<AddOutcome>;
 }
@@ -183,7 +183,8 @@ export function PollCard({
     if (controlsDisabled || saveInFlight.current) return;
     const pick = method === "single" ? pairs[0]?.optionId : undefined;
     if (pick !== undefined && pick === savedOptionId) {
-      onClearDraft();
+      const same = draftPairs?.[0]?.optionId === pick;
+      onClearDraft(same ? "saved" : "dismissed");
       dispatch({ type: "settled" });
       sectionRef.current?.focus();
       return;
@@ -211,7 +212,8 @@ export function PollCard({
   }
 
   function added(optionId: string) {
-    if (method !== "score") pickOption("optionAdded", optionId);
+    if (method === "score") dispatch({ type: "changeVote" });
+    else pickOption("optionAdded", optionId);
     setFocusNext(optionId);
   }
 
@@ -332,6 +334,20 @@ export function PollCard({
     );
   }
 
+  const addAnswer = (
+    <AddAnswer
+      suggestion={suggestedOption}
+      resetKey={poll.id}
+      disabled={controlsDisabled}
+      onAdd={onAddOption}
+      onAdded={added}
+      onClosed={() => {
+        if (suggestedOption) onDismissOption();
+        sectionRef.current?.focus();
+      }}
+    />
+  );
+
   return (
     <section
       ref={sectionRef}
@@ -381,6 +397,7 @@ export function PollCard({
           >
             Change my vote
           </button>
+          {suggestedOption && addAnswer}
         </>
       ) : (
         <>
@@ -393,7 +410,9 @@ export function PollCard({
             <div className="chat-note">
               <span id={`${ids}-note`}>
                 We filled this in from the chat.
-                {method !== "single" && " Change anything, then tap Confirm."}
+                {method === "single"
+                  ? " Tap it to vote."
+                  : " Change anything, then tap Confirm."}
               </span>
               <button
                 type="button"
@@ -401,7 +420,7 @@ export function PollCard({
                 aria-label="Dismiss the suggested vote"
                 disabled={controlsDisabled}
                 onClick={() => {
-                  onClearDraft();
+                  onClearDraft("dismissed");
                   sectionRef.current?.focus();
                 }}
               >
@@ -426,17 +445,7 @@ export function PollCard({
             {unsure && tile(unsure)}
           </div>
 
-          <AddAnswer
-            suggestion={suggestedOption}
-            resetKey={poll.id}
-            disabled={controlsDisabled}
-            onAdd={onAddOption}
-            onAdded={added}
-            onClosed={() => {
-              if (suggestedOption) onDismissOption();
-              sectionRef.current?.focus();
-            }}
-          />
+          {addAnswer}
 
           {saveError && (
             <p className="pc-error" role="alert">

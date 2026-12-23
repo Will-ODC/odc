@@ -121,11 +121,21 @@ describe("ballotEditorReducer: drafts and saving", () => {
       shown: picked("b"),
     });
     expect(draft(edited, false)).toEqual(before);
-    const saving = ballotEditorReducer(draft(before, true), {
-      type: "saveStarted",
-      pick: undefined,
+    const save = (from: BallotEditorState, pick: string | undefined) =>
+      ballotEditorReducer(from, { type: "saveStarted", pick });
+    for (const pick of [undefined, "b"]) {
+      const failed = ballotEditorReducer(save(draft(before, true), pick), {
+        type: "saveFailed",
+        pick,
+      });
+      // Pick one: the suggestion is highlighted again, not the failed tap.
+      expect(failed.taps).toBeNull();
+      expect(draft(failed, false)).toEqual(before);
+    }
+    const saved = ballotEditorReducer(save(draft(before, true), undefined), {
+      type: "settled",
     });
-    expect(draft(saving, false).taps).toBeNull();
+    expect(draft(saved, false)).toEqual(state());
   });
 
   it.each([true, false])("losing the draft leaves editing at %s", (editing) => {

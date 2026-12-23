@@ -285,6 +285,8 @@ export function Workspace({
   const [results, setResults] = useState<PollResults | null>(null);
   const [draftBallot, setDraftBallot] = useState<VotePair[] | null>(null);
   const [suggestion, setSuggestion] = useState<ChatSuggestion | null>(null);
+  /** The poll visit that is adding an answer or posting a comment. */
+  const writingRef = useRef<number | null>(null);
   const [suggestedOption, setSuggestedOption] = useState<{
     label: string;
     summary?: string;
@@ -669,13 +671,11 @@ export function Workspace({
       setSession(updated);
       const proposal = updated.state === "confirming" ? updated.proposal : null;
       if (proposal?.isNewOption) {
-        setSuggestedOption({
+        suggestOption({
           label: proposal.optionLabel,
           summary: proposal.summary,
         });
-        suggested("answer");
         setRevealReply(false);
-        focusQuestion();
       } else if (proposal && prefillOption(proposal.optionId)) {
         setRevealReply(false);
       }
@@ -725,6 +725,19 @@ export function Workspace({
       now?.kind === kind && now.outcome === "waiting" ? { kind, outcome } : now,
     );
 
+  // The filled-in row scrolls to itself and takes focus.
+  const suggestOption = (option: { label: string; summary?: string }) => {
+    if (!isDesktopRef.current) setAiDrawerOpen(false);
+    setSuggestedOption(option);
+    suggested("answer");
+  };
+
+  // A new suggestion would be lost under a save that is still running.
+  const refuseWhileSaving = (): { ok: false; error: string } | null =>
+    savingVoteRef.current || writingRef.current === sessionReqRef.current
+      ? { ok: false, error: "The page is busy. Try again in a moment." }
+      : null;
+
   // Pre-fill one suggested option and focus the card. A score poll cannot be
   // answered by one option, so the voter's taps and focus are left alone.
   const prefillOption = (optionId: string): boolean => {
@@ -758,6 +771,8 @@ export function Workspace({
     if (!activePoll?.themes.some((t) => t.optionId === optionId)) {
       return { ok: false, error: "Unknown option for this poll" };
     }
+    const refused = refuseWhileSaving();
+    if (refused) return refused;
     return prefillOption(optionId)
       ? { ok: true }
       : { ok: false, error: "Score polls need a rating for each answer" };
@@ -770,12 +785,16 @@ export function Workspace({
     if (!activePollId || busy) {
       return { ok: false, error: "Please wait a moment and try again" };
     }
+    const sessionReqId = sessionReqRef.current;
+    writingRef.current = sessionReqId;
     setBusy(true);
     try {
       const added = await addPollOption(activePollId, label, summary);
       updatePollThemes(activePollId, added.themes);
-      setSuggestedOption(null);
-      settleSuggestion("answer", "saved");
+      if (sessionReqRef.current === sessionReqId) {
+        setSuggestedOption(null);
+        settleSuggestion("answer", "saved");
+      }
       return { ok: true, optionId: added.option.optionId };
     } catch (err) {
       return {
@@ -783,7 +802,8 @@ export function Workspace({
         error: err instanceof Error ? err.message : "Could not add answer",
       };
     } finally {
-      setBusy(false);
+      if (writingRef.current === sessionReqId) writingRef.current = null;
+      if (sessionReqRef.current === sessionReqId) setBusy(false);
     }
   };
 
@@ -862,6 +882,8 @@ export function Workspace({
   };
 
   const handleBridgeProposeBallot = (pairs: VotePair[]) => {
+    const refused = refuseWhileSaving();
+    if (refused) return refused;
     setDraftBallot(pairs);
     suggested("vote");
     focusQuestion();
@@ -909,6 +931,7 @@ export function Workspace({
   }): Promise<{ ok: boolean; error?: string }> => {
     if (!activePollId) return { ok: false, error: "No active poll" };
     const sessionReqId = sessionReqRef.current;
+    writingRef.current = sessionReqId;
     try {
       const { comment } = await postComment(activePollId, input);
       commentsCacheRef.current.delete(activePollId);
@@ -928,6 +951,8 @@ export function Workspace({
         ok: false,
         error: err instanceof Error ? err.message : "Could not post comment.",
       };
+    } finally {
+      if (writingRef.current === sessionReqId) writingRef.current = null;
     }
   };
 
@@ -951,6 +976,8 @@ export function Workspace({
     content: string;
     anonymous?: boolean;
   }) => {
+    const refused = refuseWhileSaving();
+    if (refused) return refused;
     setCommentDraftFromAgent(input);
     suggested("comment");
     if (!isDesktopRef.current) setAiDrawerOpen(false);
@@ -958,9 +985,9 @@ export function Workspace({
   };
 
   const handleBridgeProposeOption = (label: string, summary?: string) => {
-    setSuggestedOption({ label, ...(summary ? { summary } : {}) });
-    suggested("answer");
-    focusQuestion();
+    const refused = refuseWhileSaving();
+    if (refused) return refused;
+    suggestOption({ label, ...(summary ? { summary } : {}) });
     return { ok: true };
   };
 
@@ -1412,9 +1439,9 @@ export function Workspace({
                 startEditing={startEditing}
                 busy={busy || ballotLookupFailed}
                 onSaveVote={handleSubmitBallot}
-                onClearDraft={() => {
+                onClearDraft={(outcome) => {
                   setDraftBallot(null);
-                  settleSuggestion("vote", "dismissed");
+                  settleSuggestion("vote", outcome);
                   // Keeping the saved vote can reveal an option added during edits.
                   if (hasVoted) void handleGetResults();
                 }}

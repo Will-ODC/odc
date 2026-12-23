@@ -306,7 +306,9 @@ describe("AddAnswer", () => {
       screen.getByLabelText<HTMLInputElement>("Short note (optional)").value,
     ).toBe("Near the gate");
     expect(screen.getByText(/We filled this in from the chat/)).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    await user.click(
+      screen.getByRole("button", { name: "Dismiss the suggested answer" }),
+    );
     expect(onClosed).toHaveBeenCalledTimes(1);
     expect(onAdd).not.toHaveBeenCalled();
     rerender(row(null));

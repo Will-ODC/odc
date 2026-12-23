@@ -1528,6 +1528,7 @@ body {
 }
 
 .pc-add-trigger:focus-visible,
+.pc-add:focus-visible,
 .pc-add input:focus-visible {
   outline: 3px solid var(--accent-hover);
   outline-offset: 2px;

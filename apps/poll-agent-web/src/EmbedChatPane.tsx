@@ -191,6 +191,7 @@ function buildSystemPrompt(
     "Do not repeat the list of options or give vote results, percentages, or counts in the opening remark. Do not call get_results for the opening remark. Share tallies, neighbor comments, trade-offs, or links only when the voter asks.",
     "Use get_results or get_comments when a question needs current tallies or community perspectives.",
     "If the voter asks to pick an option, use propose_vote to pre-fill the poll card. The voter saves by tapping an answer on a Pick one poll or tapping Confirm on any other poll. Never say a vote is saved before the voter acts.",
+    "Every propose_ tool needs the pollId of the poll you are talking about, from the page context.",
     "If the voter has a new idea, use propose_new_option to fill in the add-an-answer row. It is added only when the voter taps Add.",
     "latestSuggestion in the page context says whether your last suggestion is waiting, was saved (perhaps after the voter's own edits) or was dismissed. Do not repeat a dismissed suggestion unless the voter asks.",
     "If the voter asks to post a comment, use propose_comment for their review. Refuse abusive, harassing, harmful, or illegal drafts.",
@@ -457,6 +458,18 @@ export function EmbedChatPane({
       .then((OnStep) => {
         if (cancelled || !containerRef.current) return;
 
+        // A reply about one poll can arrive after the voter opened another.
+        const wrongPoll = (args: Record<string, unknown>) => {
+          const pollId = String(args.pollId ?? "").trim();
+          if (pollId === pollRef.current.id) return null;
+          return {
+            ok: false,
+            error: pollId
+              ? "The voter has moved to another poll, so this was ignored."
+              : "Pass the pollId this suggestion is for.",
+          };
+        };
+
         const getPollContext = OnStep.defineTool({
           name: "get_poll_context",
           description:
@@ -525,12 +538,15 @@ export function EmbedChatPane({
           parameters: {
             type: "object",
             properties: {
+              pollId: { type: "string" },
               content: { type: "string" },
               anonymous: { type: "boolean" },
             },
-            required: ["content"],
+            required: ["pollId", "content"],
           },
           handler: (args) => {
+            const refused = wrongPoll(args);
+            if (refused) return refused;
             const content = String(args.content ?? "").trim();
             if (content.length < 3 || content.length > 600) {
               return {
@@ -557,6 +573,7 @@ export function EmbedChatPane({
           parameters: {
             type: "object",
             properties: {
+              pollId: { type: "string" },
               optionId: { type: "string" },
               optionLabels: {
                 type: "array",
@@ -574,8 +591,11 @@ export function EmbedChatPane({
                 },
               },
             },
+            required: ["pollId"],
           },
           handler: async (args) => {
+            const refused = wrongPoll(args);
+            if (refused) return refused;
             const parsed = parseVoteProposal(pollRef.current, args);
             if (parsed.kind === "invalid") {
               return { ok: false, error: parsed.error };
@@ -601,12 +621,15 @@ export function EmbedChatPane({
           parameters: {
             type: "object",
             properties: {
+              pollId: { type: "string" },
               label: { type: "string" },
               summary: { type: "string" },
             },
-            required: ["label"],
+            required: ["pollId", "label"],
           },
           handler: (args) => {
+            const refused = wrongPoll(args);
+            if (refused) return refused;
             const label = String(args.label ?? "").trim();
             const summary =
               typeof args.summary === "string"

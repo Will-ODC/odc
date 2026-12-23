@@ -117,13 +117,18 @@ export function ballotEditorReducer(
         saving: true,
         saveError: false,
         limitNote: null,
-        beforeDraft: null,
       };
     case "saveFailed":
       return {
         ...state,
-        // A failed Pick one tap must not look chosen. Other taps are kept.
-        taps: action.pick === undefined ? state.taps : EMPTY_ANSWER,
+        // A failed Pick one tap must not look chosen, so the card goes back to
+        // the chat's suggestion, if any. Other taps are kept.
+        taps:
+          action.pick === undefined
+            ? state.taps
+            : state.beforeDraft
+              ? null
+              : EMPTY_ANSWER,
         saving: false,
         saveError: true,
       };
