@@ -63,6 +63,7 @@ function renderCard(
       busy={opts.busy ?? false}
       onSaveVote={onSaveVote}
       onClearDraft={onClearDraft}
+      onDismissOption={vi.fn()}
       onAddOption={onAddOption}
     />
   );
@@ -135,7 +136,7 @@ describe("Poll card answers", () => {
       .fn<(pairs: VotePair[]) => Promise<SaveOutcome>>()
       .mockImplementationOnce(async () => {
         // Browsers drop focus from a disabled tile. jsdom does not.
-        document.querySelector<HTMLElement>(".vote-card")!.focus();
+        (document.activeElement as HTMLElement).blur();
         return { ok: false, error: "Request failed (500)" };
       })
       .mockResolvedValueOnce({ ok: true });
@@ -320,7 +321,7 @@ describe("Poll card answers", () => {
     const onSaveVote = vi
       .fn<(pairs: VotePair[]) => Promise<SaveOutcome>>()
       .mockImplementationOnce(async () => {
-        document.querySelector<HTMLElement>(".vote-card")!.focus();
+        (document.activeElement as HTMLElement).blur();
         return { ok: false, error: "Request failed (500)" };
       })
       .mockResolvedValueOnce({ ok: true });
@@ -362,6 +363,21 @@ describe("Poll card answers", () => {
       expect(document.activeElement).toBe(elsewhere);
     },
   );
+
+  it("a failed save leaves focus in an open New answer field", async () => {
+    const user = userEvent.setup();
+    let finish!: (outcome: SaveOutcome) => void;
+    renderCard("approval", {
+      onSaveVote: () => new Promise((resolve) => (finish = resolve)),
+    });
+    await user.click(screen.getByRole("button", { name: "+ Add an answer" }));
+    await user.click(screen.getByText("Fenced dog park"));
+    await user.click(confirmVote());
+    const field = screen.getByLabelText("New answer");
+    await user.click(field);
+    await act(async () => finish({ ok: false, error: "Request failed (500)" }));
+    expect(document.activeElement).toBe(field);
+  });
 
   it("describes a chat suggestion without saving it", () => {
     const { onSaveVote } = renderCard("single", {

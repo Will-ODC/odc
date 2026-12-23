@@ -19,6 +19,8 @@ export interface BallotEditorState {
   saveError: boolean;
   /** Shown when a tap goes past the poll's limit. */
   limitNote: string | null;
+  /** What a chat suggestion replaced, to bring back if it is dismissed. */
+  beforeDraft: Pick<BallotEditorState, "taps" | "editing"> | null;
 }
 
 /** `shown` is the answer on screen, which the first tap starts from. */
@@ -47,6 +49,7 @@ export function initialBallotEditor(editing: boolean): BallotEditorState {
     saving: false,
     saveError: false,
     limitNote: null,
+    beforeDraft: null,
   };
 }
 
@@ -57,14 +60,17 @@ export function ballotEditorReducer(
   switch (action.type) {
     case "opened":
       return { ...state, editing: action.editing };
-    case "draftChanged":
-      return {
-        ...state,
-        taps: null,
-        editing: state.editing || action.hasDraft,
-        saveError: false,
-        limitNote: null,
-      };
+    case "draftChanged": {
+      const { taps, editing, beforeDraft } = state;
+      const next = action.hasDraft
+        ? {
+            taps: null,
+            editing: true,
+            beforeDraft: beforeDraft ?? { taps, editing },
+          }
+        : { taps: null, editing, ...beforeDraft, beforeDraft: null };
+      return { ...state, ...next, saveError: false, limitNote: null };
+    }
     case "changeVote":
       return { ...state, editing: true };
     case "tapped":
@@ -111,6 +117,7 @@ export function ballotEditorReducer(
         saving: true,
         saveError: false,
         limitNote: null,
+        beforeDraft: null,
       };
     case "saveFailed":
       return {
@@ -127,6 +134,7 @@ export function ballotEditorReducer(
         editing: false,
         saving: false,
         saveError: false,
+        beforeDraft: null,
       };
   }
 }

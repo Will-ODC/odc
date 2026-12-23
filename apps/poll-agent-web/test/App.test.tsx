@@ -2122,11 +2122,15 @@ describe("Poll Agent Web UI", () => {
     let enableEmbed = true;
     let onError: (error: unknown) => void = () => {};
     let tools: Array<{ name: string; handler?: (a: unknown) => unknown }> = [];
+    let context: () => Record<string, unknown> = () => ({});
     window.OnStep = {
       defineTool: (def) => def,
       embed: vi.fn(() => {
         const ctrl = {
-          setContext: vi.fn(() => ctrl),
+          setContext: vi.fn((read: typeof context) => {
+            context = read;
+            return ctrl;
+          }),
           defineAgent: vi.fn((def: { tools: typeof tools }) => {
             tools = def.tools;
             return ctrl;
@@ -2195,12 +2199,57 @@ describe("Poll Agent Web UI", () => {
     const user = userEvent.setup();
     render(<App />);
     await waitFor(() => expect(tools.length).toBeGreaterThan(0));
-    const addTool = tools.find((t) => t.name === "propose_new_option")!;
-    await act(async () => {
-      await addTool.handler!({ label: "Pickleball courts" });
-    });
+    const use = async (name: string, args: object) => {
+      let result: unknown;
+      await act(async () => {
+        result = await tools.find((t) => t.name === name)!.handler!(args);
+      });
+      return result;
+    };
+    const latest = () => context().latestSuggestion;
+    const posted = () => calls.filter((c) => c.startsWith("POST /api/polls"));
+    const before = posted().length;
+    expect(latest()).toBeNull();
+    expect(
+      await use("propose_new_option", { label: "night trail LIGHTING" }),
+    ).toMatchObject({ ok: false });
+
+    // Nothing is added for everyone until the voter taps Add.
+    await use("propose_new_option", { label: "Climbing wall" });
     const card = questionCard();
     expect(document.activeElement).toBe(card);
+    expect(latest()).toEqual({ kind: "answer", outcome: "waiting" });
+    await user.click(within(card).getByRole("button", { name: "Dismiss" }));
+    expect(within(card).queryByLabelText("New answer")).toBeNull();
+    expect(document.activeElement).toBe(card);
+    expect(latest()).toEqual({ kind: "answer", outcome: "dismissed" });
+    await use("propose_new_option", { label: "Pickleball courts" });
+    expect(posted()).toHaveLength(before);
+    await user.click(within(card).getByRole("button", { name: "Add" }));
+    expect(posted()).toHaveLength(before + 1);
+    expect(latest()).toEqual({ kind: "answer", outcome: "saved" });
+
+    await use("propose_vote", { optionId: "dog-park" });
+    expect(latest()).toEqual({ kind: "vote", outcome: "waiting" });
+    await user.click(
+      within(card).getByRole("button", { name: "Dismiss the suggested vote" }),
+    );
+    // The card goes back to highlighting the answer the voter just added.
+    expect(card.querySelector(".pc-pending")?.textContent).toBe(
+      "Pickleball courts",
+    );
+    expect(latest()).toEqual({ kind: "vote", outcome: "dismissed" });
+
+    await use("propose_comment", { content: "More lamps please" });
+    const comment = screen.getByLabelText<HTMLTextAreaElement>(
+      "Add your perspective",
+    );
+    expect(comment.value).toBe("More lamps please");
+    await user.click(
+      screen.getByRole("button", { name: "Dismiss the suggested comment" }),
+    );
+    expect(comment.value).toBe("");
+    expect(latest()).toEqual({ kind: "comment", outcome: "dismissed" });
     const answers = within(card).getByRole("group", {
       name: SAMPLE_POLL.prompt,
     });

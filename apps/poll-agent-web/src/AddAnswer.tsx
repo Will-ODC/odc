@@ -12,6 +12,8 @@ export interface AddAnswerProps {
   onAdd: (label: string, summary?: string) => Promise<AddOutcome>;
   /** Called with the new option's id once it is added. */
   onAdded: (optionId: string) => void;
+  /** Called when the voter cancels, or dismisses the chat's suggestion. */
+  onClosed: () => void;
 }
 
 /** "+ Add an answer": an inline row that adds an answer for everyone. */
@@ -21,6 +23,7 @@ export function AddAnswer({
   disabled,
   onAdd,
   onAdded,
+  onClosed,
 }: AddAnswerProps) {
   const ids = useId();
   const fieldRef = useRef<HTMLInputElement | null>(null);
@@ -29,6 +32,12 @@ export function AddAnswer({
   const [label, setLabel] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // What a chat suggestion replaced, to bring back if it is dismissed.
+  const beforeSuggestion = useRef<{
+    open: boolean;
+    label: string;
+    note: string;
+  } | null>(null);
 
   useEffect(() => {
     setOpen(false);
@@ -38,7 +47,12 @@ export function AddAnswer({
   }, [resetKey]);
 
   useEffect(() => {
-    if (!suggestion) return;
+    if (!suggestion) {
+      beforeSuggestion.current = null;
+      return;
+    }
+    beforeSuggestion.current ??= { open, label, note };
+    setError(null);
     setOpen(true);
     setLabel(suggestion.label);
     setNote(suggestion.summary ?? "");
@@ -64,6 +78,17 @@ export function AddAnswer({
     setLabel("");
     setNote("");
     onAdded(res.optionId);
+  }
+
+  function close() {
+    const before = beforeSuggestion.current;
+    setOpen(before?.open ?? false);
+    if (before) {
+      setLabel(before.label);
+      setNote(before.note);
+    }
+    setError(null);
+    onClosed();
   }
 
   if (!open) {
@@ -103,7 +128,10 @@ export function AddAnswer({
         onChange={(e) => setNote(e.target.value)}
         maxLength={200}
       />
-      <p className="pc-note">It will be added for everyone.</p>
+      <p className="pc-note">
+        {suggestion && "We filled this in from the chat. "}
+        It will be added for everyone.
+      </p>
       {error && (
         <p className="pc-error" role="alert">
           Not added: {error}
@@ -120,12 +148,9 @@ export function AddAnswer({
         <button
           type="button"
           className="btn btn-secondary btn-sm"
-          onClick={() => {
-            setOpen(false);
-            setError(null);
-          }}
+          onClick={close}
         >
-          Cancel
+          {suggestion ? "Dismiss" : "Cancel"}
         </button>
       </div>
     </form>

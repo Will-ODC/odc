@@ -39,6 +39,7 @@ import {
   EmbedChatPane,
   PollChatSummary,
   QuestionChips,
+  type ChatSuggestion,
 } from "./EmbedChatPane.js";
 import { scrollBehavior } from "./scrollBehavior.js";
 import { ArticleCard, FoldedPoll, NextPollCard } from "./PathCards.js";
@@ -283,6 +284,7 @@ export function Workspace({
   const [session, setSession] = useState<PollSession | null>(null);
   const [results, setResults] = useState<PollResults | null>(null);
   const [draftBallot, setDraftBallot] = useState<VotePair[] | null>(null);
+  const [suggestion, setSuggestion] = useState<ChatSuggestion | null>(null);
   const [suggestedOption, setSuggestedOption] = useState<{
     label: string;
     summary?: string;
@@ -478,6 +480,7 @@ export function Workspace({
       setError(null);
       setResults(resultsCacheRef.current.get(pollId) ?? null);
       setDraftBallot(null);
+      setSuggestion(null);
       setSuggestedOption(null);
       setCommentDraftFromAgent(null);
       setDraft("");
@@ -670,6 +673,7 @@ export function Workspace({
           label: proposal.optionLabel,
           summary: proposal.summary,
         });
+        suggested("answer");
         setRevealReply(false);
         focusQuestion();
       } else if (proposal && prefillOption(proposal.optionId)) {
@@ -710,12 +714,24 @@ export function Workspace({
     }
   };
 
+  // The chat hears what became of its latest suggestion.
+  const suggested = (kind: ChatSuggestion["kind"]) =>
+    setSuggestion({ kind, outcome: "waiting" });
+  const settleSuggestion = (
+    kind: ChatSuggestion["kind"],
+    outcome: ChatSuggestion["outcome"],
+  ) =>
+    setSuggestion((now) =>
+      now?.kind === kind && now.outcome === "waiting" ? { kind, outcome } : now,
+    );
+
   // Pre-fill one suggested option and focus the card. A score poll cannot be
   // answered by one option, so the voter's taps and focus are left alone.
   const prefillOption = (optionId: string): boolean => {
     const pairs = draftForOption(activePoll?.method ?? "single", optionId);
     if (pairs.length === 0) return false;
     setDraftBallot(pairs);
+    suggested("vote");
     focusQuestion();
     return true;
   };
@@ -759,6 +775,7 @@ export function Workspace({
       const added = await addPollOption(activePollId, label, summary);
       updatePollThemes(activePollId, added.themes);
       setSuggestedOption(null);
+      settleSuggestion("answer", "saved");
       return { ok: true, optionId: added.option.optionId };
     } catch (err) {
       return {
@@ -811,6 +828,7 @@ export function Workspace({
       setSession(res.session);
       setResults(res.results);
       setDraftBallot(null);
+      settleSuggestion("vote", "saved");
       setStartEditing(false);
       return { ok: true };
     } catch (err) {
@@ -845,6 +863,7 @@ export function Workspace({
 
   const handleBridgeProposeBallot = (pairs: VotePair[]) => {
     setDraftBallot(pairs);
+    suggested("vote");
     focusQuestion();
     return { ok: true };
   };
@@ -901,6 +920,7 @@ export function Workspace({
         setCommentDraftFromAgent((draft) =>
           draft === commentDraftFromAgent ? null : draft,
         );
+        settleSuggestion("comment", "saved");
       }
       return { ok: true };
     } catch (err) {
@@ -932,37 +952,16 @@ export function Workspace({
     anonymous?: boolean;
   }) => {
     setCommentDraftFromAgent(input);
+    suggested("comment");
     if (!isDesktopRef.current) setAiDrawerOpen(false);
     return { ok: true };
   };
 
-  const handleBridgeAddAndSelect = async (
-    label: string,
-    summary?: string,
-  ): Promise<{ ok: boolean; error?: string }> => {
-    if (!activePollId || !activePoll) {
-      return { ok: false, error: "No active poll" };
-    }
-    if (busy) return { ok: false, error: "Another action is in progress" };
-    const clean = label.trim();
-    if (clean.length < 2 || clean.length > 80) {
-      return { ok: false, error: "Option label must be 2 to 80 characters" };
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      const added = await addPollOption(activePollId, clean, summary);
-      updatePollThemes(activePollId, added.themes);
-      prefillOption(added.option.optionId);
-      return { ok: true };
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Could not add option.";
-      setError(message);
-      return { ok: false, error: message };
-    } finally {
-      setBusy(false);
-    }
+  const handleBridgeProposeOption = (label: string, summary?: string) => {
+    setSuggestedOption({ label, ...(summary ? { summary } : {}) });
+    suggested("answer");
+    focusQuestion();
+    return { ok: true };
   };
 
   const account = (
@@ -1415,8 +1414,13 @@ export function Workspace({
                 onSaveVote={handleSubmitBallot}
                 onClearDraft={() => {
                   setDraftBallot(null);
+                  settleSuggestion("vote", "dismissed");
                   // Keeping the saved vote can reveal an option added during edits.
-                  void handleGetResults();
+                  if (hasVoted) void handleGetResults();
+                }}
+                onDismissOption={() => {
+                  setSuggestedOption(null);
+                  settleSuggestion("answer", "dismissed");
                 }}
                 onAddOption={handleAddOption}
               />
@@ -1443,6 +1447,10 @@ export function Workspace({
               onRetry={() => void loadComments(activePoll.id, "balanced")}
               onEndorseComment={readOnly ? undefined : handleEndorseComment}
               draftFromAgent={commentDraftFromAgent}
+              onDismissDraft={() => {
+                setCommentDraftFromAgent(null);
+                settleSuggestion("comment", "dismissed");
+              }}
               onPostComment={readOnly ? undefined : handlePostComment}
             />
           </>
@@ -1513,9 +1521,10 @@ export function Workspace({
                   onProposeComment={
                     readOnly ? signInRequired : handleBridgeProposeComment
                   }
-                  onAddAndSelectOption={
-                    readOnly ? refuseWrite : handleBridgeAddAndSelect
+                  onProposeNewOption={
+                    readOnly ? signInRequired : handleBridgeProposeOption
                   }
+                  suggestion={suggestion}
                 />
               )}
             {!readOnly && showBuiltinChat && activePoll && (

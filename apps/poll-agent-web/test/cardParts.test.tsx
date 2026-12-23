@@ -263,6 +263,7 @@ describe("AddAnswer", () => {
         disabled={false}
         onAdd={onAdd}
         onAdded={onAdded}
+        onClosed={vi.fn()}
       />,
     );
     await user.click(screen.getByRole("button", { name: "+ Add an answer" }));
@@ -280,23 +281,37 @@ describe("AddAnswer", () => {
     expect(screen.queryByLabelText("New answer")).toBeNull();
   });
 
-  it("pre-fills a chat suggestion without adding it", () => {
+  it("pre-fills a chat suggestion without adding it, and Dismiss restores what was typed", async () => {
+    const user = userEvent.setup();
     const onAdd = vi.fn();
-    render(
+    const onClosed = vi.fn();
+    const row = (suggestion: { label: string; summary?: string } | null) => (
       <AddAnswer
-        suggestion={{ label: "Bike racks", summary: "Near the gate" }}
+        suggestion={suggestion}
         resetKey="p"
         disabled={false}
         onAdd={onAdd}
         onAdded={vi.fn()}
-      />,
+        onClosed={onClosed}
+      />
     );
+    const { rerender } = render(row(null));
+    await user.click(screen.getByRole("button", { name: "+ Add an answer" }));
+    await user.type(screen.getByLabelText("New answer"), "Mine");
+    rerender(row({ label: "Bike racks", summary: "Near the gate" }));
     expect(screen.getByLabelText<HTMLInputElement>("New answer").value).toBe(
       "Bike racks",
     );
     expect(
       screen.getByLabelText<HTMLInputElement>("Short note (optional)").value,
     ).toBe("Near the gate");
+    expect(screen.getByText(/We filled this in from the chat/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(onClosed).toHaveBeenCalledTimes(1);
     expect(onAdd).not.toHaveBeenCalled();
+    rerender(row(null));
+    expect(screen.getByLabelText<HTMLInputElement>("New answer").value).toBe(
+      "Mine",
+    );
   });
 });

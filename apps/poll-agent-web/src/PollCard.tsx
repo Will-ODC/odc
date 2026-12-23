@@ -52,7 +52,9 @@ export interface PollCardProps {
   startEditing: boolean;
   busy: boolean;
   onSaveVote: (pairs: VotePair[]) => Promise<SaveOutcome>;
+  /** The voter kept their own answer instead of the suggested one. */
   onClearDraft: () => void;
+  onDismissOption: () => void;
   onAddOption: (label: string, summary?: string) => Promise<AddOutcome>;
 }
 
@@ -89,6 +91,7 @@ export function PollCard({
   busy,
   onSaveVote,
   onClearDraft,
+  onDismissOption,
   onAddOption,
 }: PollCardProps) {
   const method: VotingMethodName = poll.method ?? "single";
@@ -198,7 +201,8 @@ export function PollCard({
       if (!movedOn) sectionRef.current?.focus();
     } else {
       dispatch({ type: "saveFailed", pick });
-      if (!movedOn) setFocusNext(pick ?? CONFIRM);
+      // The "New answer" fields stay open during a save. Keep typing there.
+      if (!movedOn && !at?.matches("input")) setFocusNext(pick ?? CONFIRM);
     }
   }
 
@@ -386,10 +390,24 @@ export function PollCard({
             </p>
           )}
           {fromSuggestion && (
-            <p id={`${ids}-note`} className="pc-note">
-              We filled this in from the chat.
-              {method !== "single" && " Change anything, then tap Confirm."}
-            </p>
+            <div className="chat-note">
+              <span id={`${ids}-note`}>
+                We filled this in from the chat.
+                {method !== "single" && " Change anything, then tap Confirm."}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                aria-label="Dismiss the suggested vote"
+                disabled={controlsDisabled}
+                onClick={() => {
+                  onClearDraft();
+                  sectionRef.current?.focus();
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
           )}
           <div
             className={`pc-answers${method === "score" ? " scores" : ""}`}
@@ -414,6 +432,10 @@ export function PollCard({
             disabled={controlsDisabled}
             onAdd={onAddOption}
             onAdded={added}
+            onClosed={() => {
+              if (suggestedOption) onDismissOption();
+              sectionRef.current?.focus();
+            }}
           />
 
           {saveError && (

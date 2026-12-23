@@ -191,6 +191,8 @@ function buildSystemPrompt(
     "Do not repeat the list of options or give vote results, percentages, or counts in the opening remark. Do not call get_results for the opening remark. Share tallies, neighbor comments, trade-offs, or links only when the voter asks.",
     "Use get_results or get_comments when a question needs current tallies or community perspectives.",
     "If the voter asks to pick an option, use propose_vote to pre-fill the poll card. The voter saves by tapping an answer on a Pick one poll or tapping Confirm on any other poll. Never say a vote is saved before the voter acts.",
+    "If the voter has a new idea, use propose_new_option to fill in the add-an-answer row. It is added only when the voter taps Add.",
+    "latestSuggestion in the page context says whether your last suggestion is waiting, was saved (perhaps after the voter's own edits) or was dismissed. Do not repeat a dismissed suggestion unless the voter asks.",
     "If the voter asks to post a comment, use propose_comment for their review. Refuse abusive, harassing, harmful, or illegal drafts.",
   ];
   if (isFirstVisit) {
@@ -211,6 +213,13 @@ function buildKickoffMessage(poll: PollSummary, isFirstVisit: boolean): string {
 
 function sessionKeyFor(pollId: string, isFirstVisit: boolean): string {
   return isFirstVisit ? `welcome:${pollId}` : `poll:${pollId}`;
+}
+
+/** The chat's latest suggestion on this poll, and what the voter did with it. */
+export interface ChatSuggestion {
+  kind: "vote" | "answer" | "comment";
+  /** "saved" can follow the voter's own edits. */
+  outcome: "waiting" | "saved" | "dismissed";
 }
 
 export interface BridgeActionResult {
@@ -238,10 +247,8 @@ export interface EmbedChatPaneProps {
     content: string;
     anonymous?: boolean;
   }) => BridgeActionResult;
-  onAddAndSelectOption: (
-    label: string,
-    summary?: string,
-  ) => Promise<BridgeActionResult>;
+  onProposeNewOption: (label: string, summary?: string) => BridgeActionResult;
+  suggestion?: ChatSuggestion | null;
 }
 
 export function PollChatSummary({
@@ -285,7 +292,8 @@ export function EmbedChatPane({
   onGetResults,
   onGetComments,
   onProposeComment,
-  onAddAndSelectOption,
+  onProposeNewOption,
+  suggestion = null,
 }: EmbedChatPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pollRef = useRef(poll);
@@ -312,8 +320,10 @@ export function EmbedChatPane({
   getCommentsRef.current = onGetComments;
   const proposeCommentRef = useRef(onProposeComment);
   proposeCommentRef.current = onProposeComment;
-  const addRef = useRef(onAddAndSelectOption);
-  addRef.current = onAddAndSelectOption;
+  const proposeOptionRef = useRef(onProposeNewOption);
+  proposeOptionRef.current = onProposeNewOption;
+  const suggestionRef = useRef(suggestion);
+  suggestionRef.current = suggestion;
 
   const instanceRef = useRef<OnStepBridgeInstance | null>(null);
   const toolsRef = useRef<OnStepToolDef[]>([]);
@@ -587,7 +597,7 @@ export function EmbedChatPane({
         const proposeNewOption = OnStep.defineTool({
           name: "propose_new_option",
           description:
-            "Add a concise option to the poll card when the voter suggests a distinct idea that is not on the list.",
+            "Fill in the add-an-answer row on the poll card when the voter suggests a distinct idea that is not on the list. The voter reviews it and taps Add, which adds it for everyone.",
           parameters: {
             type: "object",
             properties: {
@@ -596,7 +606,7 @@ export function EmbedChatPane({
             },
             required: ["label"],
           },
-          handler: async (args) => {
+          handler: (args) => {
             const label = String(args.label ?? "").trim();
             const summary =
               typeof args.summary === "string"
@@ -608,10 +618,14 @@ export function EmbedChatPane({
                 error: "Option label must be 2 to 80 characters",
               };
             }
-            const res = await addRef.current(label, summary);
-            return res.ok
-              ? { ok: true, addedLabel: label }
-              : { ok: false, error: res.error ?? "Could not add option" };
+            const known = pollRef.current.themes.some(
+              (t) => t.label.trim().toLowerCase() === label.toLowerCase(),
+            );
+            if (known) {
+              return { ok: false, error: `${label} is already an answer` };
+            }
+            const res = proposeOptionRef.current(label, summary);
+            return res.ok ? { ok: true, proposedLabel: label } : res;
           },
         });
 
@@ -660,6 +674,7 @@ export function EmbedChatPane({
               method: currentPoll.method ?? "single",
               methodParams: currentPoll.methodParams ?? null,
               isFirstVisit: firstVisitRef.current,
+              latestSuggestion: suggestionRef.current,
               referenceLabel: ref.label,
               referenceUrl: ref.url,
               liveResults: matchedResults,

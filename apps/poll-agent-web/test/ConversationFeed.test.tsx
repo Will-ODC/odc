@@ -160,6 +160,44 @@ describe("ConversationFeed and comments API client", () => {
     expect(textarea.value).toBe("");
   });
 
+  it("Dismiss brings back what the voter had typed before the chat draft", async () => {
+    const user = userEvent.setup();
+    const onDismissDraft = vi.fn();
+    const feed = (draft: { content: string; anonymous?: boolean } | null) => (
+      <ConversationFeed
+        poll={POLL}
+        comments={[]}
+        loading={false}
+        draftFromAgent={draft}
+        onDismissDraft={onDismissDraft}
+        onPostComment={vi.fn()}
+      />
+    );
+    const { rerender } = render(feed(null));
+    const box = screen.getByLabelText<HTMLTextAreaElement>(
+      "Add your perspective",
+    );
+    const anonymous =
+      screen.getByLabelText<HTMLInputElement>("Post anonymously");
+    await user.type(box, "My words");
+    rerender(feed({ content: "First draft", anonymous: true }));
+    rerender(feed({ content: "Second draft" }));
+    expect(box.value).toBe("Second draft");
+    expect(anonymous.checked).toBe(true);
+    await user.click(
+      screen.getByRole("button", { name: "Dismiss the suggested comment" }),
+    );
+    expect(onDismissDraft).toHaveBeenCalledTimes(1);
+    expect(box.value).toBe("My words");
+    expect(anonymous.checked).toBe(false);
+    expect(document.activeElement).toBe(box);
+    rerender(feed(null));
+    expect(
+      screen.queryByRole("button", { name: "Dismiss the suggested comment" }),
+    ).toBeNull();
+    expect(box.value).toBe("My words");
+  });
+
   it("calls /api/polls/:id/comments for fetchComments and postComment", async () => {
     const fetchMock = vi.fn(
       async () =>

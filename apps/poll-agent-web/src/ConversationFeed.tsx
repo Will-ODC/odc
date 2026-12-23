@@ -76,6 +76,7 @@ export interface ConversationFeedProps {
   onRetry?: (() => void) | undefined;
   onEndorseComment?: ((commentId: string) => Promise<void> | void) | undefined;
   draftFromAgent?: { content: string; anonymous?: boolean } | null;
+  onDismissDraft?: (() => void) | undefined;
   onPostComment:
     | undefined
     | ((input: {
@@ -96,9 +97,12 @@ export function ConversationFeed({
   onRetry,
   onEndorseComment,
   draftFromAgent,
+  onDismissDraft,
   onPostComment,
 }: ConversationFeedProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // What a chat draft replaced, to bring back if it is dismissed.
+  const beforeDraft = useRef<{ text: string; anonymous: boolean } | null>(null);
   const [text, setText] = useState("");
   const [anonymous, setAnonymous] = useState(false);
   const [authorLabel, setAuthorLabel] = useState("");
@@ -112,7 +116,11 @@ export function ConversationFeed({
   }, []);
 
   useEffect(() => {
-    if (!draftFromAgent?.content) return;
+    if (!draftFromAgent?.content) {
+      beforeDraft.current = null;
+      return;
+    }
+    beforeDraft.current ??= { text, anonymous };
     setText(draftFromAgent.content);
     if (draftFromAgent.anonymous !== undefined) {
       setAnonymous(draftFromAgent.anonymous);
@@ -257,6 +265,26 @@ export function ConversationFeed({
               rows={2}
               disabled={submitting}
             />
+            {draftFromAgent && (
+              <div className="chat-note">
+                <span>We filled this in from the chat.</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  aria-label="Dismiss the suggested comment"
+                  disabled={submitting}
+                  onClick={() => {
+                    setText(beforeDraft.current?.text ?? "");
+                    setAnonymous(beforeDraft.current?.anonymous ?? false);
+                    setFeedback(null);
+                    onDismissDraft?.();
+                    inputRef.current?.focus();
+                  }}
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
             {feedback && (
               <p className="comment-error" role="alert">
                 {feedback}

@@ -947,6 +947,16 @@ body {
   background: var(--surface);
 }
 
+/* What the chat filled in, with a way to undo it. */
+.chat-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
 .comment-input {
   width: 100%;
   resize: vertical;
