@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { AddAnswer, type AddOutcome } from "./AddAnswer.js";
 import type {
   CardCopy,
@@ -8,12 +8,14 @@ import type {
   VotePair,
   VotingMethodName,
 } from "./api.js";
+import {
+  ballotEditorReducer,
+  ballotView,
+  initialBallotEditor,
+} from "./ballotEditor.js";
 import { resultLine } from "./cardCopy.js";
 import {
-  EMPTY_ANSWER,
   UNSURE_ID,
-  answerFromPairs,
-  answerProblem,
   answerStatus,
   faceMouth,
   METHOD_LABEL,
@@ -21,10 +23,6 @@ import {
   ordinal,
   pairsFromAnswer,
   scoreRange,
-  tapOption,
-  tapScore,
-  tapUnsureScore,
-  type Answer,
 } from "./questionAnswer.js";
 import { ResultBars } from "./ResultBars.js";
 
@@ -81,37 +79,32 @@ export function PollCard({
   const maxSelections = params?.maxSelections;
   const ids = useId();
   const sectionRef = useRef<HTMLElement | null>(null);
-  const [taps, setTaps] = useState<Answer | null>(null);
-  const [editing, setEditing] = useState(startEditing);
-  const [saveError, setSaveError] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [editor, dispatch] = useReducer(
+    ballotEditorReducer,
+    startEditing,
+    initialBallotEditor,
+  );
+  const { saving, saveError, limitNote } = editor;
   const saveInFlight = useRef(false);
-  const [limitNote, setLimitNote] = useState<string | null>(null);
   const [focusNext, setFocusNext] = useState<string | null>(null);
 
-  // A saved ballot can arrive late. Seed an untouched draft from it, but
-  // keep any taps the voter has already made.
-  const validIds = new Set(poll.themes.map((t) => t.optionId));
-  const draft = (draftPairs ?? []).filter((p) => validIds.has(p.optionId));
-  const hasDraft = draft.length > 0;
-  const answer =
-    taps ??
-    answerFromPairs(
-      method,
-      hasDraft ? draft : (savedBallot ?? []),
-      validIds,
-      params,
-    );
+  // A saved ballot can arrive late. It seeds an untouched card, but never
+  // replaces taps the voter has already made.
+  const {
+    answer,
+    hasDraft,
+    showResults,
+    pendingPick,
+    fromSuggestion,
+    problem,
+  } = ballotView(poll, editor, savedBallot, draftPairs);
 
   useEffect(() => {
-    setEditing(startEditing);
+    dispatch({ type: "opened", editing: startEditing });
   }, [poll.id, startEditing]);
 
   useEffect(() => {
-    if (hasDraft) setEditing(true);
-    setSaveError(false);
-    setLimitNote(null);
-    setTaps(null);
+    dispatch({ type: "draftChanged", hasDraft });
   }, [poll.id, method, params, draftPairs, hasDraft, startEditing]);
 
   useEffect(() => {
@@ -140,15 +133,9 @@ export function PollCard({
 
   const ballot = savedBallot ?? [];
   const savedOptionId = ballot[0]?.optionId;
-  const pendingSinglePick =
-    method === "single" &&
-    answer.picked.length > 0 &&
-    answer.picked[0] !== savedOptionId;
-  const showResults = ballot.length > 0 && !editing;
   const shownResults = results?.pollId === poll.id ? results : null;
   const choices = poll.themes.filter((t) => t.optionId !== UNSURE_ID);
   const unsure = poll.themes.find((t) => t.optionId === UNSURE_ID);
-  const problem = method !== "single" ? answerProblem(method, answer) : null;
   const status = saving
     ? "Saving your vote…"
     : busy
@@ -162,63 +149,40 @@ export function PollCard({
           choices.length,
           savedOptionId,
         ));
-  const fromSuggestion =
-    editing &&
-    (draftPairs?.length ?? 0) > 0 &&
-    (method !== "single" || draftPairs?.[0]?.optionId === answer.picked[0]);
   const hint = methodHint(method, params, poll.prompt);
-  const hintId = pendingSinglePick ? `${ids}-why` : `${ids}-hint`;
+  const hintId = pendingPick ? `${ids}-why` : `${ids}-hint`;
   const describedBy = fromSuggestion ? `${hintId} ${ids}-note` : hintId;
   const controlsDisabled = busy || saving;
   const total = shownResults?.totalVotes ?? poll.totalVotes ?? 0;
 
   async function saveVote(pairs: VotePair[]) {
     if (controlsDisabled || saveInFlight.current) return;
-    setSaveError(false);
-    const singleOption = method === "single" ? pairs[0]?.optionId : undefined;
-    if (singleOption !== undefined) {
-      if (savedBallot?.[0]?.optionId === singleOption) {
-        onClearDraft();
-        setTaps(null);
-        setEditing(false);
-        sectionRef.current?.focus();
-        return;
-      }
-      setTaps({ ...EMPTY_ANSWER, picked: [singleOption] });
+    const pick = method === "single" ? pairs[0]?.optionId : undefined;
+    if (pick !== undefined && pick === savedOptionId) {
+      onClearDraft();
+      dispatch({ type: "settled" });
+      sectionRef.current?.focus();
+      return;
     }
-    setEditing(true);
     saveInFlight.current = true;
-    setSaving(true);
+    dispatch({ type: "saveStarted", pick });
     const outcome = await onSaveVote(pairs);
     saveInFlight.current = false;
-    setSaving(false);
     if (outcome.ok) {
-      setTaps(null);
-      setEditing(false);
+      dispatch({ type: "settled" });
       sectionRef.current?.focus();
     } else {
-      if (singleOption !== undefined) {
-        setTaps(EMPTY_ANSWER);
-        setFocusNext(singleOption);
-      }
-      setSaveError(true);
+      dispatch({ type: "saveFailed", pick });
+      if (pick !== undefined) setFocusNext(pick);
     }
   }
 
-  function pickOption(optionId: string) {
-    setEditing(true);
-    setTaps((prev) => {
-      const current = prev ?? answer;
-      if (method === "score") return tapUnsureScore(current);
-      return {
-        ...current,
-        picked: tapOption(method, current.picked, optionId, maxSelections),
-      };
-    });
+  function pickOption(type: "tapped" | "optionAdded", optionId: string) {
+    dispatch({ type, method, maxSelections, shown: answer, optionId });
   }
 
   function added(optionId: string) {
-    if (method !== "score") pickOption(optionId);
+    if (method !== "score") pickOption("optionAdded", optionId);
     setFocusNext(optionId);
   }
 
@@ -227,19 +191,7 @@ export function PollCard({
       void saveVote([{ optionId, value: 1 }]);
       return;
     }
-    const sure = answer.picked.filter((id) => id !== UNSURE_ID);
-    const atLimit =
-      method === "approval" &&
-      maxSelections !== undefined &&
-      optionId !== UNSURE_ID &&
-      !sure.includes(optionId) &&
-      sure.length >= maxSelections;
-    setLimitNote(
-      atLimit
-        ? `${maxSelections} of ${maxSelections} picked. Untick one to pick another.`
-        : null,
-    );
-    pickOption(optionId);
+    pickOption("tapped", optionId);
   }
 
   function tile(opt: PollTheme) {
@@ -308,11 +260,14 @@ export function PollCard({
               aria-checked={current === val}
               aria-label={`${val} out of ${maxScore}`}
               disabled={controlsDisabled}
-              onClick={() => {
-                setLimitNote(null);
-                setEditing(true);
-                setTaps((prev) => tapScore(prev ?? answer, opt.optionId, val));
-              }}
+              onClick={() =>
+                dispatch({
+                  type: "rated",
+                  shown: answer,
+                  optionId: opt.optionId,
+                  value: val,
+                })
+              }
             >
               <svg viewBox="0 0 24 24" aria-hidden="true" className="line">
                 <circle cx="12" cy="12" r="10" />
@@ -371,7 +326,7 @@ export function PollCard({
             className="btn btn-secondary pc-change"
             disabled={busy}
             onClick={() => {
-              setEditing(true);
+              dispatch({ type: "changeVote" });
               setFocusNext("ticked");
             }}
           >
@@ -380,7 +335,7 @@ export function PollCard({
         </>
       ) : (
         <>
-          {!pendingSinglePick && (
+          {!pendingPick && (
             <p id={`${ids}-hint`} className="pc-note">
               {hint}
             </p>
