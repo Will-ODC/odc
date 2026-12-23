@@ -7,6 +7,7 @@ import type {
   PollSummary,
   VotePair,
 } from "./api.js";
+import { parseVoteProposal } from "./parseVoteProposal.js";
 import { getPollReference } from "./pollReferences.js";
 
 const EMBED_SDK_VERSION = "1.7.0";
@@ -565,81 +566,21 @@ export function EmbedChatPane({
             },
           },
           handler: async (args) => {
-            const currentPoll = pollRef.current;
-            const method = currentPoll.method ?? "single";
-            const validIds = new Set(currentPoll.themes.map((t) => t.optionId));
-            const idByLabel = new Map(
-              currentPoll.themes.map((t) => [
-                t.label.trim().toLowerCase(),
-                t.optionId,
-              ]),
-            );
-            const resolveId = (raw: string): string => {
-              const trimmed = raw.trim();
-              if (validIds.has(trimmed)) return trimmed;
-              return idByLabel.get(trimmed.toLowerCase()) ?? "";
-            };
-
-            const parsedPairs: VotePair[] = [];
-            if (Array.isArray(args.pairs)) {
-              for (const raw of args.pairs) {
-                if (raw && typeof raw === "object") {
-                  const r = raw as Record<string, unknown>;
-                  const oid = resolveId(String(r.optionId ?? ""));
-                  const val = Number(r.value);
-                  if (!oid || !Number.isInteger(val)) {
-                    return {
-                      ok: false,
-                      error: `Invalid option or value: ${String(r.optionId ?? "")}`,
-                    };
-                  }
-                  parsedPairs.push({ optionId: oid, value: val });
-                }
-              }
-            } else if (Array.isArray(args.optionLabels)) {
-              for (const raw of args.optionLabels) {
-                const oid = resolveId(String(raw ?? ""));
-                if (!oid) {
-                  return {
-                    ok: false,
-                    error: `Unknown option: ${String(raw)}`,
-                  };
-                }
-                parsedPairs.push({ optionId: oid, value: 1 });
-              }
+            const parsed = parseVoteProposal(pollRef.current, args);
+            if (parsed.kind === "invalid") {
+              return { ok: false, error: parsed.error };
             }
-
-            if (method === "single") {
-              const optionId =
-                resolveId(String(args.optionId ?? "")) ||
-                parsedPairs[0]?.optionId ||
-                "";
-              if (!optionId) {
-                return { ok: false, error: "Unknown optionId for this poll" };
-              }
+            if (parsed.kind === "option") {
+              const { optionId } = parsed;
               const res = await selectRef.current(optionId);
               return res.ok
                 ? { ok: true, proposedOptionId: optionId }
                 : { ok: false, error: res.error ?? "Could not select option" };
             }
-
-            let pairsToPropose = parsedPairs;
-            if (pairsToPropose.length === 0) {
-              const optionId = resolveId(String(args.optionId ?? ""));
-              if (optionId && (method === "approval" || method === "ranked")) {
-                pairsToPropose = [{ optionId, value: 1 }];
-              }
-            }
-            if (pairsToPropose.length === 0) {
-              return {
-                ok: false,
-                error: `Provide valid pairs for this ${method} poll`,
-              };
-            }
             if (!proposeBallotRef.current) {
               return { ok: false, error: "Ballot proposal not wired" };
             }
-            return proposeBallotRef.current(pairsToPropose);
+            return proposeBallotRef.current(parsed.pairs);
           },
         });
 

@@ -792,3 +792,105 @@ describe("EmbedChatPane & pollReferences", () => {
     },
   );
 });
+
+describe("propose_vote tool", () => {
+  type Handler = (args: Record<string, unknown>) => Promise<unknown>;
+
+  async function mountTool(
+    props: Partial<EmbedChatPaneProps> = {},
+    wireBallot = true,
+  ) {
+    const sdk = installMockOnStep();
+    const base: EmbedChatPaneProps = {
+      poll: POLL_A,
+      embedToken: "tok",
+      appOrigin: "https://ll-lamb.com",
+      onSelectOption: vi.fn(async () => ({ ok: true })),
+      ...(wireBallot ? { onProposeBallot: vi.fn(() => ({ ok: true })) } : {}),
+      onAddAndSelectOption: vi.fn(async () => ({ ok: true })),
+      ...props,
+    };
+    const view = render(<EmbedChatPane {...base} />);
+    await waitFor(() => expect(sdk.defineAgentCalls).toHaveLength(1));
+    const tool = sdk.defineAgentCalls[0]!.tools.find(
+      (t) => t.name === "propose_vote",
+    ) as unknown as { handler: Handler };
+    return {
+      base,
+      propose: tool.handler,
+      rerender: (next: Partial<EmbedChatPaneProps>) =>
+        view.rerender(<EmbedChatPane {...base} {...next} />),
+    };
+  }
+
+  it("selects the option on a Pick one poll and never proposes a ballot", async () => {
+    const { base, propose } = await mountTool();
+    expect(await propose({ optionId: "dog-park" })).toEqual({
+      ok: true,
+      proposedOptionId: "dog-park",
+    });
+    expect(base.onSelectOption).toHaveBeenCalledExactlyOnceWith("dog-park");
+    expect(base.onProposeBallot).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ ok: false, error: "Sign in to vote" }, "Sign in to vote"],
+    [{ ok: false }, "Could not select option"],
+  ])("reports why a Pick one selection failed: %o", async (result, error) => {
+    const { propose } = await mountTool({ onSelectOption: async () => result });
+    expect(await propose({ optionId: "dog-park" })).toEqual({
+      ok: false,
+      error,
+    });
+  });
+
+  it("proposes the pairs on other polls and returns the card's answer", async () => {
+    const refused = { ok: false, error: "Sign in to vote" };
+    const { base, propose } = await mountTool({
+      poll: { ...POLL_A, method: "ranked" },
+      onProposeBallot: vi.fn(() => refused),
+    });
+    const pairs = [
+      { optionId: "dog-park", value: 1 },
+      { optionId: "lighting", value: 2 },
+    ];
+    expect(await propose({ pairs })).toEqual(refused);
+    expect(base.onProposeBallot).toHaveBeenCalledExactlyOnceWith(pairs);
+    expect(base.onSelectOption).not.toHaveBeenCalled();
+  });
+
+  it("says so when no ballot handler is wired", async () => {
+    const { propose } = await mountTool(
+      { poll: { ...POLL_A, method: "approval" } },
+      false,
+    );
+    expect(await propose({ optionId: "lighting" })).toEqual({
+      ok: false,
+      error: "Ballot proposal not wired",
+    });
+  });
+
+  it("touches neither callback when the proposal is invalid", async () => {
+    const { base, propose } = await mountTool();
+    expect(await propose({ optionId: "nope" })).toEqual({
+      ok: false,
+      error: "Unknown optionId for this poll",
+    });
+    expect(base.onSelectOption).not.toHaveBeenCalled();
+    expect(base.onProposeBallot).not.toHaveBeenCalled();
+  });
+
+  it("checks options against the poll on screen after a switch", async () => {
+    const { base, propose, rerender } = await mountTool();
+    rerender({ poll: POLL_B });
+    expect(await propose({ optionId: "lighting" })).toEqual({
+      ok: false,
+      error: "Unknown optionId for this poll",
+    });
+    expect(await propose({ optionId: "bus" })).toEqual({
+      ok: true,
+      proposedOptionId: "bus",
+    });
+    expect(base.onSelectOption).toHaveBeenCalledExactlyOnceWith("bus");
+  });
+});
