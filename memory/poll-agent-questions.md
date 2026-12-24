@@ -59,6 +59,11 @@ words, simple, concise, and immediately understandable.
   - Separate section above comments
   - Link from poll options
 
+- **Q-049** (`day-streak`) — Should voters see how many days in a row they voted? It needs a new stored list of the days each person voted.
+  - `(Recommended)` No, keep stored data minimal
+  - Yes, store the voting days
+  - _Active MVP default:_ No streak (Q-042 keeps stored data minimal)
+
 ### Agent Behaviour & Categorization
 
 - **Q-008** (`unclear-response`) — What if a user's answer doesn't clearly match any option?
