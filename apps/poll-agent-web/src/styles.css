@@ -947,6 +947,16 @@ body {
   background: var(--surface);
 }
 
+/* What the chat filled in, with a way to undo it. */
+.chat-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
 .comment-input {
   width: 100%;
   resize: vertical;
@@ -1518,6 +1528,7 @@ body {
 }
 
 .pc-add-trigger:focus-visible,
+.pc-add:focus-visible,
 .pc-add input:focus-visible {
   outline: 3px solid var(--accent-hover);
   outline-offset: 2px;
