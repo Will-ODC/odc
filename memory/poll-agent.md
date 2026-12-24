@@ -29,7 +29,7 @@ boundaries, and memory updates) still applies in full.
 
 ## Branch & PR Status
 
-Snapshot against master `@@HEAD@@`. Check live heads before resuming.
+Snapshot against master `1d4bf0b1`. Check live heads before resuming.
 History is in `git log -- apps/poll-agent apps/poll-agent-web`. For the
 earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
 
@@ -90,12 +90,21 @@ earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
   breaks the poll's limits (`parseVoteProposal`), or arrives while something
   is being saved. The embedded chat reads the outcome from `latestSuggestion`
   in the page context. The built-in fallback chat is not told the outcome.
-- **Cards (#937, @@837@@, @@834@@).** Rating scales are one tab stop with arrow
+- **Cards (#937).** Rating scales are one tab stop with arrow
   keys. On phones the tick or rank sits on the tile's corner. After a save,
-  focus moves only if the voter has not moved on. Ranked results step through
-  the counting rounds (`RankedRounds.tsx`), rating results show how many people
-  gave each score (`ScoreSpread.tsx`, both styled in `results.css`), and an
-  "All done!" card ends the path.
+  focus moves only if the voter has not moved on.
+- **Open: #940 (ticket #837).** Ranked results step through the counting
+  rounds (`RankedRounds.tsx`) and rating results show how many people gave
+  each score (`ScoreSpread.tsx`), both styled in `results.css`. It needs small
+  wording and chart fixes, then fresh code and UI reviews.
+- **Not pushed: the "All done!" card (ticket #834).** Local branch
+  `poll-agent-web/all-done-card`, stacked on #940.
+- **Next design: playful polls (operator, 2026-12-23).** The operator found the
+  rating poll a poor attempt at gamified polling and chose a combined version
+  of two prototypes, rating poll first. The character is to be the LL-Lamb
+  lamb, once its creator agrees. The plan and both prototypes are on the local
+  branch `docs/poll-agent-playful-polls`, in
+  `docs/plans/poll-agent-playful-polls.md`. Read its decision section first.
 
 ## Pending code follow-ups & operator notes
 
@@ -104,6 +113,9 @@ earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
   - After a failed save, a voter who has scrolled down to the comments sees no
     sign of it, because the error shows in the poll card. Screen readers do
     announce it (#937 UI review).
+  - Four older web checks can fail on a slow machine because they look before
+    the page has updated: one in `Account.test.tsx` and three in `App.test.tsx`.
+    The unpushed #834 branch makes some older tests wait.
   - Editing `docs/mockups/` makes CI run every package's tests (about seven
     minutes, not ninety seconds), so an unrelated flake can block the PR.
   - `~/.poll-agent.env` is saved locally and auto-loaded by `dev-stack.sh` for live LL-Lamb runs.
@@ -115,13 +127,17 @@ earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
 
 ## Next Steps (Handoff)
 
-1. Operator decisions: `Q-048` (how proposed solutions build on the expandable
-   `ArticleCard`) and `Q-049` (whether to keep voting days for a day streak).
-2. Live demo on `http://127.0.0.1:5174/` (API `8081`). It runs in `mock-llm`
+1. Finish and merge #940, then push, review and merge the "All done!" card.
+2. Playful polls: get the operator's word on the lamb artwork, redo the PR list
+   for the combined version, then build the rating poll.
+3. Operator decisions: `Q-048` (how proposed solutions build on the expandable
+   `ArticleCard`), `Q-049` (whether to keep voting days for a day streak), and
+   whether to hide popularity order and results on the server before a vote.
+4. Check with the live LL-Lamb agent that it sends `pollId` and handles a
+   refused or dismissed suggestion well. A plain chat worked on the live service
+   on 2026-12-23. Suggestions were only tested with a stand-in chat.
+5. Live demo on `http://127.0.0.1:5174/` (API `8081`). It runs in `mock-llm`
    out of the box, or with `ON_STEP_API_KEY` for live LL-Lamb.
-3. Check with the live LL-Lamb agent that it sends `pollId` and handles a
-   refused or dismissed suggestion well. Reviews used a stand-in chat.
-4. Run `/poll` on the open questions in `memory/poll-agent-questions.md`,
+6. Run `/poll` on the open questions in `memory/poll-agent-questions.md`,
    including the five candidates for pruning.
-5. Epic `#833` is done apart from the streak question. Close it once `Q-049`
-   is answered.
+7. Close epic `#833` once #837 and #834 land and `Q-049` is answered.
