@@ -29,6 +29,7 @@ class FakePool implements PgPoolLike {
   log: string[] = [];
   released: boolean[] = [];
   schemaRuns = 0;
+  outsideTransaction = 0;
   failOn: RegExp | null = null;
   failRollback = false;
 
@@ -37,7 +38,7 @@ class FakePool implements PgPoolLike {
     const restore = () => Object.assign(this, snapshot);
     return {
       query: async (text, values) => {
-        const result = await this.query(text, values);
+        const result = await this.execute(text, values);
         if (text === "BEGIN") snapshot = this.snapshot();
         if (text === "ROLLBACK") restore();
         if (text === "COMMIT" || text === "ROLLBACK") snapshot = undefined;
@@ -66,7 +67,12 @@ class FakePool implements PgPoolLike {
     this.log.push("END");
   }
 
-  async query(text: string, values: unknown[] = []) {
+  query(text: string, values: unknown[] = []) {
+    this.outsideTransaction++;
+    return this.execute(text, values);
+  }
+
+  private async execute(text: string, values: unknown[] = []) {
     const sql = text.replace(/\s+/g, " ").trim();
     this.log.push(sql);
     if (sql === "ROLLBACK" && this.failRollback) throw new Error("conn lost");
@@ -538,9 +544,15 @@ describe("PgPollStore", () => {
         },
       ] as const) {
         pool.log.length = 0;
+        pool.outsideTransaction = 0;
         const response = await app.inject(request);
         assert.equal(response.statusCode, 200);
         assert.match(response.body, /park-upgrade/);
+        assert.equal(
+          pool.outsideTransaction,
+          0,
+          "use the snapshot client for every read",
+        );
         assert.equal(
           pool.log[0],
           "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
