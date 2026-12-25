@@ -103,6 +103,29 @@ export interface TrendingTheme {
   rank: number;
 }
 
+export interface PollTrends {
+  totalVotes: number;
+  themes: TrendingTheme[];
+}
+
+export interface PollWithTrends {
+  poll: Poll;
+  trends: PollTrends;
+}
+
+/** The public fields common to HTTP and MCP. Poll also contains private creator data. */
+export function pollSummary(poll: Poll, trends: PollTrends | undefined) {
+  return {
+    id: poll.id,
+    title: poll.title,
+    prompt: poll.prompt,
+    method: poll.method,
+    ...(poll.methodParams ? { methodParams: poll.methodParams } : {}),
+    totalVotes: trends?.totalVotes ?? 0,
+    themes: trends?.themes ?? [],
+  };
+}
+
 const STOP_WORDS = new Set([
   "a",
   "an",
@@ -493,15 +516,19 @@ export function planOption(
   return { option, created: true };
 }
 
-export function computeTrending(
-  poll: Poll,
-  ballots: VotePair[][],
-): { totalVotes: number; themes: TrendingTheme[] } {
+export function computeTrending(poll: Poll, ballots: VotePair[][]): PollTrends {
   const methodSpec = getVoteMethod(poll.method);
   const tally = methodSpec
     ? methodSpec.tally(ballots, poll.options, poll.methodParams)
     : undefined;
-  const weights = tally?.rankWeights ?? new Map<string, number>();
+  return rankThemes(poll, ballots.length, tally?.rankWeights ?? new Map());
+}
+
+export function rankThemes(
+  poll: Poll,
+  totalVotes: number,
+  weights: ReadonlyMap<string, number>,
+): PollTrends {
   const sorted = [...poll.options].sort((a, b) => {
     const diff = (weights.get(b.id) ?? 0) - (weights.get(a.id) ?? 0);
     if (diff !== 0 && poll.method !== "score") return diff;
@@ -510,7 +537,7 @@ export function computeTrending(
     return diff;
   });
   return {
-    totalVotes: ballots.length,
+    totalVotes,
     themes: sorted.map((opt, idx) => ({
       optionId: opt.id,
       label: opt.label,
@@ -704,6 +731,13 @@ export class InMemoryPollStore implements PollStore {
     return Array.from(this.polls.values());
   }
 
+  listPollsWithTrends(): PollWithTrends[] {
+    return this.listPolls().map((poll) => ({
+      poll,
+      trends: computeTrending(poll, this.ballots(poll.id)),
+    }));
+  }
+
   getPoll(pollId: string): Poll | undefined {
     return this.polls.get(pollId);
   }
@@ -725,9 +759,7 @@ export class InMemoryPollStore implements PollStore {
     return planned;
   }
 
-  getTrendingThemes(
-    pollId: string,
-  ): { totalVotes: number; themes: TrendingTheme[] } | undefined {
+  getTrendingThemes(pollId: string): PollTrends | undefined {
     const poll = this.polls.get(pollId);
     return poll ? computeTrending(poll, this.ballots(poll.id)) : undefined;
   }

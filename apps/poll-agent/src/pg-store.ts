@@ -10,13 +10,15 @@ import {
   directVotePairs,
   newSession,
   planOption,
+  rankThemes,
   validateBallot,
   type NewCommentInput,
   type Poll,
   type PollOption,
   type PollResults,
   type PollSession,
-  type TrendingTheme,
+  type PollTrends,
+  type PollWithTrends,
 } from "./domain.js";
 import {
   RECENT_POLL_LIMIT,
@@ -27,7 +29,7 @@ import {
 } from "./poll-matches.js";
 import { SessionRegistry } from "./session-registry.js";
 import type { PollStore } from "./store.js";
-import type { VotePair } from "./voting-methods.js";
+import { getVoteMethod, type VotePair } from "./voting-methods.js";
 
 /**
  * The slice of `pg` this store uses. `pg.Pool` satisfies it structurally, and
@@ -101,6 +103,9 @@ CREATE TABLE IF NOT EXISTS poll_agent_comment_endorsements (
 CREATE INDEX IF NOT EXISTS poll_agent_endorsements_voter_idx
   ON poll_agent_comment_endorsements (voter_id);
 `;
+
+const READ_SNAPSHOT =
+  "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY";
 
 const POLL_COLUMNS =
   "id, title, prompt, category, method, method_params, created_by";
@@ -347,14 +352,18 @@ export class PgPollStore implements PollStore {
       );
       const ballots = rows.map((r) => r.pairs as VotePair[]);
       return summarize(poll, ballots);
-    }, "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    }, READ_SNAPSHOT);
   }
 
-  async listPolls(): Promise<Poll[]> {
-    const polls = await this.pool.query(
+  listPolls(): Promise<Poll[]> {
+    return this.loadPolls(this.pool);
+  }
+
+  private async loadPolls(db: Queryable): Promise<Poll[]> {
+    const polls = await db.query(
       `SELECT ${POLL_COLUMNS} FROM poll_agent_polls ORDER BY sort_order, created_at, id`,
     );
-    const opts = await this.pool.query(
+    const opts = await db.query(
       `SELECT ${OPTION_COLUMNS} FROM poll_agent_options ORDER BY poll_id, ${OPTION_ORDER}`,
     );
     const byPoll = new Map<string, PollOption[]>();
@@ -366,6 +375,39 @@ export class PgPollStore implements PollStore {
     return polls.rows.map((row) =>
       toPoll(row, byPoll.get(String(row.id)) ?? []),
     );
+  }
+
+  listPollsWithTrends(): Promise<PollWithTrends[]> {
+    return this.transaction(async (db) => {
+      const polls = await this.loadPolls(db);
+      // One row per selected option, independent of voter count. Every
+      // validated ballot is nonempty, so its first pair counts it exactly once.
+      const { rows } = await db.query(`
+        SELECT poll_id, pair->>'optionId' AS option_id,
+               count(*) FILTER (WHERE pos = 1) AS firsts,
+               count(*) AS selections,
+               sum((pair->>'value')::numeric) AS points
+          FROM poll_agent_votes
+          CROSS JOIN LATERAL jsonb_array_elements(pairs) WITH ORDINALITY AS items(pair, pos)
+         GROUP BY poll_id, pair->>'optionId'`);
+      const byPoll = new Map(
+        polls.map((poll) => [
+          poll.id,
+          { poll, total: 0, weights: new Map<string, number>() },
+        ]),
+      );
+      for (const row of rows) {
+        const entry = byPoll.get(String(row.poll_id))!;
+        entry.total += Number(row.firsts);
+        const metric = getVoteMethod(entry.poll.method)?.trendMetric;
+        if (metric)
+          entry.weights.set(String(row.option_id), Number(row[metric]));
+      }
+      return Array.from(byPoll.values(), ({ poll, total, weights }) => ({
+        poll,
+        trends: rankThemes(poll, total, weights),
+      }));
+    }, READ_SNAPSHOT);
   }
 
   getPoll(pollId: string): Promise<Poll | undefined> {
@@ -394,9 +436,7 @@ export class PgPollStore implements PollStore {
     });
   }
 
-  getTrendingThemes(
-    pollId: string,
-  ): Promise<{ totalVotes: number; themes: TrendingTheme[] } | undefined> {
+  getTrendingThemes(pollId: string): Promise<PollTrends | undefined> {
     return this.withPollBallots(pollId, computeTrending);
   }
 

@@ -6,7 +6,8 @@ import type {
   PollOption,
   PollResults,
   PollSession,
-  TrendingTheme,
+  PollTrends,
+  PollWithTrends,
 } from "./domain.js";
 import type { VotePair } from "./voting-methods.js";
 
@@ -25,14 +26,13 @@ export interface PollStore {
     distinctFrom?: string,
   ): Awaitable<PublishConflict | undefined>;
   listPolls(): Awaitable<Poll[]>;
+  listPollsWithTrends(): Awaitable<PollWithTrends[]>;
   getPoll(pollId: string): Awaitable<Poll | undefined>;
   addOption(
     pollId: string,
     input: { label: string; description?: string },
   ): Awaitable<{ option: PollOption; created: boolean } | undefined>;
-  getTrendingThemes(
-    pollId: string,
-  ): Awaitable<{ totalVotes: number; themes: TrendingTheme[] } | undefined>;
+  getTrendingThemes(pollId: string): Awaitable<PollTrends | undefined>;
   createSession(
     pollId: string,
     voterId: string,

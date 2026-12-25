@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { describe, it } from "node:test";
 import pg from "pg";
+import { castListBallots } from "./poll-list-cases.js";
 import {
   buildServer,
   InMemoryPollStore,
@@ -174,6 +175,14 @@ class FakePool implements PgPoolLike {
     }
     if (/FROM poll_agent_options ORDER BY/.test(sql)) {
       return this.sortedOptions();
+    }
+    if (
+      sql.includes("jsonb_array_elements") &&
+      sql.includes("FROM poll_agent_votes")
+    ) {
+      // Exercise the aggregate itself against PostgreSQL, not a second SQL implementation.
+      assert.equal(this.votes.length, 0);
+      return [];
     }
     if (/FROM poll_agent_votes WHERE poll_id = \$1 AND voter_id/.test(sql)) {
       return this.votes.filter((r) => r.poll_id === a && r.voter_id === b);
@@ -511,6 +520,42 @@ describe("PgPollStore", () => {
     );
   });
 
+  it("lists all polls over HTTP and MCP in one read-only snapshot apiece", async () => {
+    const pool = new FakePool();
+    const app = buildServer({ store: await PgPollStore.open(pool) });
+    try {
+      for (const request of [
+        { method: "GET", url: "/api/polls" },
+        {
+          method: "POST",
+          url: "/api/mcp",
+          payload: {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "list_polls" },
+          },
+        },
+      ] as const) {
+        pool.log.length = 0;
+        const response = await app.inject(request);
+        assert.equal(response.statusCode, 200);
+        assert.match(response.body, /park-upgrade/);
+        assert.equal(
+          pool.log[0],
+          "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
+        );
+        assert.equal(pool.log.at(-1), "COMMIT");
+        assert.ok(
+          pool.log.length <= 5,
+          "at most three reads for all six polls",
+        );
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
   it("serves the HTTP API and maps storage failures to 500, not 400", async () => {
     const pool = new FakePool();
     const app = buildServer({ store: await PgPollStore.open(pool) });
@@ -619,6 +664,7 @@ it(
         id: "created",
         createdBy: "pulse:creator",
       });
+      await castListBallots(store);
       const session = await store.createSession("park-upgrade", "v1");
       assert.ok(session);
       await store.recordVote(session.id, "playground");
@@ -629,6 +675,18 @@ it(
         "pulse:creator",
       );
       assert.equal((await reopened.getResults("park-upgrade"))?.totalVotes, 1);
+      const listed = await reopened.listPollsWithTrends();
+      assert.deepEqual(
+        listed.map(({ poll }) => poll),
+        await reopened.listPolls(),
+      );
+      for (const { poll, trends } of listed) {
+        assert.deepEqual(
+          trends,
+          await reopened.getTrendingThemes(poll.id),
+          poll.id,
+        );
+      }
       assert.deepEqual(await reopened.getVoterBallot("park-upgrade", "v1"), [
         { optionId: "lighting", value: 1 },
       ]);

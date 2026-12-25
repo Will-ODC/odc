@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pollSummary } from "./domain.js";
 import type { PollStore } from "./store.js";
 
 const MCP_PROTOCOL_VERSION = "2025-06-18";
@@ -171,19 +172,8 @@ export async function handleMcpRequest(
     if (!EmptyArgsSchema.safeParse(rawArgs).success) {
       return errRpc(rpcId, -32602, "list_polls takes no arguments");
     }
-    const polls = await Promise.all(
-      (await store.listPolls()).map(async (p) => {
-        const trending = await store.getTrendingThemes(p.id);
-        return {
-          id: p.id,
-          title: p.title,
-          prompt: p.prompt,
-          method: p.method,
-          ...(p.methodParams ? { methodParams: p.methodParams } : {}),
-          totalVotes: trending?.totalVotes ?? 0,
-          themes: trending?.themes ?? [],
-        };
-      }),
+    const polls = (await store.listPollsWithTrends()).map(({ poll, trends }) =>
+      pollSummary(poll, trends),
     );
     return toolResult(rpcId, { polls });
   }
@@ -202,15 +192,7 @@ export async function handleMcpRequest(
       );
     }
     const trending = await store.getTrendingThemes(poll.id);
-    return toolResult(rpcId, {
-      id: poll.id,
-      title: poll.title,
-      prompt: poll.prompt,
-      method: poll.method,
-      ...(poll.methodParams ? { methodParams: poll.methodParams } : {}),
-      totalVotes: trending?.totalVotes ?? 0,
-      themes: trending?.themes ?? [],
-    });
+    return toolResult(rpcId, pollSummary(poll, trending));
   }
 
   if (toolName === "get_results") {
