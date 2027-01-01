@@ -599,10 +599,11 @@ describe("PgPollStore", () => {
 const testDatabaseUrl = process.env.POLL_AGENT_TEST_DATABASE_URL;
 it(
   "seeds, upserts ballots and rolls back endorsements in PostgreSQL",
-  { skip: !testDatabaseUrl },
+  { skip: !testDatabaseUrl && process.env.POLL_AGENT_REQUIRE_DATABASE !== "1" },
   async () => {
+    assert.ok(testDatabaseUrl, "POLL_AGENT_TEST_DATABASE_URL is required");
     const schema = `poll_agent_test_${randomUUID().replaceAll("-", "")}`;
-    const url = new URL(testDatabaseUrl!);
+    const url = new URL(testDatabaseUrl);
     url.searchParams.set("options", `-c search_path=${schema}`);
     const pool = new pg.Pool({ connectionString: url.toString() });
     try {

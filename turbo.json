@@ -28,6 +28,10 @@
     "typecheck": {
       "dependsOn": ["^build"]
     },
+    "@odc/poll-agent#test": {
+      "dependsOn": ["build"],
+      "env": ["POLL_AGENT_TEST_DATABASE_URL", "POLL_AGENT_REQUIRE_DATABASE"]
+    },
     "@odc/pulse-integration#test": {
       "dependsOn": ["^build"]
     }
