@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { castListBallots } from "./poll-list-cases.js";
+import { computeResults, computeTrending } from "../src/domain.js";
 import { buildServer, InMemoryPollStore, SEEDED_POLLS } from "../src/index.js";
 
 const LEAKS = ["createdBy", "pulse:me", "keywords", "puppy", "v-secret"];
@@ -75,5 +76,22 @@ describe("Poll list summaries (GET /api/polls and MCP list_polls)", () => {
       "transit-priority": [2, ["bike-lanes", "parking", "bus-freq", "other"]],
       "park-satisfaction": [3, ["library", "parks", "trails", "other"]],
     });
+  });
+
+  it("keeps first-choice trends distinct from the ranked runoff winner", () => {
+    const poll = SEEDED_POLLS.find((p) => p.id === "transit-priority");
+    assert.ok(poll);
+    const parking = [{ optionId: "parking", value: 1 }];
+    const bus = [{ optionId: "bus-freq", value: 1 }];
+    // The bus wins on transfers. Pair order alone does not determine rank.
+    const bike = [
+      { optionId: "bus-freq", value: 2 },
+      { optionId: "bike-lanes", value: 1 },
+    ];
+    const ballots = [parking, parking, parking, bus, bus, bike, bike];
+    const results = computeResults(poll, ballots);
+    assert.equal(results.methodResults.winnerOptionId, "bus-freq");
+    const trends = computeTrending(poll, ballots);
+    assert.equal(trends.themes[0]?.optionId, "parking");
   });
 });
