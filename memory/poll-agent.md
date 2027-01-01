@@ -8,8 +8,8 @@ boundaries, and memory updates) still applies in full.
 
 ## Session Recovery Quick Reference
 
-- **Isolated worktree (ALWAYS work here so `/Users/williamchu/Desktop/odc` stays cleanly on `master` for Pulse):**
-  `/Users/williamchu/Desktop/odc-poll-agent`
+- **Isolated worktree (ALWAYS work here so the main `odc` checkout stays cleanly on `master` for Pulse):**
+  `../odc-poll-agent` (sibling worktree beside the local `odc` checkout)
 - **Dev ports (separate from Pulse's 8080/5173):**
   - One-command launcher: `pnpm --filter @odc/poll-agent stack` (or `./apps/poll-agent/scripts/dev-stack.sh`)
   - API: `http://127.0.0.1:8081`
