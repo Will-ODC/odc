@@ -89,10 +89,7 @@ export function ballotEditorReducer(
                 maxSelections,
               ),
             };
-      const limitNote =
-        action.type === "tapped"
-          ? limitNoteFor(method, current, optionId, maxSelections)
-          : state.limitNote;
+      const limitNote = limitNoteFor(method, current, optionId, maxSelections);
       return { ...state, taps, editing: true, limitNote };
     }
     case "rated":

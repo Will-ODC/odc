@@ -285,8 +285,8 @@ export function Workspace({
   const [results, setResults] = useState<PollResults | null>(null);
   const [draftBallot, setDraftBallot] = useState<VotePair[] | null>(null);
   const [suggestion, setSuggestion] = useState<ChatSuggestion | null>(null);
-  /** The poll visit that is adding an answer or posting a comment. */
-  const writingRef = useRef<number | null>(null);
+  /** Poll visits with an answer being added or a comment being posted. */
+  const writesRef = useRef<number[]>([]);
   const [suggestedOption, setSuggestedOption] = useState<{
     label: string;
     summary?: string;
@@ -734,7 +734,7 @@ export function Workspace({
 
   // A new suggestion would be lost under a save that is still running.
   const refuseWhileSaving = (): { ok: false; error: string } | null =>
-    savingVoteRef.current || writingRef.current === sessionReqRef.current
+    savingVoteRef.current || writesRef.current.includes(sessionReqRef.current)
       ? { ok: false, error: "The page is busy. Try again in a moment." }
       : null;
 
@@ -786,7 +786,7 @@ export function Workspace({
       return { ok: false, error: "Please wait a moment and try again" };
     }
     const sessionReqId = sessionReqRef.current;
-    writingRef.current = sessionReqId;
+    writesRef.current.push(sessionReqId);
     setBusy(true);
     try {
       const added = await addPollOption(activePollId, label, summary);
@@ -802,7 +802,7 @@ export function Workspace({
         error: err instanceof Error ? err.message : "Could not add answer",
       };
     } finally {
-      if (writingRef.current === sessionReqId) writingRef.current = null;
+      writesRef.current.splice(writesRef.current.indexOf(sessionReqId), 1);
       if (sessionReqRef.current === sessionReqId) setBusy(false);
     }
   };
@@ -931,7 +931,7 @@ export function Workspace({
   }): Promise<{ ok: boolean; error?: string }> => {
     if (!activePollId) return { ok: false, error: "No active poll" };
     const sessionReqId = sessionReqRef.current;
-    writingRef.current = sessionReqId;
+    writesRef.current.push(sessionReqId);
     try {
       const { comment } = await postComment(activePollId, input);
       commentsCacheRef.current.delete(activePollId);
@@ -952,7 +952,7 @@ export function Workspace({
         error: err instanceof Error ? err.message : "Could not post comment.",
       };
     } finally {
-      if (writingRef.current === sessionReqId) writingRef.current = null;
+      writesRef.current.splice(writesRef.current.indexOf(sessionReqId), 1);
     }
   };
 
