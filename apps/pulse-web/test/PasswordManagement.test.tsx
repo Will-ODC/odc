@@ -219,7 +219,8 @@ describe("Choose a password", () => {
     expect(redeem).not.toHaveBeenCalled();
     await user.tab();
     await user.keyboard("{Enter}");
-    expect(await heading("Choose a password")).toBe(document.activeElement);
+    const passwordHeading = await heading("Choose a password");
+    await waitFor(() => expect(document.activeElement).toBe(passwordHeading));
     expect(location.pathname).toBe("/choose-password");
     const input = await screen.findByLabelText("New password");
     await user.tab();
