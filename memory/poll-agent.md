@@ -29,7 +29,7 @@ boundaries, and memory updates) still applies in full.
 
 ## Branch & PR Status
 
-Snapshot against master `1d4bf0b1`. Check live heads before resuming.
+Snapshot against master `6283ad66`. Check live heads before resuming.
 History is in `git log -- apps/poll-agent apps/poll-agent-web`. For the
 earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
 
@@ -65,6 +65,17 @@ earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
   locks. Sessions remain process-local. All four backend refactors landed
   (#910, #912, #913, #914), separating caller identity, session registry,
   turn transitions and comment routes.
+- **Poll lists (Q-042).** #943 (`6283ad66`) shares the public summary between
+  `GET /api/polls` and MCP `list_polls`. PostgreSQL reads polls, options and
+  vote aggregates in three queries in one read-only repeatable-read snapshot.
+  In memory, the list copies the options so a concurrent addition cannot
+  change the count after themes have been ranked. Preserve first-choice
+  rankings for ranked polls. Only full results need the runoff rounds.
+- **Storage checks.** #944 (`10b95173`) gives Poll Agent a dedicated PostgreSQL
+  service in CI. For a local database run, set `POLL_AGENT_TEST_DATABASE_URL`
+  to a disposable database and `POLL_AGENT_REQUIRE_DATABASE=1`, then run
+  `pnpm exec turbo run test --filter=@odc/poll-agent --force`. Without either
+  setting, local runs skip the real database case.
 - **Voting and comments.** Pick-one votes cast on tap. Approval, ranked
   IRV and score require confirmation. Preserve saved answers on retries,
   navigation locks during saves and the exclusive “Other / Unsure” option.
@@ -109,7 +120,6 @@ earlier per-PR handoff see `git show 22b14bd1:memory/poll-agent.md`.
 ## Pending code follow-ups & operator notes
 
 - **Open follow-ups & operator notes:**
-  - Real PostgreSQL smoke run passed at `#928` (`43e583fc`) on temporary Docker PostgreSQL 16.14 and 17.11 (17 `pg-store` tests including a live `pg_blocking_pids()` lock-barrier concurrency test + 132 backend tests, 0 skips, 0 leftover schemas).
   - After a failed save, a voter who has scrolled down to the comments sees no
     sign of it, because the error shows in the poll card. Screen readers do
     announce it (#937 UI review).
