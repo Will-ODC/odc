@@ -122,6 +122,9 @@ jobs:
       - name: Test selected packages
         if: steps.selection.outputs.mode != 'docs'
         env:
+          # Vitest and node:test each start their own worker pools. Limit
+          # overlapping packages on the shared runner, keeping each suite parallel.
+          TURBO_CONCURRENCY: "2"
           POLL_AGENT_TEST_DATABASE_URL: postgres://poll_agent:poll_agent@localhost:5434/poll_agent_test
           POLL_AGENT_REQUIRE_DATABASE: "1"
           CI_TEST_FILTERS: ${{ steps.selection.outputs.filters }}
