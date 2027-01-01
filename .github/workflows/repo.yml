@@ -54,6 +54,19 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      poll-agent-postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: poll_agent
+          POSTGRES_PASSWORD: poll_agent
+          POSTGRES_DB: poll_agent_test
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U poll_agent -d poll_agent_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
       # Pulse-owned names on purpose. A bare DATABASE_URL is one of the most
       # widely exported variables there is, so keying off it would point the
@@ -109,6 +122,11 @@ jobs:
       - name: Test selected packages
         if: steps.selection.outputs.mode != 'docs'
         env:
+          # Vitest and node:test each start their own worker pools. Limit
+          # overlapping packages on the shared runner, keeping each suite parallel.
+          TURBO_CONCURRENCY: "2"
+          POLL_AGENT_TEST_DATABASE_URL: postgres://poll_agent:poll_agent@localhost:5434/poll_agent_test
+          POLL_AGENT_REQUIRE_DATABASE: "1"
           CI_TEST_FILTERS: ${{ steps.selection.outputs.filters }}
         run: node .github/scripts/select-tests.mjs --run test
       # The ledger's exports (operator events over HTTP, ballot batches through
