@@ -24,6 +24,7 @@ import {
 import {
   InMemoryPollStore,
   PollValidationError,
+  pollSummary,
   type PollSession,
 } from "./domain.js";
 import {
@@ -284,26 +285,13 @@ export function buildServer(deps: ServerDeps = {}): FastifyInstance {
     },
   );
 
-  app.get("/api/polls", async () => {
-    return {
-      polls: await Promise.all(
-        (await store.listPolls()).map(async (p) => {
-          const trending = await store.getTrendingThemes(p.id);
-          return {
-            id: p.id,
-            title: p.title,
-            prompt: p.prompt,
-            category: p.category ?? "community",
-            method: p.method,
-            ...(p.methodParams ? { methodParams: p.methodParams } : {}),
-            optionCount: p.options.length,
-            totalVotes: trending?.totalVotes ?? 0,
-            themes: trending?.themes ?? [],
-          };
-        }),
-      ),
-    };
-  });
+  app.get("/api/polls", async () => ({
+    polls: (await store.listPollsWithTrends()).map(({ poll, trends }) => ({
+      ...pollSummary(poll, trends),
+      category: poll.category ?? "community",
+      optionCount: poll.options.length,
+    })),
+  }));
 
   app.post<{ Params: { pollId: string } }>(
     "/api/polls/:pollId/options",

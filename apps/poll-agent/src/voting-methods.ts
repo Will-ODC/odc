@@ -50,6 +50,8 @@ export type BallotValidationResult =
   { ok: true; pairs: VotePair[] } | { ok: false; error: string };
 export interface VoteMethodSpec {
   name: VotingMethodName;
+  /** Which aggregate reproduces rankWeights on normalized, stored pairs. */
+  trendMetric: "firsts" | "selections" | "points";
   validate(
     pairs: VotePair[],
     options: MethodOptionRef[],
@@ -132,6 +134,7 @@ function countShareTally(
 
 const singleMethod: VoteMethodSpec = {
   name: "single",
+  trendMetric: "firsts",
   validate(pairs, options) {
     const common = validateCommonPairs(pairs, options);
     if (!common.ok) return common;
@@ -151,6 +154,7 @@ const singleMethod: VoteMethodSpec = {
 
 const approvalMethod: VoteMethodSpec = {
   name: "approval",
+  trendMetric: "selections",
   validate(pairs, options, params) {
     const common = validateCommonPairs(pairs, options);
     if (!common.ok) return common;
@@ -174,6 +178,7 @@ const approvalMethod: VoteMethodSpec = {
 
 const rankedMethod: VoteMethodSpec = {
   name: "ranked",
+  trendMetric: "firsts",
   validate(pairs, options, params) {
     const common = validateCommonPairs(pairs, options);
     if (!common.ok) return common;
@@ -265,6 +270,7 @@ const rankedMethod: VoteMethodSpec = {
 
 const scoreMethod: VoteMethodSpec = {
   name: "score",
+  trendMetric: "points",
   validate(pairs, options, params) {
     const common = validateCommonPairs(pairs, options);
     if (!common.ok) return common;
