@@ -744,7 +744,8 @@ export class InMemoryPollStore implements PollStore {
 
   listPollsWithTrends(): PollWithTrends[] {
     return this.listPolls().map((poll) => ({
-      poll,
+      // addOption can append before the caller resumes after await.
+      poll: { ...poll, options: poll.options.slice() },
       trends: computeTrending(poll, this.ballots(poll.id)),
     }));
   }

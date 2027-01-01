@@ -78,6 +78,14 @@ describe("Poll list summaries (GET /api/polls and MCP list_polls)", () => {
     });
   });
 
+  it("keeps a pending list consistent when an option is added", () => {
+    const store = new InMemoryPollStore();
+    const [listed] = store.listPollsWithTrends();
+    assert.ok(listed);
+    assert.ok(store.addOption(listed.poll.id, { label: "Pond" })?.created);
+    assert.equal(listed.poll.options.length, listed.trends.themes.length);
+  });
+
   it("keeps first-choice trends distinct from the ranked runoff winner", () => {
     const poll = SEEDED_POLLS.find((p) => p.id === "transit-priority");
     assert.ok(poll);
